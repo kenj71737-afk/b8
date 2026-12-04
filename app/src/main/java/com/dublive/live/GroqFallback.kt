@@ -31,9 +31,16 @@ import java.util.concurrent.TimeUnit
  *   with this key, the same failure mode as the dead Live 2.0 model.
  *   Translation now goes through GROQ first (the Groq key is present and
  *   Whisper just proved it works): chat completions with
- *   openai/gpt-oss-120b, then llama-3.3-70b-versatile. Only if both fail
- *   does it fall back to Gemini text models, in order gemini-2.5-flash ->
- *   gemini-2.0-flash -> gemini-1.5-flash, never stopping at the first 404.
+ *   openai/gpt-oss-120b, then openai/gpt-oss-20b, then qwen/qwen3.8-27b
+ *   (GPT-OSS models use reasoning_effort low, as in the web-dub script).
+ *   Only if all three fail does it fall back to Gemini text models,
+ *   in order gemini-3.5-flash-lite -> gemini-3.5-flash, never stopping
+ *   at the first 404.
+ * - v1.0.25 — llama-3.3-70b-versatile is GONE from the Groq free tier
+ *   (removed 16/8/2026; the current key lists only 11 models, no
+ *   Llama), and gemini-2.5-flash / 2.0-flash / 1.5-flash are all dead
+ *   with HTTP 404 (verified directly 04/12/2026). Both old chains
+ *   were removed here; the new chains above are the only ones tried.
  * - Every step reports its failures (step + HTTP code + model tried) via
  *   onError (terminal) or onProgress (retrying with the next model), so a
  *   failure is never silent.
@@ -56,8 +63,8 @@ class GroqFallback(
     companion object {
         private const val TAG = "DubLive-Groq"
         private val WHISPER_MODELS = listOf("whisper-large-v3", "whisper-large-v3-turbo")
-        private val GROQ_CHAT_MODELS = listOf("openai/gpt-oss-120b", "llama-3.3-70b-versatile")
-        private val GEMINI_TEXT_MODELS = listOf("gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash")
+        private val GROQ_CHAT_MODELS = listOf("openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b")
+        private val GEMINI_TEXT_MODELS = listOf("gemini-3.5-flash-lite", "gemini-3.5-flash")
     }
 
     private val http = OkHttpClient.Builder()
@@ -182,6 +189,9 @@ class GroqFallback(
                 }
             ))
             put("temperature", 0.3)
+            // v1.0.25 — GPT-OSS is a reasoning model: low effort
+            // keeps translation fast (same as the web-dub script).
+            if (model.contains("gpt-oss")) put("reasoning_effort", "low")
         }
         val req = Request.Builder()
             .url("https://api.groq.com/openai/v1/chat/completions")
@@ -242,7 +252,7 @@ class GroqFallback(
         }
         if (modelIndex >= GEMINI_TEXT_MODELS.size) {
             listener.onError(
-                (groqErrors + "Dịch Gemini lỗi cả 3 model (2.5-flash, 2.0-flash, 1.5-flash)").joinToString("; ")
+                (groqErrors + "Dịch Gemini lỗi cả 2 model (3.5-flash-lite, 3.5-flash)").joinToString("; ")
             )
             return
         }

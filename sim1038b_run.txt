@@ -1,0 +1,970 @@
+CLOCK CHECK: buggy lech -135043353 ms, khung -135043346 ms, phat 0 ms (estimated) — reproduces the device screenshot exactly (suspend = 135035353 ms = 37.5 h)
+CLOCK CHECK: System.nanoTime() reference + |.| > 60 s guard rejects the garbage, accepts sane values: PASS
+
+G-SLOW variants: dub arrival = measured HUD speed, drain = 1.35
+##### P1-G078: 24116 vad events, 88 VAD turns (115 lines), 5282 dub chunks, 227 tx-in fragments #####
+=== P1-G078 ===
+D changes: 2   D range: 5000..8000 ms (max 8000)   D last 60 s: [7930.0, 7930.0, 7930.0, 7930.0, 7930.0, 7930.0, 7930.0, 7930.0, 7930.0, 7930.0, 7930.0, 7930.0]
+last sample: 9.4 s   samples/60s: 55   queue: 18   deferred: 0   dropped: 0/0   empty: 1
+turn pairs: total 41, last 60 s: 5   bursts: 72   hold saturated (hold=0): 68
+tc: recv 0 (no-marker 0, anchor-back 0, consist 0, ok 0, fallback 0)
+burst: recv 70 (no-marker 14, anchor-back 0, consist 28, ok 28, fallback 0)
+marker splitting: splits 0
+marker diagnostics: markers now 0, newest marker age None ms, split attempts 0, splits 0, stall resets 0
+BOUNDARY-sample err vs TRUE sample of the same turn: signed median -36326 ms, p10 -88072, p90 -5986 | |err| median 36326 ms, p90 88072 ms, n=47
+slice-sample err vs true lag: median -43634 ms, p10 -86084, p90 -6322, n=876
+BURST SYNC ERROR, TRUE render (n=68): signed median +45118 ms, p10 +8514, p90 +89889 | |err| median 45118 ms, p90 89889 ms, n=68
+LINE-START SYNC ERROR, ACTUAL hold (n=91): signed median +45118 ms, p10 +8640, p90 +87088 | |err| median 45118 ms, p90 87088 ms, n=91
+LINE-START ACTUAL, steady regimes only (n=73): signed median +54559 ms, p10 +8160, p90 +89889 | |err| median 54559 ms, p90 89889 ms, n=73
+LINE-START FRESH-HOLD (n=63): signed median +47171 ms, p10 +11242, p90 +85742 | |err| median 47171 ms, p90 85742 ms, n=63
+SLICE-PLAY SYNC ERROR (n=872): signed median +47199 ms, p10 +11504, p90 +90451 | |err| median 47199 ms, p90 90451 ms, n=872
+SLICE-PLAY, steady regimes only (n=695): signed median +57015 ms, p10 +9896, p90 +92374 | |err| median 57015 ms, p90 92374 ms, n=695
+MEASURED pipeline (what the tracker eats): median 51 ms, p90 53 ms, max 53 ms, n=68
+TRUE pipeline (render - due): median 50 ms, p90 50 ms, max 50 ms
+backlog ahead at burst write: median 0 ms, p90 0 ms, max 0 ms
+DROPPED audio (hold queue, >500 ms overdue): 2000 ms of 522550 ms (0.4%)
+DROPPED audio, steady regimes only (excl. the 30 s continuous stretch 180-300 s): 1000 ms of 348770 ms (0.3%)
+mid-burst pipeline samples (every 20th chunk): median 51 ms, p90 53 ms, n=220
+DECOMP (steady, first slice of each played chunk): pipeline median 50 ms, hold median 0 ms, sample median 9352 ms (true lag median 58663 ms), D median 7930 ms, lag_est median 9320 ms, implied slice-play median 1472 ms
+STRETCH actually used at chunk feeds: {1.0: 1081, 1.1: 754, 1.2: 39, 1.35: 845, 1.2304766604440267: 196, 1.3480733825323743: 38, 1.3235519516011027: 78, 1.2861827965243022: 39, 1.2760038614306453: 38, 1.288893529429313: 117, 1.2780474726712607: 79, 1.3026165883722796: 38, 1.3039460591425418: 262, 1.3280390031812686: 39, 1.3274320704248446: 349, 1.3405789096136822: 78, 1.3499967229497118: 117, 1.3491031214782887: 156, 1.3459110976624173: 76}
+LOOP lateness (busy_until - due) at feed: median 0 ms, p90 0 ms, max 0 ms, n=4419
+ratio (speech/dub): tracker 0.743 vs true 0.826   (per-turn sums: counted 310933 / dub 418718)
+burst-successor ratio measurements: 5
+slice D-check: rejected 422 samples, D-based re-anchors 37
+stretch speed distribution: {1.0: 2, 1.1: 2, 1.2: 1, 1.35: 19, 1.2304766604440267: 6, 1.3235519516011027: 2, 1.2899382617014574: 1, 1.2760038614306453: 2, 1.288893529429313: 2, 1.2780474726712607: 3, 1.3026165883722796: 1, 1.3039460591425418: 6, 1.3280390031812686: 1, 1.3274320704248446: 10, 1.3405789096136822: 2, 1.3499967229497118: 3, 1.3491031214782887: 3, 1.3459110976624173: 2}
+pipeline EMA now: 50.0 ms   dynamic margin now: 850 ms
+
+VOICE CONTINUITY (v1.0.20): lines with >= 1 dub burst: 72/115 (63%)   longest unexplained inter-burst gap: 20865.487179487187 ms (over 63 gaps)
+VOICE CONTINUITY (render-level): lines with >= 1 rendered chunk: 91/115 (79%)   longest unexplained inter-render gap: 1150.846153846156 ms (over 4175 gaps)
+VAD/feed: turns started 88   tracker-fed speech 478800 ms   gate-rejected frames 1264
+sent to Live: 478800 ms / true speech 453527 ms (106%)   total dub 522550 ms
+stall: episodes 0   reset invocations (old-style count) 0   burst D-check bypass streak now 0
+ratio display (dub/speech): 1.35x (true 1.21x)
+
+SYNC ERROR max/p90 (21d): burst-start |err| max 93534.17948717938 ms, p90 89889.46153846139 ms (n=68); slice-play steady |err| max 100308.07692307676 ms, p90 92374.10256410239 ms (n=695); per-burst END lateness |err| max 100308.07692307676 ms, p90 95160.51282051264 ms (n=72 bursts)
+D-based selection: 28 picks (21a)   split attempts: Kotlin-count 87 vs fixed-count 0 (== splits 0) (21c)
+TRANSCRIPTION ANCHOR (21b): sentences seen 227   ok 19 / no-mk 48 / cons 4 / agree 19   asrLag EMA 600 ms (calibrated from 0 short turns)
+VAD/feed: turns started 88 (8 in last 60 s)   tracker-fed speech 478800 ms (46800 ms in last 60 s)   gate rejects: start-path 131 + in-turn 1264
+FIRST 60 s (restart gate): pairs 5, first sync error at 9955.0 ms, D pinned (>=7.9 s) 99% of the session
+
+KOTLIN-REPORTED vs TRUE (22, §2): 68 bursts with slice records; TRUE end lateness (chunk-level, last chunk) median 45710 / p90(|.|) 92123.0500105953 / max 96044.25132443308 ms (steady-window p90(|.|) 93485.94108921365 ms); KOTLIN-FULL (same last slice, 1.0x + anchor) median 1483 / p90(|.|) 2980.1025641025626 / max 5689.974358974359; KOTLIN-AT-PLAY (partial burst, what the HUD shows) median 1544 / p90(|.|) 3810.0 / max 7276.0; TRUE err of the last pairing entry's audio (chunk-referenced, same D) median 45543 / p90(|.|) 91463.90485272289 ms
+  bias per burst (kotlin - true), decomposed on the last pairing entry (p90 = p90 of |value|, sim convention): TOTAL median 45347 / p90 89494 / max 962 / min -94511 ms = PURE 1.0x bias median 1512 / p90 3278 / max -692 / min -6857 + ANCHOR error median 43935 / p90 87749 / max 2315 / min -93540 ms (pure bias is 28% / p90 34% of the burst's dub offset); anchor error over all slices median 43845 / p90 87416 ms; AT-PLAY minus FULL median 0 ms = the partial-burst effect; slice-level |err| p90 TRUE 88868.9974570882 ms (steady 90927.03072684881 ms, n=4248 chunks)
+PER-WINDOW (60 s): pairs [5, 4, 5, 5, 5, 3, 3, 3, 3, 5]; samples [48, 52, 47, 66, 58, 52, 31, 40, 47, 54]; tx ok [2, 2, 3, 2, 2, 2, 0, 3, 1, 2]; tx no-mk [2, 6, 1, 4, 4, 10, 11, 3, 2, 5]
+TX NO-MK REASONS (22, §3/§4): {'b-residual': 40, 'a-no-closed-group': 8} (a-no-group = no closed group in window; b-residual = merged-group start seconds off; c-refallback = audioAt null + marker >2500 ms)
+TX GROUPS: seen 227, open at end 1
+LAG / 12 s (22, §2): true lag median 61776 / p90 109262.1580843397 / max 116132.14600550942 ms; per-minute true-lag medians [11021, 20645, 27460, 38233, 45082, 56235, 67094, 79213, 90094, 100615]; chunks with true lag >12 s: 5070, >20 s: 4693; last feed sample (incl. D-check rejects) 9434 ms at 599678.564102564 ms, D end 7930 ms (gap +1504 ms); D 60 s 7930.0 / 300 s 7930.0 / max 8000; dropped samples LARGE (>20 s) 0, SMALL (deferred) 0, dropped slices 0; ratio display 1.35x
+STRETCH (22): ratio measurements burst-successor 5, tx-ok 18; floor median 1.28 (first 60 s 1.00, steady 1.33); mean speed used 1.29 (0% of chunks at 1.5x); corrected endLag of last burst 0 ms (kotlin-reported 0 ms); valve fires 4, valve-dropped 2000 ms over 20 chunks; chase accepts 0 (runs []), chase rejects seen 0, D-reanchors 37
+  valve cut lines [11, 39, 41, 63] (dropped ms per line {11: 500, 39: 500, 41: 500, 63: 500})
+
+GATE22 P1-G078:
+  lines with dub >= 90% (render-level)           FAIL
+  max unexplained inter-render gap <= 3000 ms    PASS
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60s >= 40 (min over windows)           FAIL
+  D max <= 8000                                  PASS
+  D pinned 0% of session                         FAIL
+  combined burst unpaired fraction < 0.70        PASS
+  slice-play steady |err| median < 500 (TRUE chunk) FAIL
+  slice-play steady |err| p90 < 1000 (TRUE chunk) FAIL
+  per-burst END lateness p90 (TRUE chunk) < 1000 FAIL
+  sync err (burst-start) max < 1000              FAIL
+  sync err (burst-start) p90 < 1000              FAIL
+  line-start steady |err| median < 1200          FAIL
+  dropped audio steady < 5%                      PASS
+  pairs in first 60 s > 0                        PASS
+  sync measurable in first 60 s (not '--')       PASS
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    FAIL
+  GATE22: FAIL
+
+device-signature check P1-G078 (09:10 film A: D 5.3 s, last sample 7.8 s, samples/60s 8, pairs/60s 0, pairs first60 4, D pinned 0%, burst 33: 11/18/4 (ok/no-mk/cons), turns60 1, fed60 53820, gate 136/60 s, ratio 1.42x, end-late p90 2448 (n=9), slice-play p90 2098, sync max/p90 1714/1267, dropped large 10, stall 0):
+  bursts 72 over 115 lines; burst ok/no-mk/cons/fb 28/14/28/0; samples/60s 55, pairs/60s 5, pairs first 60 s 5
+  D last 7930 ms, D max 8000 ms, D pinned 99%, last sample (accepted) 9.4 s, last feed sample (incl. rejects) 9434 ms, D gap +1504 ms
+  true lag median 61776 / p90 109262.1580843397 / max 116132.14600550942 ms; >12 s: 5070 chunks, >20 s: 4693 chunks; dropped LARGE 0, SMALL 0, slices 0; stall episodes 0
+  turns/60s 8, fed/60s 46800 ms, gate rejects/60s ~140, ratio display 1.35x; TRUE end-late p90 92123.0500105953 ms, KOTLIN-AT-PLAY end-late p90 3810.0 ms
+
+DIAG23 P1-G078:
+  tx lat_tx err vs TRUE lag (ok, n=19): median -36956 (signed) / p90|.| 88031 / max 430 ms; frac >+600 ms 0.00; frac <-600 ms 0.95
+  tx lat_tx err (R-b blocked, n=4): median -17172 (signed) / p90|.| 78496 ms
+  boundary-sample err vs TRUE lag (tx, n=19): median -36956 (signed) / p10 -88031 / p90 -5945 / max 430; frac |err|>1500 0.95
+  boundary-sample err vs TRUE lag (vad, n=28): median -33131 (signed) / p10 -89275 / p90 -4991 / max 41; frac |err|>1500 0.96
+  per-minute (D med / refLag med / true-lag med): [(7930, 9865, 11021), (7930, 8937, 20645), (7930, 8613, 27460), (7930, 8699, 38233), (7930, 8735, 45082), (7930, 8792, 56235), (7930, 8735, 67094), (7930, 8710, 79213), (7930, 8710, 90094), (7930, 8766, 100615)]
+  D end 7930 vs true lag med 61776 -> |err| 53846.27442254714 ms; D pinned steady 100%; R-b blocks 4
+  tx groups: 227 seen, frags/group median 1 (1-frag 100%, >=3-frag 0%); no multi-frag groups
+  ratio pairs n=18 (consec 0%): counted/dub median 1.115 (true world fed/dub 0.865); pause-corrected/dub (K=0.40) median 0.760; pause ms/pair median 14443; floor median 1.28 (steady 1.33); ratio display 1.35x (true 1.16x)
+  ratio display check: tracker ratio() 0.743 vs true fed/dub 0.865; tx-ok ratio measurements 18 (rf meas 18 / skipped 0)
+
+DIAG24-bootstrap P1-G078:
+  seed: loop=8145.0 err=3577.3223140495866 ms; corrected=9865.0 err=5103.080313625767 ms (mode Sa2-fallback-BaSent, group first/last/closed/startEst=(1140, 1831, True, 40.0)); true lag med 61776 ms
+  cluster mode switches (unintentional, >1500 ms jumps of the established ref): 0 
+  B-c: trials 0, adopted switches 0; log []
+  first tx-anchor decisions (now, seq, dlag, best_res, lat_tx, outcome):
+    t=10073 seq=1 dlag=8145 best_res=None lat_tx=None cons/agree
+    t=17396 seq=2 dlag=9865 best_res=2945.1538461538476 lat_tx=6919.846153846152 ok
+    t=24994 seq=3 dlag=9865 best_res=1390.9487179487187 lat_tx=8474.051282051281 cons/agree
+    t=32870 seq=4 dlag=9865 best_res=5602.025641025641 lat_tx=4262.974358974359 ok
+    t=48317 seq=5 dlag=9865 best_res=928.3333333333358 lat_tx=8936.666666666664 cons/agree
+    t=54789 seq=6 dlag=8937 best_res=4978.0 lat_tx=3958.6666666666642 no-mk
+    t=60119 seq=7 dlag=8937 best_res=83.35897435897641 lat_tx=8853.307692307688 ok
+    t=72980 seq=8 dlag=8853 best_res=2177.3846153846243 lat_tx=6675.9230769230635 no-mk
+    t=79594 seq=9 dlag=8853 best_res=1154.7179487179528 lat_tx=7698.589743589735 ok
+    t=85567 seq=10 dlag=8937 best_res=497.30769230768783 lat_tx=9433.974358974345 cons/agree
+    t=92578 seq=11 dlag=8937 best_res=None lat_tx=None no-mk
+    t=98096 seq=12 dlag=8937 best_res=3935.8717948718113 lat_tx=5000.79487179486 no-mk
+
+GATE23 P1-G078:
+  end-p90 TRUE steady < 1000 ms                  FAIL
+  sync max < 1000 ms (full session)              FAIL
+  sync p90 < 1000 ms                             FAIL
+  sync max < 1000 ms (steady, t>60 s)            FAIL
+  D pinned 0% steady (t>60 s)                    FAIL
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60 s >= 40 (min window)                FAIL
+  dropped audio steady < 5%                      PASS
+  line-start steady median < 1200 ms             FAIL
+  |D end - true lag| <= 1000 ms (anti-ratchet)   FAIL
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    FAIL
+  end-p90/|D-lag| vs REPRO                       PENDING (no REPRO yet)
+  GATE23: FAIL (strict) / FAIL (ex-cold-start sync max)
+
+GATE24-bootstrap P1-G078:
+  |seed - true lag| <= 600 ms (first seed)       FAIL (|seed err| 5103.080313625767 ms)
+  cluster mode switches after established = 0    PASS (unintentional 0, B-c adopted 0)
+  GATE24: FAIL (gate23 strict=False)
+
+DIAG25-seed/referee P1-G078:
+  (no NewTracker25 instance captured)
+
+GATE25 P1-G078:
+  end-p90 TRUE steady < 1000 ms                        FAIL
+  sync max < 1000 ms (full session)                    FAIL
+  sync p90 < 1000 ms                                   FAIL
+  sync max < 1000 ms (steady, t>60 s)                  FAIL
+  D pinned 0% steady (t>60 s)                          FAIL
+  pairs > 0 in EVERY 60 s window                       PASS
+  samples/60 s >= 40 (min window)                      FAIL
+  dropped audio steady < 5%                            PASS
+  line-start steady median < 1200 ms                   FAIL
+  |D end - true lag| <= 1000 ms ABSOLUTE (main bar)    FAIL
+  |seed - true lag| <= 600 ms (first seed)             FAIL
+  cluster mode switches after established = 0          PASS
+  |D end - true lag| <= REPRO (reported only)          n/a (|D-lag| 53846.27442254714 vs REPRO None)
+  GATE25: FAIL (strict=False excold=False)
+
+DIAG26 P1-G078:
+  true lag med 61776; D end 7930 (signed err -53846); last sample 9434; hold end 0
+  end-burst TRUE t>60s: p90 92123.0500105953 / max 96044.25132443308 / median 48840.45624072902 (n=62); first-chunk median 47088.13922441198; within-burst growth median 2274.9107861834927 / p90 3479.9686374231824
+  slice-play t>60s: p90 91627.28205128189 / max 100308.07692307676 (n=799); sync t>60s: max 93534.17948717938 / p90 89889.46153846139 (n=62)
+  stretch: mean 1.21, frac>=1.49 0.00, ratio-floor median 1.276; valve fires 4, dropped 2000 ms total, max/60s 1000 ms, last/60s 0 ms
+  pairs/60s [5, 4, 5, 5, 5, 3, 3, 3, 3, 5] (mean 4.1); samples/60s [48, 52, 47, 66, 58, 52, 31, 40, 47, 54] (mean 49.5); drop steady 0.3%; dropped slices 0; Sb trials 0 adopts 0; seedErr 5103.080313625767
+  end-burst median by minute [6902, 14841, 20207, 33003, 39266, 48840, 59737, 72228, 81302, 94063] (rising = backlog accumulating faster than the drain); total dub 522550 ms; drain check dense-minute: net -0.29 s/min (claim at 1.5x/1.47: +1.76 s/min)
+
+SUM38 P1-G078          TRUEend p90  92123 (t60  92123) KOTend p90   2980 med   1279 | TRUEslc p90  88869 KOTslc p90   3736 med   1412 | sync max  93534 p90  89889 med  45118 (t60 p90  89889) firstSync  10.0s | pairs mean 4.1 min 3 first60 5 | valve 4/2000 ms stale 2000 ms/0 chk drop 0.3% | D-endErr 53846.27442254714 Dpin 1.0 | HUDmed 0.77 p90 0.80 @300s 0.78 idle 2%
+      end-vs-length: <5s n=31 trueMed 45710 kotMed 1626 | 5-15s n=36 trueMed 44254 kotMed 919 | >15s n=1 trueMed 69788 kotMed -150
+
+##### P1-G078-B32: 24116 vad events, 88 VAD turns (115 lines), 5282 dub chunks, 227 tx-in fragments #####
+=== P1-G078-B32 ===
+D changes: 2   D range: 5000..8000 ms (max 8000)   D last 60 s: [7930.0, 7930.0, 7930.0, 7930.0, 7930.0, 7930.0, 7930.0, 7930.0, 7930.0, 7930.0, 7930.0, 7930.0]
+last sample: 9.4 s   samples/60s: 55   queue: 18   deferred: 0   dropped: 0/0   empty: 1
+turn pairs: total 41, last 60 s: 5   bursts: 72   hold saturated (hold=0): 68
+tc: recv 0 (no-marker 0, anchor-back 0, consist 0, ok 0, fallback 0)
+burst: recv 70 (no-marker 14, anchor-back 0, consist 28, ok 28, fallback 0)
+marker splitting: splits 0
+marker diagnostics: markers now 0, newest marker age None ms, split attempts 0, splits 0, stall resets 0
+BOUNDARY-sample err vs TRUE sample of the same turn: signed median -36326 ms, p10 -88072, p90 -5986 | |err| median 36326 ms, p90 88072 ms, n=47
+slice-sample err vs true lag: median -43634 ms, p10 -86084, p90 -6322, n=876
+BURST SYNC ERROR, TRUE render (n=68): signed median +45118 ms, p10 +8514, p90 +89889 | |err| median 45118 ms, p90 89889 ms, n=68
+LINE-START SYNC ERROR, ACTUAL hold (n=91): signed median +45118 ms, p10 +8640, p90 +87088 | |err| median 45118 ms, p90 87088 ms, n=91
+LINE-START ACTUAL, steady regimes only (n=73): signed median +54559 ms, p10 +8160, p90 +89889 | |err| median 54559 ms, p90 89889 ms, n=73
+LINE-START FRESH-HOLD (n=63): signed median +47171 ms, p10 +11242, p90 +85742 | |err| median 47171 ms, p90 85742 ms, n=63
+SLICE-PLAY SYNC ERROR (n=872): signed median +47199 ms, p10 +11504, p90 +90451 | |err| median 47199 ms, p90 90451 ms, n=872
+SLICE-PLAY, steady regimes only (n=695): signed median +57015 ms, p10 +9896, p90 +92374 | |err| median 57015 ms, p90 92374 ms, n=695
+MEASURED pipeline (what the tracker eats): median 51 ms, p90 53 ms, max 53 ms, n=68
+TRUE pipeline (render - due): median 50 ms, p90 50 ms, max 50 ms
+backlog ahead at burst write: median 0 ms, p90 0 ms, max 0 ms
+DROPPED audio (hold queue, >500 ms overdue): 2000 ms of 522550 ms (0.4%)
+DROPPED audio, steady regimes only (excl. the 30 s continuous stretch 180-300 s): 1000 ms of 348770 ms (0.3%)
+mid-burst pipeline samples (every 20th chunk): median 51 ms, p90 53 ms, n=220
+DECOMP (steady, first slice of each played chunk): pipeline median 50 ms, hold median 0 ms, sample median 9352 ms (true lag median 58663 ms), D median 7930 ms, lag_est median 9320 ms, implied slice-play median 1472 ms
+STRETCH actually used at chunk feeds: {1.0: 1081, 1.1: 754, 1.2: 39, 1.35: 845, 1.2304766604440267: 196, 1.3480733825323743: 38, 1.3235519516011027: 78, 1.2861827965243022: 39, 1.2760038614306453: 38, 1.288893529429313: 117, 1.2780474726712607: 79, 1.3026165883722796: 38, 1.3039460591425418: 262, 1.3280390031812686: 39, 1.3274320704248446: 349, 1.3405789096136822: 78, 1.3499967229497118: 117, 1.3491031214782887: 156, 1.3459110976624173: 76}
+LOOP lateness (busy_until - due) at feed: median 0 ms, p90 0 ms, max 0 ms, n=4419
+ratio (speech/dub): tracker 0.743 vs true 0.826   (per-turn sums: counted 310933 / dub 418718)
+burst-successor ratio measurements: 5
+slice D-check: rejected 422 samples, D-based re-anchors 37
+stretch speed distribution: {1.0: 2, 1.1: 2, 1.2: 1, 1.35: 19, 1.2304766604440267: 6, 1.3235519516011027: 2, 1.2899382617014574: 1, 1.2760038614306453: 2, 1.288893529429313: 2, 1.2780474726712607: 3, 1.3026165883722796: 1, 1.3039460591425418: 6, 1.3280390031812686: 1, 1.3274320704248446: 10, 1.3405789096136822: 2, 1.3499967229497118: 3, 1.3491031214782887: 3, 1.3459110976624173: 2}
+pipeline EMA now: 50.0 ms   dynamic margin now: 850 ms
+
+VOICE CONTINUITY (v1.0.20): lines with >= 1 dub burst: 72/115 (63%)   longest unexplained inter-burst gap: 20865.487179487187 ms (over 63 gaps)
+VOICE CONTINUITY (render-level): lines with >= 1 rendered chunk: 91/115 (79%)   longest unexplained inter-render gap: 1150.846153846156 ms (over 4175 gaps)
+VAD/feed: turns started 88   tracker-fed speech 478800 ms   gate-rejected frames 1264
+sent to Live: 478800 ms / true speech 453527 ms (106%)   total dub 522550 ms
+stall: episodes 0   reset invocations (old-style count) 0   burst D-check bypass streak now 0
+ratio display (dub/speech): 1.35x (true 1.21x)
+
+SYNC ERROR max/p90 (21d): burst-start |err| max 93534.17948717938 ms, p90 89889.46153846139 ms (n=68); slice-play steady |err| max 100308.07692307676 ms, p90 92374.10256410239 ms (n=695); per-burst END lateness |err| max 100308.07692307676 ms, p90 95160.51282051264 ms (n=72 bursts)
+D-based selection: 28 picks (21a)   split attempts: Kotlin-count 87 vs fixed-count 0 (== splits 0) (21c)
+TRANSCRIPTION ANCHOR (21b): sentences seen 227   ok 19 / no-mk 48 / cons 4 / agree 19   asrLag EMA 600 ms (calibrated from 0 short turns)
+VAD/feed: turns started 88 (8 in last 60 s)   tracker-fed speech 478800 ms (46800 ms in last 60 s)   gate rejects: start-path 131 + in-turn 1264
+FIRST 60 s (restart gate): pairs 5, first sync error at 9955.0 ms, D pinned (>=7.9 s) 99% of the session
+
+KOTLIN-REPORTED vs TRUE (22, §2): 68 bursts with slice records; TRUE end lateness (chunk-level, last chunk) median 45710 / p90(|.|) 92123.0500105953 / max 96044.25132443308 ms (steady-window p90(|.|) 93485.94108921365 ms); KOTLIN-FULL (same last slice, 1.0x + anchor) median 1483 / p90(|.|) 2980.1025641025626 / max 5689.974358974359; KOTLIN-AT-PLAY (partial burst, what the HUD shows) median 1544 / p90(|.|) 3810.0 / max 7276.0; TRUE err of the last pairing entry's audio (chunk-referenced, same D) median 45543 / p90(|.|) 91463.90485272289 ms
+  bias per burst (kotlin - true), decomposed on the last pairing entry (p90 = p90 of |value|, sim convention): TOTAL median 45347 / p90 89494 / max 962 / min -94511 ms = PURE 1.0x bias median 1512 / p90 3278 / max -692 / min -6857 + ANCHOR error median 43935 / p90 87749 / max 2315 / min -93540 ms (pure bias is 28% / p90 34% of the burst's dub offset); anchor error over all slices median 43845 / p90 87416 ms; AT-PLAY minus FULL median 0 ms = the partial-burst effect; slice-level |err| p90 TRUE 88868.9974570882 ms (steady 90927.03072684881 ms, n=4248 chunks)
+PER-WINDOW (60 s): pairs [5, 4, 5, 5, 5, 3, 3, 3, 3, 5]; samples [48, 52, 47, 66, 58, 52, 31, 40, 47, 54]; tx ok [2, 2, 3, 2, 2, 2, 0, 3, 1, 2]; tx no-mk [2, 6, 1, 4, 4, 10, 11, 3, 2, 5]
+TX NO-MK REASONS (22, §3/§4): {'b-residual': 40, 'a-no-closed-group': 8} (a-no-group = no closed group in window; b-residual = merged-group start seconds off; c-refallback = audioAt null + marker >2500 ms)
+TX GROUPS: seen 227, open at end 1
+LAG / 12 s (22, §2): true lag median 61776 / p90 109262.1580843397 / max 116132.14600550942 ms; per-minute true-lag medians [11021, 20645, 27460, 38233, 45082, 56235, 67094, 79213, 90094, 100615]; chunks with true lag >12 s: 5070, >20 s: 4693; last feed sample (incl. D-check rejects) 9434 ms at 599678.564102564 ms, D end 7930 ms (gap +1504 ms); D 60 s 7930.0 / 300 s 7930.0 / max 8000; dropped samples LARGE (>20 s) 0, SMALL (deferred) 0, dropped slices 0; ratio display 1.35x
+STRETCH (22): ratio measurements burst-successor 5, tx-ok 18; floor median 1.28 (first 60 s 1.00, steady 1.33); mean speed used 1.29 (0% of chunks at 1.5x); corrected endLag of last burst 0 ms (kotlin-reported 0 ms); valve fires 4, valve-dropped 2000 ms over 20 chunks; chase accepts 0 (runs []), chase rejects seen 0, D-reanchors 37
+  valve cut lines [11, 39, 41, 63] (dropped ms per line {11: 500, 39: 500, 41: 500, 63: 500})
+
+GATE22 P1-G078-B32:
+  lines with dub >= 90% (render-level)           FAIL
+  max unexplained inter-render gap <= 3000 ms    PASS
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60s >= 40 (min over windows)           FAIL
+  D max <= 8000                                  PASS
+  D pinned 0% of session                         FAIL
+  combined burst unpaired fraction < 0.70        PASS
+  slice-play steady |err| median < 500 (TRUE chunk) FAIL
+  slice-play steady |err| p90 < 1000 (TRUE chunk) FAIL
+  per-burst END lateness p90 (TRUE chunk) < 1000 FAIL
+  sync err (burst-start) max < 1000              FAIL
+  sync err (burst-start) p90 < 1000              FAIL
+  line-start steady |err| median < 1200          FAIL
+  dropped audio steady < 5%                      PASS
+  pairs in first 60 s > 0                        PASS
+  sync measurable in first 60 s (not '--')       PASS
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    FAIL
+  GATE22: FAIL
+
+device-signature check P1-G078-B32 (09:10 film A: D 5.3 s, last sample 7.8 s, samples/60s 8, pairs/60s 0, pairs first60 4, D pinned 0%, burst 33: 11/18/4 (ok/no-mk/cons), turns60 1, fed60 53820, gate 136/60 s, ratio 1.42x, end-late p90 2448 (n=9), slice-play p90 2098, sync max/p90 1714/1267, dropped large 10, stall 0):
+  bursts 72 over 115 lines; burst ok/no-mk/cons/fb 28/14/28/0; samples/60s 55, pairs/60s 5, pairs first 60 s 5
+  D last 7930 ms, D max 8000 ms, D pinned 99%, last sample (accepted) 9.4 s, last feed sample (incl. rejects) 9434 ms, D gap +1504 ms
+  true lag median 61776 / p90 109262.1580843397 / max 116132.14600550942 ms; >12 s: 5070 chunks, >20 s: 4693 chunks; dropped LARGE 0, SMALL 0, slices 0; stall episodes 0
+  turns/60s 8, fed/60s 46800 ms, gate rejects/60s ~140, ratio display 1.35x; TRUE end-late p90 92123.0500105953 ms, KOTLIN-AT-PLAY end-late p90 3810.0 ms
+
+DIAG23 P1-G078-B32:
+  tx lat_tx err vs TRUE lag (ok, n=19): median -36956 (signed) / p90|.| 88031 / max 430 ms; frac >+600 ms 0.00; frac <-600 ms 0.95
+  tx lat_tx err (R-b blocked, n=4): median -17172 (signed) / p90|.| 78496 ms
+  boundary-sample err vs TRUE lag (tx, n=19): median -36956 (signed) / p10 -88031 / p90 -5945 / max 430; frac |err|>1500 0.95
+  boundary-sample err vs TRUE lag (vad, n=28): median -33131 (signed) / p10 -89275 / p90 -4991 / max 41; frac |err|>1500 0.96
+  per-minute (D med / refLag med / true-lag med): [(7930, 9865, 11021), (7930, 8937, 20645), (7930, 8613, 27460), (7930, 8699, 38233), (7930, 8735, 45082), (7930, 8792, 56235), (7930, 8735, 67094), (7930, 8710, 79213), (7930, 8710, 90094), (7930, 8766, 100615)]
+  D end 7930 vs true lag med 61776 -> |err| 53846.27442254714 ms; D pinned steady 100%; R-b blocks 4
+  tx groups: 227 seen, frags/group median 1 (1-frag 100%, >=3-frag 0%); no multi-frag groups
+  ratio pairs n=18 (consec 0%): counted/dub median 1.115 (true world fed/dub 0.865); pause-corrected/dub (K=0.40) median 0.760; pause ms/pair median 14443; floor median 1.28 (steady 1.33); ratio display 1.35x (true 1.16x)
+  ratio display check: tracker ratio() 0.743 vs true fed/dub 0.865; tx-ok ratio measurements 18 (rf meas 18 / skipped 0)
+
+DIAG24-bootstrap P1-G078-B32:
+  seed: loop=8145.0 err=3577.3223140495866 ms; corrected=9865.0 err=5103.080313625767 ms (mode Sa2-fallback-BaSent, group first/last/closed/startEst=(1140, 1831, True, 40.0)); true lag med 61776 ms
+  cluster mode switches (unintentional, >1500 ms jumps of the established ref): 0 
+  B-c: trials 0, adopted switches 0; log []
+  first tx-anchor decisions (now, seq, dlag, best_res, lat_tx, outcome):
+    t=10073 seq=1 dlag=8145 best_res=None lat_tx=None cons/agree
+    t=17396 seq=2 dlag=9865 best_res=2945.1538461538476 lat_tx=6919.846153846152 ok
+    t=24994 seq=3 dlag=9865 best_res=1390.9487179487187 lat_tx=8474.051282051281 cons/agree
+    t=32870 seq=4 dlag=9865 best_res=5602.025641025641 lat_tx=4262.974358974359 ok
+    t=48317 seq=5 dlag=9865 best_res=928.3333333333358 lat_tx=8936.666666666664 cons/agree
+    t=54789 seq=6 dlag=8937 best_res=4978.0 lat_tx=3958.6666666666642 no-mk
+    t=60119 seq=7 dlag=8937 best_res=83.35897435897641 lat_tx=8853.307692307688 ok
+    t=72980 seq=8 dlag=8853 best_res=2177.3846153846243 lat_tx=6675.9230769230635 no-mk
+    t=79594 seq=9 dlag=8853 best_res=1154.7179487179528 lat_tx=7698.589743589735 ok
+    t=85567 seq=10 dlag=8937 best_res=497.30769230768783 lat_tx=9433.974358974345 cons/agree
+    t=92578 seq=11 dlag=8937 best_res=None lat_tx=None no-mk
+    t=98096 seq=12 dlag=8937 best_res=3935.8717948718113 lat_tx=5000.79487179486 no-mk
+
+GATE23 P1-G078-B32:
+  end-p90 TRUE steady < 1000 ms                  FAIL
+  sync max < 1000 ms (full session)              FAIL
+  sync p90 < 1000 ms                             FAIL
+  sync max < 1000 ms (steady, t>60 s)            FAIL
+  D pinned 0% steady (t>60 s)                    FAIL
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60 s >= 40 (min window)                FAIL
+  dropped audio steady < 5%                      PASS
+  line-start steady median < 1200 ms             FAIL
+  |D end - true lag| <= 1000 ms (anti-ratchet)   FAIL
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    FAIL
+  end-p90/|D-lag| vs REPRO                       PENDING (no REPRO yet)
+  GATE23: FAIL (strict) / FAIL (ex-cold-start sync max)
+
+GATE24-bootstrap P1-G078-B32:
+  |seed - true lag| <= 600 ms (first seed)       FAIL (|seed err| 5103.080313625767 ms)
+  cluster mode switches after established = 0    PASS (unintentional 0, B-c adopted 0)
+  GATE24: FAIL (gate23 strict=False)
+
+DIAG25-seed/referee P1-G078-B32:
+  (no NewTracker25 instance captured)
+
+GATE25 P1-G078-B32:
+  end-p90 TRUE steady < 1000 ms                        FAIL
+  sync max < 1000 ms (full session)                    FAIL
+  sync p90 < 1000 ms                                   FAIL
+  sync max < 1000 ms (steady, t>60 s)                  FAIL
+  D pinned 0% steady (t>60 s)                          FAIL
+  pairs > 0 in EVERY 60 s window                       PASS
+  samples/60 s >= 40 (min window)                      FAIL
+  dropped audio steady < 5%                            PASS
+  line-start steady median < 1200 ms                   FAIL
+  |D end - true lag| <= 1000 ms ABSOLUTE (main bar)    FAIL
+  |seed - true lag| <= 600 ms (first seed)             FAIL
+  cluster mode switches after established = 0          PASS
+  |D end - true lag| <= REPRO (reported only)          n/a (|D-lag| 53846.27442254714 vs REPRO None)
+  GATE25: FAIL (strict=False excold=False)
+
+DIAG26 P1-G078-B32:
+  true lag med 61776; D end 7930 (signed err -53846); last sample 9434; hold end 0
+  end-burst TRUE t>60s: p90 92123.0500105953 / max 96044.25132443308 / median 48840.45624072902 (n=62); first-chunk median 47088.13922441198; within-burst growth median 2274.9107861834927 / p90 3479.9686374231824
+  slice-play t>60s: p90 91627.28205128189 / max 100308.07692307676 (n=799); sync t>60s: max 93534.17948717938 / p90 89889.46153846139 (n=62)
+  stretch: mean 1.21, frac>=1.49 0.00, ratio-floor median 1.276; valve fires 4, dropped 2000 ms total, max/60s 1000 ms, last/60s 0 ms
+  pairs/60s [5, 4, 5, 5, 5, 3, 3, 3, 3, 5] (mean 4.1); samples/60s [48, 52, 47, 66, 58, 52, 31, 40, 47, 54] (mean 49.5); drop steady 0.3%; dropped slices 0; Sb trials 0 adopts 0; seedErr 5103.080313625767
+  end-burst median by minute [6902, 14841, 20207, 33003, 39266, 48840, 59737, 72228, 81302, 94063] (rising = backlog accumulating faster than the drain); total dub 522550 ms; drain check dense-minute: net -0.29 s/min (claim at 1.5x/1.47: +1.76 s/min)
+
+SUM38 P1-G078-B32      TRUEend p90  92123 (t60  92123) KOTend p90   2980 med   1279 | TRUEslc p90  88869 KOTslc p90   3736 med   1412 | sync max  93534 p90  89889 med  45118 (t60 p90  89889) firstSync  10.0s | pairs mean 4.1 min 3 first60 5 | valve 4/2000 ms stale 2000 ms/0 chk drop 0.3% | D-endErr 53846.27442254714 Dpin 1.0 | HUDmed 0.77 p90 0.80 @300s 0.78 idle 2%
+      end-vs-length: <5s n=31 trueMed 45710 kotMed 1626 | 5-15s n=36 trueMed 44254 kotMed 919 | >15s n=1 trueMed 69788 kotMed -150
+
+##### P2-G102: 25992 vad events, 24 VAD turns (194 lines), 6469 dub chunks, 379 tx-in fragments #####
+=== P2-G102 ===
+D changes: 48   D range: 5000..6595 ms (max 6595)   D last 60 s: [6400.0, 6400.0, 6400.0, 6400.0, 6244.0, 6244.0, 5618.0, 5618.0, 5868.0, 5868.0, 5868.0, 5868.0]
+last sample: 5.1 s   samples/60s: 40   queue: 10   deferred: 3   dropped: 1/114   empty: 74
+turn pairs: total 73, last 60 s: 3   bursts: 116   hold saturated (hold=0): 5
+tc: recv 0 (no-marker 0, anchor-back 0, consist 0, ok 0, fallback 0)
+burst: recv 114 (no-marker 88, anchor-back 0, consist 10, ok 16, fallback 8)
+marker splitting: splits 0
+marker diagnostics: markers now 0, newest marker age None ms, split attempts 0, splits 0, stall resets 0
+BOUNDARY-sample err vs TRUE sample of the same turn: signed median -37058 ms, p10 -73549, p90 -5707 | |err| median 37058 ms, p90 73549 ms, n=79
+slice-sample err vs true lag: median -42722 ms, p10 -83606, p90 -6415, n=919
+BURST SYNC ERROR, TRUE render (n=112): signed median +45330 ms, p10 +7930, p90 +83267 | |err| median 45330 ms, p90 83267 ms, n=112
+LINE-START SYNC ERROR, ACTUAL hold (n=158): signed median +46739 ms, p10 +9088, p90 +85061 | |err| median 46739 ms, p90 85061 ms, n=158
+LINE-START ACTUAL, steady regimes only (n=126): signed median +59374 ms, p10 +6517, p90 +86626 | |err| median 59374 ms, p90 86626 ms, n=126
+LINE-START FRESH-HOLD (n=29): signed median +65834 ms, p10 +8470, p90 +89758 | |err| median 65834 ms, p90 89758 ms, n=29
+SLICE-PLAY SYNC ERROR (n=913): signed median +43896 ms, p10 +8532, p90 +86881 | |err| median 43896 ms, p90 86881 ms, n=913
+SLICE-PLAY, steady regimes only (n=710): signed median +49206 ms, p10 +7318, p90 +87946 | |err| median 49206 ms, p90 87946 ms, n=710
+MEASURED pipeline (what the tracker eats): median 51 ms, p90 53 ms, max 100 ms, n=112
+TRUE pipeline (render - due): median 50 ms, p90 54 ms, max 99 ms
+backlog ahead at burst write: median 0 ms, p90 0 ms, max 66 ms
+DROPPED audio (hold queue, >500 ms overdue): 2000 ms of 637470 ms (0.3%)
+DROPPED audio, steady regimes only (excl. the 30 s continuous stretch 180-300 s): 2000 ms of 441119 ms (0.5%)
+mid-burst pipeline samples (every 20th chunk): median 51 ms, p90 53 ms, n=280
+DECOMP (steady, first slice of each played chunk): pipeline median 50 ms, hold median 435 ms, sample median 5472 ms (true lag median 48589 ms), D median 6088 ms, lag_est median 5468 ms, implied slice-play median -99 ms
+STRETCH actually used at chunk feeds: {1.0077220077220077: 1, 1.0076923076923077: 1, 1.0092095165003836: 1, 1.1: 1083, 1.3380535879273177: 31, 1.3385092512172654: 10, 1.3251686274509804: 1, 1.0933921568627452: 9, 1.1013648080065361: 7, 1.35: 1133, 1.2105742935278032: 50, 1.0: 227, 1.2513377824569953: 49, 1.2910417380178483: 50, 1.252860200280075: 29, 1.2536112206050385: 50, 1.2545624217792681: 32, 1.247385885712081: 50, 1.2231045298167074: 32, 1.2185446682628633: 36, 1.207603667665812: 57, 1.1995102873012926: 78, 1.2036262052023439: 39, 1.276896360431191: 49, 1.214927149451818: 49, 1.220919307662669: 28, 1.2263310334820892: 124, 1.2279427212524918: 19, 1.226640241204092: 35, 1.2236067234105348: 51, 1.2126006640617835: 38, 1.2796218160589876: 38, 1.2791454814214382: 1, 1.2121492778080019: 50, 1.2129004231944174: 34, 1.2191223722417: 42, 1.2125611646966434: 75, 1.214003235782338: 37, 1.2090481116504483: 100, 1.228449777818574: 38, 1.2030931019249442: 38, 1.202108914342089: 8, 1.335745712396082: 27, 1.3318568118756557: 5, 1.2: 800, 1.2015594251018944: 30, 1.2719519594218878: 30, 1.2265718248133595: 49, 1.2231051066149634: 39, 1.34917033457108: 38, 1.3452691118898545: 2, 1.346333980411288: 29, 1.3452009255405806: 6, 1.207421304349854: 28, 1.206155159359893: 3, 1.2184213707282132: 49, 1.1898993648436857: 50, 1.1944203935000266: 32, 1.1961795278247005: 8, 1.267603172886147: 28, 1.2649875989704935: 8, 1.1937113295444033: 35, 1.1950458001257787: 7, 1.2458797679452918: 33, 1.241271401451544: 5, 1.190625462653828: 29, 1.1909610246703715: 78, 1.2995504495504495: 1, 1.2878205128205127: 1, 1.288938053097345: 1, 1.285009765625: 1, 1.2836248785228377: 1, 1.2847383720930232: 1, 1.2821290944123314: 1, 1.2820057581573896: 1, 1.2782173498570066: 1, 1.2793250950570343: 1, 1.278003784295175: 1, 1.2754938852304798: 1, 1.2742041198501872: 1, 1.2717411545623836: 1, 1.2704819277108435: 1, 1.2715804066543437: 1, 1.2691636029411764: 1, 1.2690934065934065: 1, 1.2678669097538742: 1, 1.2666515426497278: 1, 1.2654471544715447: 1, 1.2631176999101528: 1, 1.2608132260947273: 1, 1.2607747105966163: 1, 1.258503100088574: 1, 1.2595848056537102: 1, 1.2573374340949033: 1, 1.1950210378681627: 1, 1.195174825174825: 9, 1.1965211459754435: 2, 1.1968113975576662: 20, 1.1762476310802275: 1, 1.1764335223692501: 1, 1.1751412429378532: 1, 1.17459324155194: 1, 1.1747815230961298: 1, 1.1749688667496887: 1, 1.173697270471464: 1, 1.1753407682775712: 1, 1.176980198019802: 1, 1.176434299814929: 1, 1.1773399014778325: 1, 1.175352544451257: 1, 1.1755351681957187: 1, 1.174283973187081: 1, 1.1737545565006076: 1, 1.1746513038204973: 1, 1.1734138972809667: 1, 1.1365953109072375: 1, 1.136826042726348: 1, 1.1359026369168357: 1, 1.1355589276681841: 1, 1.1357900050479555: 1, 1.1360201511335013: 1, 1.135678391959799: 1, 1.1347695390781563: 1, 1.135: 1, 1.1340977068793618: 1, 1.1343283582089552: 1, 1.1339950372208436: 1, 1.1342248637939574: 1, 1.1338932806324111: 1, 1.1330049261083743: 1, 1.1321218074656187: 1, 1.131798138167565: 1, 1.1320293398533008: 1, 1.1306042884990253: 1, 1.1313868613138687: 1, 1.1299709020368573: 1, 1.1302032913843174: 1, 1.1304347826086958: 1, 1.1301204819277109: 1, 1.1292647765497357: 1, 1.1300383877159308: 1, 1.1291866028708135: 1, 1.1288782816229117: 1, 1.1258210376011422: 1, 1.119674067076051: 1, 1.11991984912777: 1, 1.1191114245416078: 1, 1.119882629107981: 1, 1.1190777153558051: 1, 1.119322429906542: 1, 1.1185228331780057: 1, 1.1182473268247326: 1, 1.118491879350348: 1, 1.1182175925925926: 1, 1.117944572748268: 1, 1.11715799170889: 1, 1.1174022988505747: 1, 1.1166208161393856: 1, 1.1163540713632205: 1, 1.1160885440438157: 1, 1.1163325740318906: 1, 1.1150544959128066: 1, 1.1152991840435176: 1, 1.1155429864253392: 1, 1.114778880866426: 1, 1.1145204862674472: 1, 1.1142632524707996: 1, 1.114007171671896: 1, 1.113752236135957: 1, 1.1139955357142857: 1, 1.113245770258237: 1, 1.113488888888889: 1, 1.112743794326241: 1, 1.1134794156706507: 1, 1.112737306843267: 1, 1.1129792860290877: 1, 1.1132204135503738: 1, 1.1124835454146556: 1, 1.1117505470459519: 1, 1.1119921363040628: 1, 1.1117480383609417: 1, 1.111021739130435: 1, 1.1117455492835433: 1, 1.111503466204506: 1, 1.1099178910976664: 1, 1.103968253968254: 1, 1.103273427471117: 1, 1.1039957264957265: 1, 1.102363713798978: 1, 1.1030837941301572: 1, 1.1023971149766651: 1, 1.1026471833968658: 1, 1.1024302620456465: 1, 1.1026793248945148: 1, 1.1019991582491582: 1, 1.1022478991596638: 1, 1.1015716680637049: 1, 1.1018200836820085: 1, 1.1020676691729323: 1, 1.1009371095376927: 1, 1.101185031185031: 1, 1.1009751037344397: 1, 1.1012220381110192: 1, 1.1005578512396694: 1, 1.0998969497114592: 1, 1.1005969534787978: 1, 1.1008425811755036: 1, 1.0992830807046292: 1, 1.099979541734861: 1, 1.0832712369597615: 1, 1.0851341281669151: 1, 1.0869970193740686: 1, 1.0852209431860378: 1, 1.0858679525222552: 1, 1.0857089966679008: 1, 1.0851496121167343: 1, 1.085392843969015: 1, 1.0848362164151637: 1, 1.0850790150679899: 1, 1.0853211009174313: 1, 1.0843704245973644: 1, 1.0842162952137377: 1, 1.0844582269244802: 1, 1.0850947521865888: 1, 1.0724574858286096: 1, 1.0719800332778702: 1, 1.071860465116279: 1, 1.0716417910447762: 1, 1.0648239552484369: 1, 1.0647174770039423: 1, 1.0646113479829453: 1, 1.0652031454783748: 1, 1.2929117489922195: 1, 1.29278356680914: 1, 1.2923733021527546: 1, 1.291964111487616: 1, 1.2918374366666274: 1, 1.2917110375853453: 1, 1.2915849133444224: 1, 1.2917396320388703: 1, 1.2918940820661693: 1, 1.2912081807288174: 1, 1.2916424205515888: 1, 1.2909583835403564: 1, 1.2911128079720247: 1, 1.2909882549316753: 1, 1.2911423538715494: 1, 1.291296187180844: 1, 1.2908939346912456: 1, 1.2910476508953215: 1, 1.2906465823745032: 1, 1.2908001810602838: 1, 1.290400290063404: 1, 1.2905537708263386: 1, 1.2907069889483955: 1, 1.2900328242498231: 1, 1.2901861273883044: 1, 1.2900641020561745: 1, 1.28994233657356: 1, 1.290095260075183: 1, 1.289425585756805: 1, 1.2895785909490984: 1, 1.2894578566083812: 1, 1.2890643290065749: 1, 1.2892171543319866: 1, 1.2893697211790467: 1, 1.2889774685348: 1, 1.2888580048058924: 1, 1.2883558552151473: 1, 1.2833760491635693: 1, 1.1694331690345028: 1, 1.1693104447341736: 1, 1.1693571738815693: 1, 1.1692346643518519: 1, 1.1689433362243422: 1, 1.1688213202368916: 1, 1.1688681969106396: 1, 1.1687463935372187: 1, 1.1686247657488829: 1, 1.1686716611439274: 1, 1.1682138744962578: 1, 1.1682609321058688: 1, 1.1683079355951695: 1, 1.1681870420916536: 1, 1.1680663221360896: 1, 1.1677782558806655: 1, 1.1679928315412187: 1, 1.1687096774193548: 1, 1.169426523297491: 1, 1.1683159100673064: 1, 1.1668596340766153: 1, 1.1667404656477647: 1, 1.166621467313731: 1, 1.1666690442225394: 1, 1.1665502494654312: 1, 1.166431623931624: 1, 1.1663131672597866: 1, 1.1663607910086784: 1}
+LOOP lateness (busy_until - due) at feed: median 0 ms, p90 0 ms, max 0 ms, n=5617
+ratio (speech/dub): tracker 0.877 vs true 0.709   (per-turn sums: counted 0 / dub 0)
+burst-successor ratio measurements: 0
+slice D-check: rejected 155 samples, D-based re-anchors 5
+stretch speed distribution: {1.333097833897957: 1, 1.0933921568627452: 1, 1.35: 30, 1.2105742935278032: 1, 1.2513377824569953: 1, 1.2910417380178483: 1, 1.252860200280075: 1, 1.2536112206050385: 1, 1.2545624217792681: 1, 1.247385885712081: 1, 1.2231045298167074: 2, 1.207603667665812: 1, 1.1995102873012926: 2, 1.2036262052023439: 1, 1.276896360431191: 1, 1.214927149451818: 1, 1.220919307662669: 1, 1.2263310334820892: 3, 1.226640241204092: 1, 1.2236067234105348: 1, 1.2126006640617835: 1, 1.2796218160589876: 1, 1.2121492778080019: 1, 1.2129004231944174: 1, 1.2191223722417: 1, 1.2125611646966434: 2, 1.214003235782338: 1, 1.228449777818574: 1, 1.2090481116504483: 2, 1.2030931019249442: 1, 1.335745712396082: 1, 1.2: 21, 1.2719519594218878: 1, 1.2015594251018944: 1, 1.2265718248133595: 1, 1.2231051066149634: 1, 1.34917033457108: 1, 1.346333980411288: 1, 1.207421304349854: 1, 1.2184213707282132: 1, 1.1898993648436857: 1, 1.1944203935000266: 1, 1.267603172886147: 1, 1.1937113295444033: 1, 1.2458797679452918: 1, 1.190625462653828: 1, 1.1909610246703715: 2, 1.19402670414617: 1, 1.1363636363636365: 1, 1.1171831637372802: 1, 1.0998947811447812: 1, 1.1: 2, 1.084680382072006: 1, 1.2921904595495168: 1, 1.1692168237853517: 1}
+pipeline EMA now: 50.0 ms   dynamic margin now: 850 ms
+
+VOICE CONTINUITY (v1.0.20): lines with >= 1 dub burst: 115/194 (59%)   longest unexplained inter-burst gap: 16049.117647058796 ms (over 98 gaps)
+VOICE CONTINUITY (render-level): lines with >= 1 rendered chunk: 158/194 (81%)   longest unexplained inter-render gap: 1531.3137254902394 ms (over 4915 gaps)
+VAD/feed: turns started 24   tracker-fed speech 518880 ms   gate-rejected frames 1031
+sent to Live: 518880 ms / true speech 489024 ms (106%)   total dub 637470 ms
+stall: episodes 1   reset invocations (old-style count) 2   burst D-check bypass streak now 0
+ratio display (dub/speech): 1.14x (true 1.41x)
+
+SYNC ERROR max/p90 (21d): burst-start |err| max 93530.78431372531 ms, p90 83267.31372548995 ms (n=112); slice-play steady |err| max 96450.9607843135 ms, p90 87945.58823529386 ms (n=710); per-burst END lateness |err| max 95243.21568627434 ms, p90 88274.21568627434 ms (n=100 bursts)
+D-based selection: 10 picks (21a)   split attempts: Kotlin-count 20 vs fixed-count 0 (== splits 0) (21c)
+TRANSCRIPTION ANCHOR (21b): sentences seen 379   ok 63 / no-mk 25 / cons 46 / agree 3   asrLag EMA 796 ms (calibrated from 1 short turns)
+VAD/feed: turns started 24 (5 in last 60 s)   tracker-fed speech 518880 ms (40800 ms in last 60 s)   gate rejects: start-path 43 + in-turn 1031
+FIRST 60 s (restart gate): pairs 9, first sync error at 8229.0 ms, D pinned (>=7.9 s) 0% of the session
+
+KOTLIN-REPORTED vs TRUE (22, §2): 112 bursts with slice records; TRUE end lateness (chunk-level, last chunk) median 46238 / p90(|.|) 84138.25698790129 / max 93664.36151671049 ms (steady-window p90(|.|) 86171.60826032521 ms); KOTLIN-FULL (same last slice, 1.0x + anchor) median 869 / p90(|.|) 1781.372549019521 / max 4920.274509803858; KOTLIN-AT-PLAY (partial burst, what the HUD shows) median 739 / p90(|.|) 1988.8431372549385 / max 6114.784313725599; TRUE err of the last pairing entry's audio (chunk-referenced, same D) median 41385 / p90(|.|) 79816.07926574844 ms
+  bias per burst (kotlin - true), decomposed on the last pairing entry (p90 = p90 of |value|, sim convention): TOTAL median 41703 / p90 78314 / max -1450 / min -92672 ms = PURE 1.0x bias median 203 / p90 419388 / max 420261 / min -75140 + ANCHOR error median 41888 / p90 437193 / max 99 / min -456045 ms (pure bias is 5% / p90 8320% of the burst's dub offset); anchor error over all slices median 42072 / p90 443664 ms; AT-PLAY minus FULL median 404 ms = the partial-burst effect; slice-level |err| p90 TRUE 84666.21424929285 ms (steady 86160.8890279514 ms, n=5454 chunks)
+PER-WINDOW (60 s): pairs [9, 9, 8, 12, 8, 10, 9, 3, 2, 3]; samples [101, 115, 97, 121, 93, 104, 115, 9, 45, 39]; tx ok [9, 9, 6, 12, 8, 10, 9, 0, 0, 0]; tx no-mk [1, 1, 3, 2, 2, 3, 1, 1, 6, 5]
+TX NO-MK REASONS (22, §3/§4): {'b-residual': 23, 'a-no-group-in-window': 2} (a-no-group = no closed group in window; b-residual = merged-group start seconds off; c-refallback = audioAt null + marker >2500 ms)
+TX GROUPS: seen 379, open at end 1
+LAG / 12 s (22, §2): true lag median 59310 / p90 92289.70588235278 / max 99347.51481017924 ms; per-minute true-lag medians [10268, 22261, 37938, 34768, 48062, 54635, 71250, 79114, 88690, 92969]; chunks with true lag >12 s: 6032, >20 s: 5752; last feed sample (incl. D-check rejects) 5088 ms at 599923.8627450978 ms, D end 5868 ms (gap -780 ms); D 60 s 6338.0 / 300 s 6050.0 / max 6595; dropped samples LARGE (>20 s) 114, SMALL (deferred) 3, dropped slices 1; ratio display 1.14x
+STRETCH (22): ratio measurements burst-successor 0, tx-ok 55; floor median 1.21 (first 60 s 1.29, steady 1.19); mean speed used 1.21 (0% of chunks at 1.5x); corrected endLag of last burst 0 ms (kotlin-reported 0 ms); valve fires 4, valve-dropped 2000 ms over 20 chunks; chase accepts 0 (runs []), chase rejects seen 0, D-reanchors 5
+  valve cut lines [134, 137, 160, 164] (dropped ms per line {134: 500, 137: 500, 160: 500, 164: 500})
+
+GATE22 P2-G102:
+  lines with dub >= 90% (render-level)           FAIL
+  max unexplained inter-render gap <= 3000 ms    PASS
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60s >= 40 (min over windows)           FAIL
+  D max <= 8000                                  PASS
+  D pinned 0% of session                         PASS
+  combined burst unpaired fraction < 0.70        PASS
+  slice-play steady |err| median < 500 (TRUE chunk) FAIL
+  slice-play steady |err| p90 < 1000 (TRUE chunk) FAIL
+  per-burst END lateness p90 (TRUE chunk) < 1000 FAIL
+  sync err (burst-start) max < 1000              FAIL
+  sync err (burst-start) p90 < 1000              FAIL
+  line-start steady |err| median < 1200          FAIL
+  dropped audio steady < 5%                      PASS
+  pairs in first 60 s > 0                        PASS
+  sync measurable in first 60 s (not '--')       PASS
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    FAIL
+  GATE22: FAIL
+
+device-signature check P2-G102 (09:21 film B dense: D 5.1 s, LAST SAMPLE 12.0 s, samples/60s 25, pairs/60s 0, pairs first60 4, D pinned 0%, burst 91: 17/66/8/2, turns60 4, fed60 57940, gate 57/60 s, ratio 1.42x, end-late p90 2098 (n=15), slice-play p90 2032, sync max/p90 1750/1714, dropped LARGE 171, stall 3):
+  bursts 116 over 194 lines; burst ok/no-mk/cons/fb 16/88/10/8; samples/60s 40, pairs/60s 3, pairs first 60 s 9
+  D last 5868 ms, D max 6595 ms, D pinned 0%, last sample (accepted) 5.1 s, last feed sample (incl. rejects) 5088 ms, D gap -780 ms
+  true lag median 59310 / p90 92289.70588235278 / max 99347.51481017924 ms; >12 s: 6032 chunks, >20 s: 5752 chunks; dropped LARGE 114, SMALL 3, slices 1; stall episodes 1
+  turns/60s 5, fed/60s 40800 ms, gate rejects/60s ~107, ratio display 1.14x; TRUE end-late p90 84138.25698790129 ms, KOTLIN-AT-PLAY end-late p90 1988.8431372549385 ms
+
+DIAG23 P2-G102:
+  tx lat_tx err vs TRUE lag (ok, n=63): median -33969 (signed) / p90|.| 64294 / max -1213 ms; frac >+600 ms 0.00; frac <-600 ms 1.00
+  tx lat_tx err (R-b blocked, n=17): median -40942 (signed) / p90|.| 83698 ms
+  boundary-sample err vs TRUE lag (tx, n=63): median -33969 (signed) / p10 -64294 / p90 -5672 / max -1213; frac |err|>1500 0.97
+  boundary-sample err vs TRUE lag (vad, n=16): median -65775 (signed) / p10 -91985 / p90 -8437 / max -2623; frac |err|>1500 1.00
+  per-minute (D med / refLag med / true-lag med): [(5338, 5520, 10268), (6338, 5285, 22261), (6022, 5285, 37938), (6050, 5273, 34768), (6050, 5392, 48062), (6050, 5345, 54635), (6330, 5219, 71250), (6113, 5210, 79114), (5650, 5210, 88690), (6244, 5210, 92969)]
+  D end 5868 vs true lag med 59310 -> |err| 53441.605757196434 ms; D pinned steady 0%; R-b blocks 17
+  tx groups: 379 seen, frags/group median 1 (1-frag 100%, >=3-frag 0%); no multi-frag groups
+  ratio pairs n=62 (consec 8%): counted/dub median 1.017 (true world fed/dub 0.755); pause-corrected/dub (K=0.40) median 0.839; pause ms/pair median 2470; floor median 1.21 (steady 1.19); ratio display 1.14x (true 1.32x)
+  ratio display check: tracker ratio() 0.877 vs true fed/dub 0.755; tx-ok ratio measurements 55 (rf meas 55 / skipped 0)
+
+DIAG24-bootstrap P2-G102:
+  seed: loop=5779.0 err=1205.4609929078015 ms; corrected=4138.0 err=-556.0079265748846 ms (mode Sa2, group first/last/closed/startEst=(4341, 4992, True, 3241.0)); true lag med 59310 ms
+  cluster mode switches (unintentional, >1500 ms jumps of the established ref): 0 
+  B-c: trials 0, adopted switches 0; log []
+  first tx-anchor decisions (now, seq, dlag, best_res, lat_tx, outcome):
+    t=7547 seq=1 dlag=5779 best_res=None lat_tx=None cons/agree
+    t=11835 seq=2 dlag=4138 best_res=468.7254901960787 lat_tx=4606.725490196079 ok
+    t=16245 seq=3 dlag=4138 best_res=1468.1176470588234 lat_tx=5606.117647058823 ok
+    t=20447 seq=4 dlag=4138 best_res=137.70588235294053 lat_tx=4275.7058823529405 ok
+    t=28387 seq=5 dlag=4138 best_res=1381.7647058823532 lat_tx=5519.764705882353 ok
+    t=31659 seq=6 dlag=5520 best_res=248.8431372549021 lat_tx=5270.921568627451 ok
+    t=35483 seq=7 dlag=5520 best_res=441.39215686274474 lat_tx=5961.156862745098 ok
+    t=39069 seq=8 dlag=5520 best_res=915.3921568627411 lat_tx=4604.372549019608 ok
+    t=46989 seq=9 dlag=5520 best_res=1517.9803921568673 lat_tx=7037.745098039217 no-mk
+    t=50918 seq=10 dlag=5520 best_res=234.90196078430745 lat_tx=5284.862745098042 ok
+    t=58743 seq=11 dlag=5285 best_res=114.2941176470631 lat_tx=5170.568627450979 ok
+    t=61916 seq=12 dlag=5285 best_res=492.21568627450324 lat_tx=5777.078431372545 ok
+
+GATE23 P2-G102:
+  end-p90 TRUE steady < 1000 ms                  FAIL
+  sync max < 1000 ms (full session)              FAIL
+  sync p90 < 1000 ms                             FAIL
+  sync max < 1000 ms (steady, t>60 s)            FAIL
+  D pinned 0% steady (t>60 s)                    PASS
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60 s >= 40 (min window)                FAIL
+  dropped audio steady < 5%                      PASS
+  line-start steady median < 1200 ms             FAIL
+  |D end - true lag| <= 1000 ms (anti-ratchet)   FAIL
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    FAIL
+  end-p90/|D-lag| vs REPRO                       PENDING (no REPRO yet)
+  GATE23: FAIL (strict) / FAIL (ex-cold-start sync max)
+
+GATE24-bootstrap P2-G102:
+  |seed - true lag| <= 600 ms (first seed)       PASS (|seed err| -556.0079265748846 ms)
+  cluster mode switches after established = 0    PASS (unintentional 0, B-c adopted 0)
+  GATE24: FAIL (gate23 strict=False)
+
+DIAG25-seed/referee P2-G102:
+  (no NewTracker25 instance captured)
+
+GATE25 P2-G102:
+  end-p90 TRUE steady < 1000 ms                        FAIL
+  sync max < 1000 ms (full session)                    FAIL
+  sync p90 < 1000 ms                                   FAIL
+  sync max < 1000 ms (steady, t>60 s)                  FAIL
+  D pinned 0% steady (t>60 s)                          PASS
+  pairs > 0 in EVERY 60 s window                       PASS
+  samples/60 s >= 40 (min window)                      FAIL
+  dropped audio steady < 5%                            PASS
+  line-start steady median < 1200 ms                   FAIL
+  |D end - true lag| <= 1000 ms ABSOLUTE (main bar)    FAIL
+  |seed - true lag| <= 600 ms (first seed)             PASS
+  cluster mode switches after established = 0          PASS
+  |D end - true lag| <= REPRO (reported only)          n/a (|D-lag| 53441.605757196434 vs REPRO None)
+  GATE25: FAIL (strict=False excold=False)
+
+DIAG26 P2-G102:
+  true lag med 59310; D end 5868 (signed err -53442); last sample 5088; hold end 744.2549019608996
+  end-burst TRUE t>60s: p90 85268.94993742154 / max 93664.36151671049 / median 48473.24113475176 (n=102); first-chunk median 47038.49979140592; within-burst growth median 1039.6810828350717 / p90 2111.8099939739477
+  slice-play t>60s: p90 87425.92156862724 / max 96450.9607843135 (n=814); sync t>60s: max 93530.78431372531 / p90 84092.58823529386 (n=101)
+  stretch: mean 1.21, frac>=1.49 0.00, ratio-floor median 1.208; valve fires 4, dropped 2000 ms total, max/60s 1000 ms, last/60s 1000 ms
+  pairs/60s [9, 9, 8, 12, 8, 10, 9, 3, 2, 3] (mean 7.3); samples/60s [101, 115, 97, 121, 93, 104, 115, 9, 45, 39] (mean 83.9); drop steady 0.5%; dropped slices 1; Sb trials 0 adopts 0; seedErr -556.0079265748846
+  end-burst median by minute [5616, 15336, 33986, 30065, 44545, 48814, 67672, 76167, 83263, 89383] (rising = backlog accumulating faster than the drain); total dub 637470 ms; drain check dense-minute: net -11.81 s/min (claim at 1.5x/1.47: +1.76 s/min)
+
+SUM38 P2-G102          TRUEend p90  84138 (t60  85269) KOTend p90   1781 med    689 | TRUEslc p90  84666 KOTslc p90   1939 med    352 | sync max  93531 p90  83267 med  45330 (t60 p90  84093) firstSync   8.2s | pairs mean 7.3 min 2 first60 9 | valve 4/2000 ms stale 2000 ms/0 chk drop 0.5% | D-endErr 53441.605757196434 Dpin 0.0 | HUDmed 0.95 p90 1.03 @300s 0.88 idle 1%
+      end-vs-length: <5s n=80 trueMed 46238 kotMed 689 | 5-15s n=31 trueMed 47634 kotMed 797 | >15s n=1 trueMed 41397 kotMed -4713
+
+##### P2-G102-B32: 25992 vad events, 24 VAD turns (194 lines), 6469 dub chunks, 379 tx-in fragments #####
+=== P2-G102-B32 ===
+D changes: 48   D range: 5000..6595 ms (max 6595)   D last 60 s: [6400.0, 6400.0, 6400.0, 6400.0, 6244.0, 6244.0, 5618.0, 5618.0, 5868.0, 5868.0, 5868.0, 5868.0]
+last sample: 5.1 s   samples/60s: 40   queue: 10   deferred: 3   dropped: 1/114   empty: 74
+turn pairs: total 73, last 60 s: 3   bursts: 116   hold saturated (hold=0): 5
+tc: recv 0 (no-marker 0, anchor-back 0, consist 0, ok 0, fallback 0)
+burst: recv 114 (no-marker 88, anchor-back 0, consist 10, ok 16, fallback 8)
+marker splitting: splits 0
+marker diagnostics: markers now 0, newest marker age None ms, split attempts 0, splits 0, stall resets 0
+BOUNDARY-sample err vs TRUE sample of the same turn: signed median -37058 ms, p10 -73549, p90 -5707 | |err| median 37058 ms, p90 73549 ms, n=79
+slice-sample err vs true lag: median -42722 ms, p10 -83606, p90 -6415, n=919
+BURST SYNC ERROR, TRUE render (n=112): signed median +45330 ms, p10 +7930, p90 +83267 | |err| median 45330 ms, p90 83267 ms, n=112
+LINE-START SYNC ERROR, ACTUAL hold (n=158): signed median +46739 ms, p10 +9088, p90 +85061 | |err| median 46739 ms, p90 85061 ms, n=158
+LINE-START ACTUAL, steady regimes only (n=126): signed median +59374 ms, p10 +6517, p90 +86626 | |err| median 59374 ms, p90 86626 ms, n=126
+LINE-START FRESH-HOLD (n=29): signed median +65834 ms, p10 +8470, p90 +89758 | |err| median 65834 ms, p90 89758 ms, n=29
+SLICE-PLAY SYNC ERROR (n=913): signed median +43896 ms, p10 +8532, p90 +86881 | |err| median 43896 ms, p90 86881 ms, n=913
+SLICE-PLAY, steady regimes only (n=710): signed median +49206 ms, p10 +7318, p90 +87946 | |err| median 49206 ms, p90 87946 ms, n=710
+MEASURED pipeline (what the tracker eats): median 51 ms, p90 53 ms, max 100 ms, n=112
+TRUE pipeline (render - due): median 50 ms, p90 54 ms, max 99 ms
+backlog ahead at burst write: median 0 ms, p90 0 ms, max 66 ms
+DROPPED audio (hold queue, >500 ms overdue): 2000 ms of 637470 ms (0.3%)
+DROPPED audio, steady regimes only (excl. the 30 s continuous stretch 180-300 s): 2000 ms of 441119 ms (0.5%)
+mid-burst pipeline samples (every 20th chunk): median 51 ms, p90 53 ms, n=280
+DECOMP (steady, first slice of each played chunk): pipeline median 50 ms, hold median 435 ms, sample median 5472 ms (true lag median 48589 ms), D median 6088 ms, lag_est median 5468 ms, implied slice-play median -99 ms
+STRETCH actually used at chunk feeds: {1.0077220077220077: 1, 1.0076923076923077: 1, 1.0092095165003836: 1, 1.0076335877862594: 1, 1.0076045627376427: 1, 1.0083396512509477: 1, 1.0075471698113208: 1, 1.0082768999247553: 1, 1.0097597597597598: 1, 1.3380535879273177: 1, 1.3360145016339868: 1, 1.3359743019520631: 1, 1.3359343991658703: 1, 1.336878512229634: 1, 1.3358554712207464: 1, 1.3358164396510979: 1, 1.3377248899559826: 1, 1.3357392256394942: 1, 1.3366668367997956: 1, 1.3356631234207148: 1, 1.3356254817565476: 1, 1.3375001894816623: 1, 1.3365029278995988: 1, 1.3355141596738056: 1, 1.3364227134590567: 1, 1.3373261377945673: 1, 1.337283389867902: 1, 1.33536936566089: 1, 1.3362656431728308: 1, 1.337156930970022: 1, 1.3371153626499144: 1, 1.337074081602233: 1, 1.3351939747012973: 1, 1.336075365125474: 1, 1.3369519326198331: 1, 1.3369117713888556: 1, 1.3359642985503775: 1, 1.3368322646594182: 1, 1.3376955422276946: 1, 1.3376533924471539: 1, 1.3385092512172654: 1, 1.334242093337001: 1, 1.3251686274509804: 9, 1.0933921568627452: 27, 1.0948565213585435: 1, 1.0981106646825398: 1, 1.1013648080065361: 1, 1.1006879230339826: 1, 1.101317632555981: 1, 1.1012942535716352: 1, 1.0993379989856025: 1, 1.35: 1119, 1.2105742935278032: 50, 1.0: 625, 1.2513377824569953: 49, 1.1: 567, 1.2910417380178483: 50, 1.252860200280075: 29, 1.2536112206050385: 50, 1.2545624217792681: 32, 1.247385885712081: 50, 1.2231045298167074: 32, 1.2185446682628633: 36, 1.207603667665812: 57, 1.1995102873012926: 78, 1.2036262052023439: 39, 1.276896360431191: 49, 1.214927149451818: 49, 1.220919307662669: 28, 1.2263310334820892: 124, 1.2279427212524918: 33, 1.226640241204092: 35, 1.2236067234105348: 51, 1.2126006640617835: 38, 1.2796218160589876: 38, 1.2791454814214382: 1, 1.2121492778080019: 50, 1.2129004231944174: 34, 1.2191223722417: 42, 1.2125611646966434: 75, 1.214003235782338: 37, 1.2090481116504483: 100, 1.228449777818574: 38, 1.2030931019249442: 38, 1.202108914342089: 8, 1.335745712396082: 27, 1.3318568118756557: 5, 1.2: 800, 1.2015594251018944: 30, 1.2719519594218878: 30, 1.2265718248133595: 49, 1.2231051066149634: 39, 1.34917033457108: 38, 1.3452691118898545: 2, 1.346333980411288: 29, 1.3452009255405806: 6, 1.207421304349854: 28, 1.206155159359893: 3, 1.2184213707282132: 49, 1.1898993648436857: 50, 1.1944203935000266: 32, 1.1961795278247005: 8, 1.267603172886147: 28, 1.2649875989704935: 8, 1.1937113295444033: 35, 1.1950458001257787: 7, 1.2458797679452918: 33, 1.241271401451544: 5, 1.190625462653828: 29, 1.1909610246703715: 78, 1.2995504495504495: 1, 1.2878205128205127: 1, 1.288938053097345: 1, 1.285009765625: 1, 1.2836248785228377: 1, 1.2847383720930232: 1, 1.2821290944123314: 1, 1.2820057581573896: 1, 1.2782173498570066: 1, 1.2793250950570343: 1, 1.278003784295175: 1, 1.2754938852304798: 1, 1.2742041198501872: 1, 1.2717411545623836: 1, 1.2704819277108435: 1, 1.2715804066543437: 1, 1.2691636029411764: 1, 1.2690934065934065: 1, 1.2678669097538742: 1, 1.2666515426497278: 1, 1.2654471544715447: 1, 1.2631176999101528: 1, 1.2608132260947273: 1, 1.2607747105966163: 1, 1.258503100088574: 1, 1.2595848056537102: 1, 1.2573374340949033: 1, 1.1950210378681627: 1, 1.195174825174825: 1, 1.1936629526462395: 1, 1.1929909784871617: 1, 1.1931487889273358: 1, 1.1916609235010338: 1, 1.1910027472527474: 1, 1.1903490759753594: 1, 1.1913251366120219: 1, 1.19474043715847: 1, 1.1965211459754435: 1, 1.195853161114888: 1, 1.1968113975576662: 1, 1.1945307224848076: 1, 1.1938761776581428: 1, 1.194026845637584: 1, 1.1933779264214046: 1, 1.193529019346231: 1, 1.1936793080505657: 1, 1.1922465208747515: 1, 1.190825082508251: 1, 1.1895984200131666: 1, 1.1827676240208878: 1, 1.181404421326398: 1, 1.1800518134715026: 1, 1.1809954751131222: 1, 1.1796522858982614: 1, 1.1798330122029546: 1, 1.1785028790786947: 1, 1.1786853860880664: 1, 1.1788669637173774: 1, 1.177552314521243: 1, 1.1762476310802275: 1, 1.1764335223692501: 1, 1.1751412429378532: 1, 1.17459324155194: 1, 1.1747815230961298: 1, 1.1749688667496887: 1, 1.173697270471464: 1, 1.1753407682775712: 1, 1.176980198019802: 1, 1.176434299814929: 1, 1.1773399014778325: 1, 1.175352544451257: 1, 1.1755351681957187: 1, 1.174283973187081: 1, 1.1737545565006076: 1, 1.1746513038204973: 1, 1.1734138972809667: 1, 1.1365953109072375: 1, 1.136826042726348: 1, 1.1359026369168357: 1, 1.1355589276681841: 1, 1.1357900050479555: 1, 1.1360201511335013: 1, 1.135678391959799: 1, 1.1347695390781563: 1, 1.135: 1, 1.1340977068793618: 1, 1.1343283582089552: 1, 1.1339950372208436: 1, 1.1342248637939574: 1, 1.1338932806324111: 1, 1.1330049261083743: 1, 1.1321218074656187: 1, 1.131798138167565: 1, 1.1320293398533008: 1, 1.1306042884990253: 1, 1.1313868613138687: 1, 1.1299709020368573: 1, 1.1302032913843174: 1, 1.1304347826086958: 1, 1.1301204819277109: 1, 1.1292647765497357: 1, 1.1300383877159308: 1, 1.1291866028708135: 1, 1.1288782816229117: 1, 1.1258210376011422: 1, 1.119674067076051: 1, 1.11991984912777: 1, 1.1191114245416078: 1, 1.119882629107981: 1, 1.1190777153558051: 1, 1.119322429906542: 1, 1.1185228331780057: 1, 1.1182473268247326: 1, 1.118491879350348: 1, 1.1182175925925926: 1, 1.117944572748268: 1, 1.11715799170889: 1, 1.1174022988505747: 1, 1.1166208161393856: 1, 1.1163540713632205: 1, 1.1160885440438157: 1, 1.1163325740318906: 1, 1.1150544959128066: 1, 1.1152991840435176: 1, 1.1155429864253392: 1, 1.114778880866426: 1, 1.1145204862674472: 1, 1.1142632524707996: 1, 1.114007171671896: 1, 1.113752236135957: 1, 1.1139955357142857: 1, 1.113245770258237: 1, 1.113488888888889: 1, 1.112743794326241: 1, 1.1134794156706507: 1, 1.112737306843267: 1, 1.1129792860290877: 1, 1.1132204135503738: 1, 1.1124835454146556: 1, 1.1117505470459519: 1, 1.1119921363040628: 1, 1.1117480383609417: 1, 1.111021739130435: 1, 1.1117455492835433: 1, 1.111503466204506: 1, 1.1099178910976664: 1, 1.103968253968254: 1, 1.103273427471117: 1, 1.1039957264957265: 1, 1.102363713798978: 1, 1.1030837941301572: 1, 1.1023971149766651: 1, 1.1026471833968658: 1, 1.1024302620456465: 1, 1.1026793248945148: 1, 1.1019991582491582: 1, 1.1022478991596638: 1, 1.1015716680637049: 1, 1.1018200836820085: 1, 1.1020676691729323: 1, 1.1009371095376927: 1, 1.101185031185031: 1, 1.1009751037344397: 1, 1.1012220381110192: 1, 1.1005578512396694: 1, 1.0998969497114592: 1, 1.1005969534787978: 1, 1.1008425811755036: 1, 1.0992830807046292: 1, 1.099979541734861: 1, 1.0993265306122448: 1, 1.0995721271393644: 1, 1.0993696624644165: 1, 1.0987221095334685: 1, 1.0980777013354917: 1, 1.0987671786580437: 1, 1.098125: 1, 1.0979275653923541: 1, 1.0977309236947792: 1, 1.0984155635780184: 1, 1.0982185748598878: 1, 1.0975838658146964: 1, 1.0969521912350597: 1, 1.0971957040572793: 1, 1.0947222222222222: 1, 1.0889282899921198: 1, 1.0896103896103897: 1, 1.0894344069128044: 1, 1.0892591140729126: 1, 1.0882329945269742: 1, 1.0884855581576893: 1, 1.0883132060771328: 1, 1.0881415241057542: 1, 1.0883928571428572: 1, 1.0894879751745539: 1, 1.0914274631497285: 1, 1.0925193798449613: 1, 1.0927631578947368: 1, 1.0925840092699883: 1, 1.0928268414963362: 1, 1.0922277799153521: 1, 1.0916314779270633: 1, 1.0918742813338445: 1, 1.0921163413700727: 1, 1.0919404125286478: 1, 1.0917651544033549: 1, 1.0915905631659055: 1, 1.0914166350170909: 1, 1.091243366186505: 1, 1.0910707529322738: 1, 1.0913109180204004: 1, 1.0911387631975868: 1, 1.0901466716810833: 1, 1.0903456048084148: 1, 1.0832712369597615: 1, 1.0851341281669151: 1, 1.0869970193740686: 1, 1.0852209431860378: 1, 1.0858679525222552: 1, 1.0857089966679008: 1, 1.0851496121167343: 1, 1.085392843969015: 1, 1.0848362164151637: 1, 1.0850790150679899: 1, 1.0853211009174313: 1, 1.0843704245973644: 1, 1.0842162952137377: 1, 1.0844582269244802: 1, 1.0850947521865888: 1, 1.0845454545454545: 1, 1.0839985486211903: 1, 1.0842391304347827: 1, 1.084479015918958: 1, 1.0843264716504153: 1, 1.0837837837837838: 1, 1.0844132469402448: 1, 1.0838721264367817: 1, 1.0833333333333333: 1, 1.0831842576028623: 1, 1.0838098641887062: 1, 1.0832738944365192: 1, 1.08312566749733: 1, 1.0825515280739162: 1, 1.0755375396545646: 1, 1.075783174938402: 1, 1.0748946629213483: 1, 1.0747634069400631: 1, 1.0753851540616246: 1, 1.0745022703457912: 1, 1.0751221214235869: 1, 1.074616991643454: 1, 1.0752347826086956: 1, 1.0743580846634282: 1, 1.0746015246015246: 1, 1.0744725008647527: 1, 1.0743439226519338: 1, 1.0745862068965517: 1, 1.0740880935994495: 1, 1.0739608381999313: 1, 1.0734658896126157: 1, 1.0737076343717904: 1, 1.073948717948718: 1, 1.0741891430522363: 1, 1.0736967632027257: 1, 1.0735714285714286: 1, 1.0738111413043478: 1, 1.0733220338983052: 1, 1.0731979695431473: 1, 1.0730743243243244: 1, 1.0733130904183537: 1, 1.0728282828282827: 1, 1.0727058823529412: 1, 1.0729439409197719: 1, 1.0731813610459269: 1, 1.0726998996319839: 1, 1.0725784903139612: 1, 1.0724574858286096: 1, 1.0719800332778702: 1, 1.071860465116279: 1, 1.0716417910447762: 1, 1.0648239552484369: 1, 1.0647174770039423: 1, 1.0646113479829453: 1, 1.0652031454783748: 1, 1.064748201438849: 1, 1.064990202482038: 1, 1.0645371577574967: 1, 1.2929117489922195: 1, 1.29278356680914: 1, 1.2923733021527546: 1, 1.291964111487616: 1, 1.2918374366666274: 1, 1.2917110375853453: 1, 1.2915849133444224: 1, 1.2917396320388703: 1, 1.2918940820661693: 1, 1.2912081807288174: 1, 1.2916424205515888: 1, 1.2909583835403564: 1, 1.2911128079720247: 1, 1.2909882549316753: 1, 1.2911423538715494: 1, 1.291296187180844: 1, 1.2908939346912456: 1, 1.2910476508953215: 1, 1.2906465823745032: 1, 1.2908001810602838: 1, 1.290400290063404: 1, 1.2905537708263386: 1, 1.2907069889483955: 1, 1.2900328242498231: 1, 1.2901861273883044: 1, 1.2900641020561745: 1, 1.28994233657356: 1, 1.290095260075183: 1, 1.289425585756805: 1, 1.2895785909490984: 1, 1.2894578566083812: 1, 1.2890643290065749: 1, 1.2892171543319866: 1, 1.2893697211790467: 1, 1.2889774685348: 1, 1.2888580048058924: 1, 1.2883558552151473: 1, 1.2833760491635693: 1, 1.1694331690345028: 1, 1.1693104447341736: 1, 1.1693571738815693: 1, 1.1692346643518519: 1, 1.1689433362243422: 1, 1.1688213202368916: 1, 1.1688681969106396: 1, 1.1687463935372187: 1, 1.1686247657488829: 1, 1.1686716611439274: 1, 1.1682138744962578: 1, 1.1682609321058688: 1, 1.1683079355951695: 1, 1.1681870420916536: 1, 1.1680663221360896: 1, 1.1677782558806655: 1, 1.1679928315412187: 1, 1.1687096774193548: 1, 1.169426523297491: 1, 1.1683159100673064: 1, 1.1668596340766153: 1, 1.1667404656477647: 1, 1.166621467313731: 1, 1.1666690442225394: 1, 1.1665502494654312: 1, 1.166431623931624: 1, 1.1663131672597866: 1, 1.1663607910086784: 1}
+LOOP lateness (busy_until - due) at feed: median 0 ms, p90 0 ms, max 0 ms, n=5617
+ratio (speech/dub): tracker 0.877 vs true 0.709   (per-turn sums: counted 0 / dub 0)
+burst-successor ratio measurements: 0
+slice D-check: rejected 155 samples, D-based re-anchors 5
+stretch speed distribution: {1.333097833897957: 1, 1.0933921568627452: 1, 1.35: 29, 1.2105742935278032: 1, 1.2513377824569953: 1, 1.2910417380178483: 1, 1.252860200280075: 1, 1.2536112206050385: 1, 1.2545624217792681: 1, 1.247385885712081: 1, 1.2231045298167074: 2, 1.207603667665812: 1, 1.1995102873012926: 2, 1.2036262052023439: 1, 1.276896360431191: 1, 1.214927149451818: 1, 1.220919307662669: 1, 1.2263310334820892: 3, 1.2279427212524918: 1, 1.226640241204092: 1, 1.2236067234105348: 1, 1.2126006640617835: 1, 1.2796218160589876: 1, 1.2121492778080019: 1, 1.2129004231944174: 1, 1.2191223722417: 1, 1.2125611646966434: 2, 1.214003235782338: 1, 1.228449777818574: 1, 1.2090481116504483: 2, 1.2030931019249442: 1, 1.335745712396082: 1, 1.2: 21, 1.2719519594218878: 1, 1.2015594251018944: 1, 1.2265718248133595: 1, 1.2231051066149634: 1, 1.34917033457108: 1, 1.346333980411288: 1, 1.207421304349854: 1, 1.2184213707282132: 1, 1.1898993648436857: 1, 1.1944203935000266: 1, 1.267603172886147: 1, 1.1937113295444033: 1, 1.2458797679452918: 1, 1.190625462653828: 1, 1.1909610246703715: 2, 1.19402670414617: 1, 1.1363636363636365: 1, 1.1171831637372802: 1, 1.0998947811447812: 1, 1.0894879751745539: 1, 1.084680382072006: 1, 1.0743580846634282: 1, 1.2921904595495168: 1, 1.1692168237853517: 1}
+pipeline EMA now: 50.0 ms   dynamic margin now: 850 ms
+
+VOICE CONTINUITY (v1.0.20): lines with >= 1 dub burst: 115/194 (59%)   longest unexplained inter-burst gap: 16049.117647058796 ms (over 98 gaps)
+VOICE CONTINUITY (render-level): lines with >= 1 rendered chunk: 158/194 (81%)   longest unexplained inter-render gap: 1531.3137254902394 ms (over 4915 gaps)
+VAD/feed: turns started 24   tracker-fed speech 518880 ms   gate-rejected frames 1031
+sent to Live: 518880 ms / true speech 489024 ms (106%)   total dub 637470 ms
+stall: episodes 1   reset invocations (old-style count) 2   burst D-check bypass streak now 0
+ratio display (dub/speech): 1.14x (true 1.41x)
+
+SYNC ERROR max/p90 (21d): burst-start |err| max 93530.78431372531 ms, p90 83267.31372548995 ms (n=112); slice-play steady |err| max 96450.9607843135 ms, p90 87945.58823529386 ms (n=710); per-burst END lateness |err| max 95243.21568627434 ms, p90 88274.21568627434 ms (n=100 bursts)
+D-based selection: 10 picks (21a)   split attempts: Kotlin-count 20 vs fixed-count 0 (== splits 0) (21c)
+TRANSCRIPTION ANCHOR (21b): sentences seen 379   ok 63 / no-mk 25 / cons 46 / agree 3   asrLag EMA 796 ms (calibrated from 1 short turns)
+VAD/feed: turns started 24 (5 in last 60 s)   tracker-fed speech 518880 ms (40800 ms in last 60 s)   gate rejects: start-path 43 + in-turn 1031
+FIRST 60 s (restart gate): pairs 9, first sync error at 8229.0 ms, D pinned (>=7.9 s) 0% of the session
+
+KOTLIN-REPORTED vs TRUE (22, §2): 112 bursts with slice records; TRUE end lateness (chunk-level, last chunk) median 46238 / p90(|.|) 84138.25698790129 / max 93664.36151671049 ms (steady-window p90(|.|) 86171.60826032521 ms); KOTLIN-FULL (same last slice, 1.0x + anchor) median 869 / p90(|.|) 1781.372549019521 / max 4920.274509803858; KOTLIN-AT-PLAY (partial burst, what the HUD shows) median 739 / p90(|.|) 1988.8431372549385 / max 6114.784313725599; TRUE err of the last pairing entry's audio (chunk-referenced, same D) median 41385 / p90(|.|) 79816.07926574844 ms
+  bias per burst (kotlin - true), decomposed on the last pairing entry (p90 = p90 of |value|, sim convention): TOTAL median 41703 / p90 78314 / max -1450 / min -92672 ms = PURE 1.0x bias median 203 / p90 419388 / max 420261 / min -75140 + ANCHOR error median 41888 / p90 437193 / max 99 / min -456045 ms (pure bias is 5% / p90 8320% of the burst's dub offset); anchor error over all slices median 42072 / p90 443664 ms; AT-PLAY minus FULL median 404 ms = the partial-burst effect; slice-level |err| p90 TRUE 84666.21424929285 ms (steady 86160.8890279514 ms, n=5454 chunks)
+PER-WINDOW (60 s): pairs [9, 9, 8, 12, 8, 10, 9, 3, 2, 3]; samples [101, 115, 97, 121, 93, 104, 115, 9, 45, 39]; tx ok [9, 9, 6, 12, 8, 10, 9, 0, 0, 0]; tx no-mk [1, 1, 3, 2, 2, 3, 1, 1, 6, 5]
+TX NO-MK REASONS (22, §3/§4): {'b-residual': 23, 'a-no-group-in-window': 2} (a-no-group = no closed group in window; b-residual = merged-group start seconds off; c-refallback = audioAt null + marker >2500 ms)
+TX GROUPS: seen 379, open at end 1
+LAG / 12 s (22, §2): true lag median 59310 / p90 92289.70588235278 / max 99347.51481017924 ms; per-minute true-lag medians [10268, 22261, 37938, 34768, 48062, 54635, 71250, 79114, 88690, 92969]; chunks with true lag >12 s: 6032, >20 s: 5752; last feed sample (incl. D-check rejects) 5088 ms at 599923.8627450978 ms, D end 5868 ms (gap -780 ms); D 60 s 6338.0 / 300 s 6050.0 / max 6595; dropped samples LARGE (>20 s) 114, SMALL (deferred) 3, dropped slices 1; ratio display 1.14x
+STRETCH (22): ratio measurements burst-successor 0, tx-ok 55; floor median 1.21 (first 60 s 1.29, steady 1.19); mean speed used 1.21 (0% of chunks at 1.5x); corrected endLag of last burst 0 ms (kotlin-reported 0 ms); valve fires 4, valve-dropped 2000 ms over 20 chunks; chase accepts 0 (runs []), chase rejects seen 0, D-reanchors 5
+  valve cut lines [134, 137, 160, 164] (dropped ms per line {134: 500, 137: 500, 160: 500, 164: 500})
+
+GATE22 P2-G102-B32:
+  lines with dub >= 90% (render-level)           FAIL
+  max unexplained inter-render gap <= 3000 ms    PASS
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60s >= 40 (min over windows)           FAIL
+  D max <= 8000                                  PASS
+  D pinned 0% of session                         PASS
+  combined burst unpaired fraction < 0.70        PASS
+  slice-play steady |err| median < 500 (TRUE chunk) FAIL
+  slice-play steady |err| p90 < 1000 (TRUE chunk) FAIL
+  per-burst END lateness p90 (TRUE chunk) < 1000 FAIL
+  sync err (burst-start) max < 1000              FAIL
+  sync err (burst-start) p90 < 1000              FAIL
+  line-start steady |err| median < 1200          FAIL
+  dropped audio steady < 5%                      PASS
+  pairs in first 60 s > 0                        PASS
+  sync measurable in first 60 s (not '--')       PASS
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    FAIL
+  GATE22: FAIL
+
+device-signature check P2-G102-B32 (09:21 film B dense: D 5.1 s, LAST SAMPLE 12.0 s, samples/60s 25, pairs/60s 0, pairs first60 4, D pinned 0%, burst 91: 17/66/8/2, turns60 4, fed60 57940, gate 57/60 s, ratio 1.42x, end-late p90 2098 (n=15), slice-play p90 2032, sync max/p90 1750/1714, dropped LARGE 171, stall 3):
+  bursts 116 over 194 lines; burst ok/no-mk/cons/fb 16/88/10/8; samples/60s 40, pairs/60s 3, pairs first 60 s 9
+  D last 5868 ms, D max 6595 ms, D pinned 0%, last sample (accepted) 5.1 s, last feed sample (incl. rejects) 5088 ms, D gap -780 ms
+  true lag median 59310 / p90 92289.70588235278 / max 99347.51481017924 ms; >12 s: 6032 chunks, >20 s: 5752 chunks; dropped LARGE 114, SMALL 3, slices 1; stall episodes 1
+  turns/60s 5, fed/60s 40800 ms, gate rejects/60s ~107, ratio display 1.14x; TRUE end-late p90 84138.25698790129 ms, KOTLIN-AT-PLAY end-late p90 1988.8431372549385 ms
+
+DIAG23 P2-G102-B32:
+  tx lat_tx err vs TRUE lag (ok, n=63): median -33969 (signed) / p90|.| 64294 / max -1213 ms; frac >+600 ms 0.00; frac <-600 ms 1.00
+  tx lat_tx err (R-b blocked, n=17): median -40942 (signed) / p90|.| 83698 ms
+  boundary-sample err vs TRUE lag (tx, n=63): median -33969 (signed) / p10 -64294 / p90 -5672 / max -1213; frac |err|>1500 0.97
+  boundary-sample err vs TRUE lag (vad, n=16): median -65775 (signed) / p10 -91985 / p90 -8437 / max -2623; frac |err|>1500 1.00
+  per-minute (D med / refLag med / true-lag med): [(5338, 5520, 10268), (6338, 5285, 22261), (6022, 5285, 37938), (6050, 5273, 34768), (6050, 5392, 48062), (6050, 5345, 54635), (6330, 5219, 71250), (6113, 5210, 79114), (5650, 5210, 88690), (6244, 5210, 92969)]
+  D end 5868 vs true lag med 59310 -> |err| 53441.605757196434 ms; D pinned steady 0%; R-b blocks 17
+  tx groups: 379 seen, frags/group median 1 (1-frag 100%, >=3-frag 0%); no multi-frag groups
+  ratio pairs n=62 (consec 8%): counted/dub median 1.017 (true world fed/dub 0.755); pause-corrected/dub (K=0.40) median 0.839; pause ms/pair median 2470; floor median 1.21 (steady 1.19); ratio display 1.14x (true 1.32x)
+  ratio display check: tracker ratio() 0.877 vs true fed/dub 0.755; tx-ok ratio measurements 55 (rf meas 55 / skipped 0)
+
+DIAG24-bootstrap P2-G102-B32:
+  seed: loop=5779.0 err=1205.4609929078015 ms; corrected=4138.0 err=-556.0079265748846 ms (mode Sa2, group first/last/closed/startEst=(4341, 4992, True, 3241.0)); true lag med 59310 ms
+  cluster mode switches (unintentional, >1500 ms jumps of the established ref): 0 
+  B-c: trials 0, adopted switches 0; log []
+  first tx-anchor decisions (now, seq, dlag, best_res, lat_tx, outcome):
+    t=7547 seq=1 dlag=5779 best_res=None lat_tx=None cons/agree
+    t=11835 seq=2 dlag=4138 best_res=468.7254901960787 lat_tx=4606.725490196079 ok
+    t=16245 seq=3 dlag=4138 best_res=1468.1176470588234 lat_tx=5606.117647058823 ok
+    t=20447 seq=4 dlag=4138 best_res=137.70588235294053 lat_tx=4275.7058823529405 ok
+    t=28387 seq=5 dlag=4138 best_res=1381.7647058823532 lat_tx=5519.764705882353 ok
+    t=31659 seq=6 dlag=5520 best_res=248.8431372549021 lat_tx=5270.921568627451 ok
+    t=35483 seq=7 dlag=5520 best_res=441.39215686274474 lat_tx=5961.156862745098 ok
+    t=39069 seq=8 dlag=5520 best_res=915.3921568627411 lat_tx=4604.372549019608 ok
+    t=46989 seq=9 dlag=5520 best_res=1517.9803921568673 lat_tx=7037.745098039217 no-mk
+    t=50918 seq=10 dlag=5520 best_res=234.90196078430745 lat_tx=5284.862745098042 ok
+    t=58743 seq=11 dlag=5285 best_res=114.2941176470631 lat_tx=5170.568627450979 ok
+    t=61916 seq=12 dlag=5285 best_res=492.21568627450324 lat_tx=5777.078431372545 ok
+
+GATE23 P2-G102-B32:
+  end-p90 TRUE steady < 1000 ms                  FAIL
+  sync max < 1000 ms (full session)              FAIL
+  sync p90 < 1000 ms                             FAIL
+  sync max < 1000 ms (steady, t>60 s)            FAIL
+  D pinned 0% steady (t>60 s)                    PASS
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60 s >= 40 (min window)                FAIL
+  dropped audio steady < 5%                      PASS
+  line-start steady median < 1200 ms             FAIL
+  |D end - true lag| <= 1000 ms (anti-ratchet)   FAIL
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    FAIL
+  end-p90/|D-lag| vs REPRO                       PENDING (no REPRO yet)
+  GATE23: FAIL (strict) / FAIL (ex-cold-start sync max)
+
+GATE24-bootstrap P2-G102-B32:
+  |seed - true lag| <= 600 ms (first seed)       PASS (|seed err| -556.0079265748846 ms)
+  cluster mode switches after established = 0    PASS (unintentional 0, B-c adopted 0)
+  GATE24: FAIL (gate23 strict=False)
+
+DIAG25-seed/referee P2-G102-B32:
+  (no NewTracker25 instance captured)
+
+GATE25 P2-G102-B32:
+  end-p90 TRUE steady < 1000 ms                        FAIL
+  sync max < 1000 ms (full session)                    FAIL
+  sync p90 < 1000 ms                                   FAIL
+  sync max < 1000 ms (steady, t>60 s)                  FAIL
+  D pinned 0% steady (t>60 s)                          PASS
+  pairs > 0 in EVERY 60 s window                       PASS
+  samples/60 s >= 40 (min window)                      FAIL
+  dropped audio steady < 5%                            PASS
+  line-start steady median < 1200 ms                   FAIL
+  |D end - true lag| <= 1000 ms ABSOLUTE (main bar)    FAIL
+  |seed - true lag| <= 600 ms (first seed)             PASS
+  cluster mode switches after established = 0          PASS
+  |D end - true lag| <= REPRO (reported only)          n/a (|D-lag| 53441.605757196434 vs REPRO None)
+  GATE25: FAIL (strict=False excold=False)
+
+DIAG26 P2-G102-B32:
+  true lag med 59310; D end 5868 (signed err -53442); last sample 5088; hold end 744.2549019608996
+  end-burst TRUE t>60s: p90 85268.94993742154 / max 93664.36151671049 / median 48473.24113475176 (n=102); first-chunk median 47038.49979140592; within-burst growth median 1039.6810828350717 / p90 2111.8099939739477
+  slice-play t>60s: p90 87425.92156862724 / max 96450.9607843135 (n=814); sync t>60s: max 93530.78431372531 / p90 84092.58823529386 (n=101)
+  stretch: mean 1.21, frac>=1.49 0.00, ratio-floor median 1.208; valve fires 4, dropped 2000 ms total, max/60s 1000 ms, last/60s 1000 ms
+  pairs/60s [9, 9, 8, 12, 8, 10, 9, 3, 2, 3] (mean 7.3); samples/60s [101, 115, 97, 121, 93, 104, 115, 9, 45, 39] (mean 83.9); drop steady 0.5%; dropped slices 1; Sb trials 0 adopts 0; seedErr -556.0079265748846
+  end-burst median by minute [5616, 15336, 33986, 30065, 44545, 48814, 67672, 76167, 83263, 89383] (rising = backlog accumulating faster than the drain); total dub 637470 ms; drain check dense-minute: net -12.28 s/min (claim at 1.5x/1.47: +1.76 s/min)
+
+SUM38 P2-G102-B32      TRUEend p90  84138 (t60  85269) KOTend p90   1781 med    689 | TRUEslc p90  84666 KOTslc p90   1939 med    352 | sync max  93531 p90  83267 med  45330 (t60 p90  84093) firstSync   8.2s | pairs mean 7.3 min 2 first60 9 | valve 4/2000 ms stale 2000 ms/0 chk drop 0.5% | D-endErr 53441.605757196434 Dpin 0.0 | HUDmed 0.95 p90 1.03 @300s 0.88 idle 1%
+      end-vs-length: <5s n=80 trueMed 46238 kotMed 689 | 5-15s n=31 trueMed 47634 kotMed 797 | >15s n=1 trueMed 41397 kotMed -4713
+
+##### P1-G100: 24116 vad events, 88 VAD turns (115 lines), 5375 dub chunks, 227 tx-in fragments #####
+=== P1-G100 ===
+D changes: 3   D range: 5000..8000 ms (max 8000)   D last 60 s: [7997.0, 7997.0, 7997.0, 7997.0, 7997.0, 7997.0, 7997.0, 7997.0, 7997.0, 7997.0, 7997.0, 7997.0]
+last sample: 10.6 s   samples/60s: 62   queue: 20   deferred: 0   dropped: 0/0   empty: 1
+turn pairs: total 69, last 60 s: 6   bursts: 79   hold saturated (hold=0): 44
+tc: recv 0 (no-marker 0, anchor-back 0, consist 0, ok 0, fallback 0)
+burst: recv 77 (no-marker 14, anchor-back 0, consist 8, ok 55, fallback 0)
+marker splitting: splits 0
+marker diagnostics: markers now 0, newest marker age None ms, split attempts 0, splits 0, stall resets 0
+BOUNDARY-sample err vs TRUE sample of the same turn: signed median +4844 ms, p10 +4116, p90 +5810 | |err| median 4844 ms, p90 5810 ms, n=79
+slice-sample err vs true lag: median +5254 ms, p10 +3830, p90 +6756, n=1055
+BURST SYNC ERROR, TRUE render (n=44): signed median -3346 ms, p10 -3365, p90 -2615 | |err| median 3347 ms, p90 3365 ms, n=44
+LINE-START SYNC ERROR, ACTUAL hold (n=110): signed median -3330 ms, p10 -3362, p90 -2515 | |err| median 3331 ms, p90 3363 ms, n=110
+LINE-START ACTUAL, steady regimes only (n=89): signed median -3331 ms, p10 -3363, p90 -2825 | |err| median 3331 ms, p90 3363 ms, n=89
+LINE-START FRESH-HOLD (n=86): signed median -3334 ms, p10 -3363, p90 -2515 | |err| median 3337 ms, p90 3363 ms, n=86
+SLICE-PLAY SYNC ERROR (n=1020): signed median -752 ms, p10 -2670, p90 +1359 | |err| median 1255 ms, p90 2748 ms, n=1020
+SLICE-PLAY, steady regimes only (n=817): signed median -834 ms, p10 -2731, p90 +1248 | |err| median 1255 ms, p90 2748 ms, n=817
+MEASURED pipeline (what the tracker eats): median 52 ms, p90 54 ms, max 54 ms, n=44
+TRUE pipeline (render - due): median 50 ms, p90 52 ms, max 74 ms
+backlog ahead at burst write: median 0 ms, p90 0 ms, max 0 ms
+DROPPED audio (hold queue, >500 ms overdue): 17500 ms of 531842 ms (3.3%)
+DROPPED audio, steady regimes only (excl. the 30 s continuous stretch 180-300 s): 14500 ms of 409769 ms (3.5%)
+mid-burst pipeline samples (every 20th chunk): median 52 ms, p90 56 ms, n=258
+DECOMP (steady, first slice of each played chunk): pipeline median 50 ms, hold median 0 ms, sample median 9966 ms (true lag median 4969 ms), D median 7997 ms, lag_est median 9916 ms, implied slice-play median 2019 ms
+STRETCH actually used at chunk feeds: {1.0: 562, 1.1: 1661, 1.2979382318004413: 99, 1.35: 2845}
+LOOP lateness (busy_until - due) at feed: median 0 ms, p90 0 ms, max 0 ms, n=5167
+ratio (speech/dub): tracker 0.673 vs true 0.826   (per-turn sums: counted 416069 / dub 618996)
+burst-successor ratio measurements: 23
+slice D-check: rejected 306 samples, D-based re-anchors 20
+stretch speed distribution: {1.0: 2, 1.1: 1, 1.2979382318004413: 1, 1.35: 40}
+pipeline EMA now: 50.0 ms   dynamic margin now: 850 ms
+
+VOICE CONTINUITY (v1.0.20): lines with >= 1 dub burst: 78/115 (68%)   longest unexplained inter-burst gap: 37674.0 ms (over 37 gaps)
+VOICE CONTINUITY (render-level): lines with >= 1 rendered chunk: 110/115 (96%)   longest unexplained inter-render gap: 5420.925925925898 ms (over 4843 gaps)
+VAD/feed: turns started 88   tracker-fed speech 478800 ms   gate-rejected frames 1264
+sent to Live: 478800 ms / true speech 453527 ms (106%)   total dub 531842 ms
+stall: episodes 0   reset invocations (old-style count) 0   burst D-check bypass streak now 0
+ratio display (dub/speech): 1.49x (true 1.21x)
+
+SYNC ERROR max/p90 (21d): burst-start |err| max 3371.0 ms, p90 3365.0 ms (n=44); slice-play steady |err| max 3371.0 ms, p90 2748.0 ms (n=817); per-burst END lateness |err| max 3586.0 ms, p90 2464.0 ms (n=79 bursts)
+D-based selection: 55 picks (21a)   split attempts: Kotlin-count 87 vs fixed-count 0 (== splits 0) (21c)
+TRANSCRIPTION ANCHOR (21b): sentences seen 227   ok 24 / no-mk 38 / cons 1 / agree 29   asrLag EMA 600 ms (calibrated from 0 short turns)
+VAD/feed: turns started 88 (8 in last 60 s)   tracker-fed speech 478800 ms (46800 ms in last 60 s)   gate rejects: start-path 131 + in-turn 1264
+FIRST 60 s (restart gate): pairs 4, first sync error at 9955.0 ms, D pinned (>=7.9 s) 99% of the session
+
+KOTLIN-REPORTED vs TRUE (22, §2): 44 bursts with slice records; TRUE end lateness (chunk-level, last chunk) median 2627 / p90(|.|) 2733.520967248187 / max 2934.082644628128 ms (steady-window p90(|.|) 2734.925619834714 ms); KOTLIN-FULL (same last slice, 1.0x + anchor) median 3007 / p90(|.|) 4137.0 / max 6207.0; KOTLIN-AT-PLAY (partial burst, what the HUD shows) median 2796 / p90(|.|) 3941.0 / max 6207.0; TRUE err of the last pairing entry's audio (chunk-referenced, same D) median 2667 / p90(|.|) 2801.595041322289 ms
+  bias per burst (kotlin - true), decomposed on the last pairing entry (p90 = p90 of |value|, sim convention): TOTAL median 5710 / p90 6804 / max 8989 / min 2342 ms = PURE 1.0x bias median 341 / p90 1314 / max 96 / min -5503 + ANCHOR error median 6299 / p90 8343 / max 10659 / min 2318 ms (pure bias is 3% / p90 31% of the burst's dub offset); anchor error over all slices median 5557 / p90 6788 ms; AT-PLAY minus FULL median 0 ms = the partial-burst effect; slice-level |err| p90 TRUE 3286.834710743802 ms (steady 3293.545454545412 ms, n=2752 chunks)
+PER-WINDOW (60 s): pairs [4, 6, 9, 6, 6, 10, 6, 5, 11, 6]; samples [82, 68, 98, 72, 67, 109, 69, 87, 101, 61]; tx ok [4, 2, 4, 2, 0, 4, 2, 0, 3, 3]; tx no-mk [4, 1, 2, 7, 5, 2, 3, 2, 6, 6]
+TX NO-MK REASONS (22, §3/§4): {'a-no-closed-group': 18, 'b-residual': 20} (a-no-group = no closed group in window; b-residual = merged-group start seconds off; c-refallback = audioAt null + marker >2500 ms)
+TX GROUPS: seen 227, open at end 1
+LAG / 12 s (22, §2): true lag median 5045 / p90 5841.31404958677 / max 7045.355371900834 ms; per-minute true-lag medians [5875, 4943, 4957, 5346, 5115, 5013, 4992, 4969, 4943, 5015]; chunks with true lag >12 s: 0, >20 s: 0; last feed sample (incl. D-check rejects) 7747 ms at 596842.0 ms, D end 7997 ms (gap -250 ms); D 60 s 7997.0 / 300 s 7997.0 / max 8000; dropped samples LARGE (>20 s) 0, SMALL (deferred) 0, dropped slices 0; ratio display 1.49x
+STRETCH (22): ratio measurements burst-successor 23, tx-ok 21; floor median 1.00 (first 60 s 1.00, steady 1.00); mean speed used 1.35 (0% of chunks at 1.5x); corrected endLag of last burst 0 ms (kotlin-reported 0 ms); valve fires 35, valve-dropped 17500 ms over 175 chunks; chase accepts 0 (runs []), chase rejects seen 0, D-reanchors 20
+  valve cut lines [7, 9, 11, 17, 20, 22, 24, 28, 30, 33, 35, 39] (dropped ms per line {7: 500, 9: 500, 11: 500, 17: 500, 20: 500, 22: 500, 24: 500, 28: 500, 30: 500, 33: 500, 35: 500, 39: 500})
+
+GATE22 P1-G100:
+  lines with dub >= 90% (render-level)           PASS
+  max unexplained inter-render gap <= 3000 ms    FAIL
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60s >= 40 (min over windows)           PASS
+  D max <= 8000                                  PASS
+  D pinned 0% of session                         FAIL
+  combined burst unpaired fraction < 0.70        PASS
+  slice-play steady |err| median < 500 (TRUE chunk) FAIL
+  slice-play steady |err| p90 < 1000 (TRUE chunk) FAIL
+  per-burst END lateness p90 (TRUE chunk) < 1000 FAIL
+  sync err (burst-start) max < 1000              FAIL
+  sync err (burst-start) p90 < 1000              FAIL
+  line-start steady |err| median < 1200          FAIL
+  dropped audio steady < 5%                      PASS
+  pairs in first 60 s > 0                        PASS
+  sync measurable in first 60 s (not '--')       PASS
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    PASS
+  GATE22: FAIL
+
+device-signature check P1-G100 (09:10 film A: D 5.3 s, last sample 7.8 s, samples/60s 8, pairs/60s 0, pairs first60 4, D pinned 0%, burst 33: 11/18/4 (ok/no-mk/cons), turns60 1, fed60 53820, gate 136/60 s, ratio 1.42x, end-late p90 2448 (n=9), slice-play p90 2098, sync max/p90 1714/1267, dropped large 10, stall 0):
+  bursts 79 over 115 lines; burst ok/no-mk/cons/fb 55/14/8/0; samples/60s 62, pairs/60s 6, pairs first 60 s 4
+  D last 7997 ms, D max 8000 ms, D pinned 99%, last sample (accepted) 10.6 s, last feed sample (incl. rejects) 7747 ms, D gap -250 ms
+  true lag median 5045 / p90 5841.31404958677 / max 7045.355371900834 ms; >12 s: 0 chunks, >20 s: 0 chunks; dropped LARGE 0, SMALL 0, slices 0; stall episodes 0
+  turns/60s 8, fed/60s 46800 ms, gate rejects/60s ~140, ratio display 1.49x; TRUE end-late p90 2733.520967248187 ms, KOTLIN-AT-PLAY end-late p90 3941.0 ms
+
+DIAG23 P1-G100:
+  tx lat_tx err vs TRUE lag (ok, n=24): median 4744 (signed) / p90|.| 5244 / max 5371 ms; frac >+600 ms 1.00; frac <-600 ms 0.00
+  tx lat_tx err (R-b blocked, n=1): median 5430 (signed) / p90|.| 5430 ms
+  boundary-sample err vs TRUE lag (tx, n=24): median 4744 (signed) / p10 4058 / p90 5244 / max 5371; frac |err|>1500 1.00
+  boundary-sample err vs TRUE lag (vad, n=55): median 5182 (signed) / p10 4335 / p90 5957 / max 6286; frac |err|>1500 1.00
+  per-minute (D med / refLag med / true-lag med): [(8000, 9865, 5875), (7997, 9809, 4943), (7997, 9573, 4957), (7997, 9573, 5346), (7997, 9485, 5115), (7997, 9573, 5013), (7997, 9426, 4992), (7997, 9368, 4969), (7997, 9368, 4943), (7997, 9368, 5015)]
+  D end 7997 vs true lag med 5045 -> |err| 2952.3719008264598 ms; D pinned steady 100%; R-b blocks 1
+  tx groups: 227 seen, frags/group median 1 (1-frag 100%, >=3-frag 0%); no multi-frag groups
+  ratio pairs n=23 (consec 13%): counted/dub median 0.917 (true world fed/dub 0.850); pause-corrected/dub (K=0.40) median 0.643; pause ms/pair median 7583; floor median 1.00 (steady 1.00); ratio display 1.49x (true 1.18x)
+  ratio display check: tracker ratio() 0.673 vs true fed/dub 0.850; tx-ok ratio measurements 21 (rf meas 21 / skipped 0)
+
+DIAG24-bootstrap P1-G100:
+  seed: loop=8145.0 err=3577.3223140495866 ms; corrected=9865.0 err=5215.900826446281 ms (mode Sa2-fallback-BaSent, group first/last/closed/startEst=(1140, 1831, True, 40.0)); true lag med 5045 ms
+  cluster mode switches (unintentional, >1500 ms jumps of the established ref): 0 
+  B-c: trials 0, adopted switches 0; log []
+  first tx-anchor decisions (now, seq, dlag, best_res, lat_tx, outcome):
+    t=10073 seq=1 dlag=8145 best_res=None lat_tx=None cons/agree
+    t=15833 seq=2 dlag=9865 best_res=515.0 lat_tx=9350.0 ok
+    t=21841 seq=3 dlag=9865 best_res=218.0 lat_tx=9647.0 ok
+    t=28072 seq=4 dlag=9865 best_res=None lat_tx=None no-mk
+    t=45185 seq=5 dlag=9865 best_res=56.0 lat_tx=9809.0 ok
+    t=49627 seq=6 dlag=9647 best_res=405.0 lat_tx=9242.0 ok
+    t=55199 seq=7 dlag=9647 best_res=5212.0 lat_tx=4435.0 no-mk
+    t=61081 seq=8 dlag=9647 best_res=227.0 lat_tx=9874.0 ok
+    t=66409 seq=9 dlag=9809 best_res=144.0 lat_tx=9953.0 cons/agree
+    t=90843 seq=10 dlag=9809 best_res=169.0 lat_tx=9978.0 cons/agree
+    t=97624 seq=11 dlag=9809 best_res=5385.0 lat_tx=4424.0 no-mk
+    t=107152 seq=12 dlag=9809 best_res=563.0 lat_tx=9246.0 cons/agree
+
+GATE23 P1-G100:
+  end-p90 TRUE steady < 1000 ms                  FAIL
+  sync max < 1000 ms (full session)              FAIL
+  sync p90 < 1000 ms                             FAIL
+  sync max < 1000 ms (steady, t>60 s)            FAIL
+  D pinned 0% steady (t>60 s)                    FAIL
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60 s >= 40 (min window)                PASS
+  dropped audio steady < 5%                      PASS
+  line-start steady median < 1200 ms             FAIL
+  |D end - true lag| <= 1000 ms (anti-ratchet)   FAIL
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    PASS
+  end-p90/|D-lag| vs REPRO                       PENDING (no REPRO yet)
+  GATE23: FAIL (strict) / FAIL (ex-cold-start sync max)
+
+GATE24-bootstrap P1-G100:
+  |seed - true lag| <= 600 ms (first seed)       FAIL (|seed err| 5215.900826446281 ms)
+  cluster mode switches after established = 0    PASS (unintentional 0, B-c adopted 0)
+  GATE24: FAIL (gate23 strict=False)
+
+DIAG25-seed/referee P1-G100:
+  (no NewTracker25 instance captured)
+
+GATE25 P1-G100:
+  end-p90 TRUE steady < 1000 ms                        FAIL
+  sync max < 1000 ms (full session)                    FAIL
+  sync p90 < 1000 ms                                   FAIL
+  sync max < 1000 ms (steady, t>60 s)                  FAIL
+  D pinned 0% steady (t>60 s)                          FAIL
+  pairs > 0 in EVERY 60 s window                       PASS
+  samples/60 s >= 40 (min window)                      PASS
+  dropped audio steady < 5%                            PASS
+  line-start steady median < 1200 ms                   FAIL
+  |D end - true lag| <= 1000 ms ABSOLUTE (main bar)    FAIL
+  |seed - true lag| <= 600 ms (first seed)             FAIL
+  cluster mode switches after established = 0          PASS
+  |D end - true lag| <= REPRO (reported only)          n/a (|D-lag| 2952.3719008264598 vs REPRO None)
+  GATE25: FAIL (strict=False excold=False)
+
+DIAG26 P1-G100:
+  true lag med 5045; D end 7997 (signed err 2952); last sample 10581; hold end 0
+  end-burst TRUE t>60s: p90 2734.925619834714 / max 2934.082644628128 / median -2647.966942148749 (n=39); first-chunk median -3394.322314049583; within-burst growth median 735.6776859504171 / p90 1031.636363636353
+  slice-play t>60s: p90 2751.925925925898 / max 3586.0 (n=928); sync t>60s: max 3371.0 / p90 3365.0 (n=39)
+  stretch: mean 1.23, frac>=1.49 0.00, ratio-floor median 1.0; valve fires 35, dropped 17500 ms total, max/60s 2500 ms, last/60s 1500 ms
+  pairs/60s [4, 6, 9, 6, 6, 10, 6, 5, 11, 6] (mean 6.9); samples/60s [82, 68, 98, 72, 67, 109, 69, 87, 101, 61] (mean 81.4); drop steady 3.5%; dropped slices 0; Sb trials 0 adopts 0; seedErr 5215.900826446281
+  end-burst median by minute [-1636, -2563, -2706, -2497, -2562, -2703, -2546, -2667, -2708, -2648] (rising = backlog accumulating faster than the drain); total dub 531842 ms; drain check dense-minute: net 1.23 s/min (claim at 1.5x/1.47: +1.76 s/min)
+
+SUM38 P1-G100          TRUEend p90   2734 (t60   2735) KOTend p90   4137 med   3007 | TRUEslc p90   3287 KOTslc p90   4089 med   2672 | sync max   3371 p90   3365 med   3347 (t60 p90   3365) firstSync  10.0s | pairs mean 6.9 min 4 first60 4 | valve 35/17500 ms stale 17500 ms/0 chk drop 3.5% | D-endErr 2952.3719008264598 Dpin 1.0 | HUDmed 0.98 p90 1.01 @300s 1.01 idle 3%
+      end-vs-length: <5s n=27 trueMed -2667 kotMed 3007 | 5-15s n=14 trueMed -2379 kotMed 3050 | >15s n=3 trueMed -1616 kotMed 2264
+
+##### P2-G120: 25992 vad events, 24 VAD turns (194 lines), 6465 dub chunks, 379 tx-in fragments #####
+=== P2-G120 ===
+D changes: 36   D range: 4812..5815 ms (max 5815)   D last 60 s: [5565.0, 5815.0, 5815.0, 5815.0, 5815.0, 5815.0, 5815.0, 5815.0, 5815.0, 5815.0, 5815.0, 5565.0]
+last sample: 6.2 s   samples/60s: 63   queue: 14   deferred: 0   dropped: 1/134   empty: 65
+turn pairs: total 75, last 60 s: 5   bursts: 137   hold saturated (hold=0): 3
+tc: recv 0 (no-marker 0, anchor-back 0, consist 0, ok 0, fallback 0)
+burst: recv 135 (no-marker 103, anchor-back 0, consist 11, ok 21, fallback 7)
+marker splitting: splits 0
+marker diagnostics: markers now 0, newest marker age None ms, split attempts 0, splits 0, stall resets 0
+BOUNDARY-sample err vs TRUE sample of the same turn: signed median -3311 ms, p10 -13384, p90 -280 | |err| median 4344 ms, p90 13668 ms, n=80
+slice-sample err vs true lag: median -3516 ms, p10 -11731, p90 -340, n=1048
+BURST SYNC ERROR, TRUE render (n=124): signed median +5768 ms, p10 +371, p90 +14337 | |err| median 5768 ms, p90 14337 ms, n=124
+LINE-START SYNC ERROR, ACTUAL hold (n=177): signed median +5768 ms, p10 +510, p90 +13838 | |err| median 5768 ms, p90 13838 ms, n=177
+LINE-START ACTUAL, steady regimes only (n=141): signed median +6964 ms, p10 +673, p90 +14211 | |err| median 6964 ms, p90 14211 ms, n=141
+LINE-START FRESH-HOLD (n=36): signed median +3377 ms, p10 -460, p90 +13496 | |err| median 3377 ms, p90 13496 ms, n=36
+SLICE-PLAY SYNC ERROR (n=1036): signed median +5376 ms, p10 +1679, p90 +12944 | |err| median 5376 ms, p90 12944 ms, n=1036
+SLICE-PLAY, steady regimes only (n=799): signed median +7041 ms, p10 +1810, p90 +13766 | |err| median 7041 ms, p90 13766 ms, n=799
+MEASURED pipeline (what the tracker eats): median 51 ms, p90 53 ms, max 105 ms, n=124
+TRUE pipeline (render - due): median 50 ms, p90 70 ms, max 104 ms
+backlog ahead at burst write: median 0 ms, p90 0 ms, max 73 ms
+DROPPED audio (hold queue, >500 ms overdue): 6300 ms of 637217 ms (1.0%)
+DROPPED audio, steady regimes only (excl. the 30 s continuous stretch 180-300 s): 5800 ms of 491954 ms (1.2%)
+mid-burst pipeline samples (every 20th chunk): median 53 ms, p90 74 ms, n=313
+DECOMP (steady, first slice of each played chunk): pipeline median 50 ms, hold median 500 ms, sample median 4613 ms (true lag median 11319 ms), D median 5312 ms, lag_est median 4559 ms, implied slice-play median -154 ms
+STRETCH actually used at chunk feeds: {1.0077220077220077: 1, 1.00846805234796: 1, 1.0099846390168972: 1, 1.1: 876, 1.3480328113348246: 1, 1.3489650557620818: 1, 1.3498917716827277: 1, 1.35: 2838, 1.0246138996138996: 1, 1.0258509955041746: 1, 1.3477966781070723: 8, 1.2841068917018283: 58, 1.0: 177, 1.3172793102716018: 33, 1.3443063156731356: 5, 1.345960938077455: 37, 1.334665859612481: 34, 1.326132375460099: 30, 1.3312929081132265: 45, 1.3260448286365496: 42, 1.3235676639417746: 25, 1.3196282262868526: 36, 1.3271132452220213: 60, 1.324286451304765: 37, 1.3303411837200254: 38, 1.3253651055985507: 40, 1.3358538513946978: 36, 1.3432966854858315: 60, 1.345790688735619: 43, 1.3385728455158732: 111, 1.2945172611313218: 51, 1.3352717769035216: 58, 1.2976165724339757: 51, 1.2999663172376152: 25, 1.2974724917865472: 26, 1.2997230636269521: 50, 1.2996973970329542: 18, 1.3063573397365893: 36, 1.311149547631719: 6, 1.3132910918928407: 58, 1.3434670158194877: 38, 1.309975313634244: 113, 1.3136610847234766: 58, 1.3135288859897225: 30, 1.3113523480179718: 60, 1.3228066063837405: 57, 1.3197208534694678: 44, 1.3226883153822164: 37, 1.3233070776902591: 1, 1.3233183674938367: 75, 1.299800796812749: 1, 1.2996031746031746: 1, 1.2994071146245059: 1, 1.2979351032448376: 1, 1.299019607843137: 1, 1.2975609756097561: 1, 1.29863813229572: 1, 1.297192642787996: 1, 1.2982625482625483: 1, 1.2980769230769231: 1, 1.294173829990449: 1, 1.2940057088487154: 1, 1.295066413662239: 1, 1.2936732766761097: 1, 1.2922932330827066: 1, 1.2933458294283036: 1, 1.2919776119402986: 1, 1.2930232558139536: 1, 1.2904717853839038: 1, 1.2903225806451613: 1, 1.2901744719926538: 1, 1.2888482632541134: 1, 1.291058394160584: 1, 1.2885662431941924: 1, 1.2907608695652173: 1, 1.2871287128712872: 1, 1.2893081761006289: 1, 1.2880143112701252: 1, 1.289027653880464: 1, 1.2866015971606033: 1, 1.2876106194690264: 1, 1.2863436123348018: 1, 1.2862159789288852: 1, 1.2872154115586691: 1, 1.2859633827375763: 1, 1.284722222222222: 1, 1.2851948051948052: 1, 1.272991452991453: 1, 1.2772649572649573: 1, 1.2804440649017932: 1, 1.2749152542372881: 1, 1.2759087066779375: 1, 1.275821398483572: 1, 1.2746644295302012: 1, 1.2756485355648537: 1, 1.2766277128547578: 1, 1.2754779717373235: 1, 1.2753935376967689: 1, 1.27320692497939: 1, 1.2752263374485595: 1, 1.2740983606557377: 1, 1.2729795918367348: 1, 1.2729048006509356: 1, 1.272830494728305: 1, 1.2727566693613581: 1, 1.2737096774193548: 1, 1.2715890850722311: 1, 1.27152: 1, 1.2704382470119522: 1, 1.271383147853736: 1, 1.2703087885985747: 1, 1.2712480252764613: 1, 1.270180959874115: 1, 1.2711145996860282: 1, 1.270054730258014: 1, 1.2699922057677318: 1, 1.268944099378882: 1, 1.2698683191324556: 1, 1.270788253477589: 1, 1.2707241910631741: 1, 1.2696853415195701: 1, 1.2686544342507646: 1, 1.2695652173913043: 1, 1.2685410334346503: 1, 1.2655303030303031: 1, 1.2531787584143605: 1, 1.2522354694485842: 1, 1.2531598513011153: 1, 1.2531504818383987: 1, 1.2531411677753141: 1, 1.2522091310751104: 1, 1.2512839325018341: 1, 1.251280175566935: 1, 1.25127644055434: 1, 1.2503633720930232: 1, 1.2503623188405797: 1, 1.2512653651482284: 1, 1.2503602305475503: 1, 1.2494615936826992: 1, 1.2512544802867385: 1, 1.250357142857143: 1, 1.2494661921708186: 1, 1.2503551136363635: 1, 1.2503541076487252: 1, 1.249470712773465: 1, 1.2494722026741731: 1, 1.2503511235955056: 1, 1.2494751574527643: 1, 1.249476622470342: 1, 1.2486091794158554: 1, 1.2477477477477479: 1, 1.2486168741355463: 1, 1.2486206896551726: 1, 1.247766323024055: 1, 1.2477724468814255: 1, 1.2494866529774127: 1, 1.2503415300546448: 1, 1.252766393442623: 1, 1.2442828146143436: 1, 1.244298245614035: 1, 1.244313593539704: 1, 1.243494299128102: 1, 1.2435117056856189: 1, 1.2427000000000001: 1, 1.2427194148936171: 1, 1.2427387267904508: 1, 1.2427579365079366: 1, 1.2435973597359735: 1, 1.2419789612097305: 1, 1.242: 1, 1.2436476751800918: 1, 1.2428524804177545: 1, 1.24287109375: 1, 1.2428896103896103: 1, 1.242908031088083: 1, 1.2429263565891473: 1, 1.2413449163449164: 1, 1.2421644187540142: 1, 1.2421844971172324: 1, 1.2422044728434505: 1, 1.2422243467176546: 1, 1.2422441195168468: 1, 1.2406903103229894: 1, 1.2414981036662451: 1, 1.2415195460277426: 1, 1.2415408805031447: 1, 1.240783699059561: 1, 1.2415832290362954: 1, 1.240829694323144: 1, 1.2400808457711443: 1, 1.240105459057072: 1, 1.2416666666666667: 1, 1.2439938080495356: 1, 1.2447775030902348: 1, 1.2455582973473165: 1, 1.2448031980319805: 1, 1.2445398773006136: 1, 1.2354799513973267: 1, 1.2355151515151515: 1, 1.2355501813784764: 1, 1.234840265220012: 1, 1.2348767288033673: 1, 1.2349130173965206: 1, 1.2342105263157894: 1, 1.2349850746268656: 1, 1.2350208457415128: 1, 1.2343230403800476: 1, 1.2350918790752816: 1, 1.2343971631205672: 1, 1.234433962264151: 1, 1.235197174808711: 1, 1.2352319436288903: 1, 1.233820947922762: 1, 1.235300993571011: 1, 1.2338963308095514: 1, 1.2346511627906978: 1, 1.2339710144927536: 1, 1.2347222222222223: 1, 1.2331120092378753: 1, 1.2218892694063925: 1, 1.2219533029612757: 1, 1.2213231118682566: 1, 1.222080498866213: 1, 1.2207627118644069: 1, 1.2215172024816696: 1, 1.2215813168261114: 1, 1.22164514317799: 1, 1.2210246360582306: 1, 1.2204075935231715: 1, 1.2204735376044569: 1, 1.221218020022247: 1, 1.2199279379157428: 1, 1.2206696181516326: 1, 1.2200607064017661: 1, 1.220126651982379: 1, 1.2208631115997801: 1, 1.2202576754385965: 1, 1.2209906951286262: 1, 1.219721767594108: 1, 1.2204520697167756: 1, 1.220516304347826: 1, 1.219918699186992: 1, 1.2199837750135207: 1, 1.2207073434125268: 1, 1.220770474137931: 1, 1.2195220193340495: 1, 1.2202412868632708: 1, 1.2182620320855615: 1, 1.207377049180328: 1, 1.2087427363972532: 1, 1.2081928345626975: 1, 1.2101895734597157: 1, 1.211546554445029: 1, 1.2122636554621848: 1, 1.2104395604395606: 1, 1.2105221932114882: 1, 1.2118675013041211: 1, 1.2113163371488032: 1, 1.2113966770508826: 1, 1.210849300880373: 1, 1.21218313502328: 1, 1.2116357069143446: 1, 1.2104681069958847: 1, 1.211171032357473: 1, 1.2106301229508196: 1, 1.2107106339468303: 1, 1.2114088820826951: 1, 1.2102544529262087: 1, 1.2115658362989323: 1, 1.2104156107450583: 1, 1.2111082995951417: 1, 1.2111868686868688: 1, 1.2112651209677419: 1, 1.2113430583501006: 1, 1.2102056168505517: 1, 1.2108913370055083: 1, 1.2109695152423787: 1, 1.210443668993021: 1, 1.2117280876494025: 1, 1.2106007944389274: 1, 1.2112791274169559: 1, 1.2107566765578635: 1, 1.2114320987654321: 1, 1.210911330049261: 1, 1.2103931203931204: 1, 1.2092846643802058: 1, 1.209364303178484: 1, 1.2100341796875: 1, 1.208933787731256: 1, 1.2081712062256809: 1, 1.200675349734684: 1, 1.201348747591522: 1, 1.2008649687650168: 1, 1.200959232613909: 1, 1.2016283524904214: 1, 1.2017208413001912: 1, 1.2006673021925642: 1, 1.2019047619047618: 1, 1.2008547008547008: 1, 1.2015173067804648: 1, 1.2010406811731316: 1, 1.2017005196032122: 1, 1.2017916077322017: 1, 1.2018823529411766: 1, 1.2019727571629875: 1, 1.2014995313964387: 1, 1.2021525503041648: 1, 1.2011199253383107: 1, 1.2017707362534948: 1, 1.2024197301070265: 1, 1.2013921113689094: 1, 1.2014821676702176: 1, 1.202127659574468: 1, 1.201661282879557: 1, 1.2017503454629204: 1, 1.200734956361966: 1, 1.200825309491059: 1, 1.2003659652333027: 1, 1.2004566210045662: 1, 1.2005469462169553: 1, 1.2017304189435336: 1, 1.2012721490231713: 1, 1.200815956482321: 1, 1.2003618272274987: 1, 1.200451467268623: 1, 1.2016238159675237: 1, 1.2: 167, 1.1808694181326116: 1, 1.1813619466035823: 1, 1.1806576728499156: 1, 1.1807510946446615: 1, 1.1812415881561238: 1, 1.1809371850856567: 1, 1.1802380154207175: 1, 1.1807267247153381: 1, 1.1804246071547977: 1, 1.1809118236472946: 1, 1.1810040026684456: 1, 1.1807026307026307: 1, 1.181187624750499: 1, 1.1804946879150067: 1, 1.180978441127695: 1, 1.1810698906922823: 1, 1.1803801652892563: 1, 1.1808619550858652: 1, 1.1813427911580336: 1, 1.1814332784184514: 1, 1.1811348684210525: 1, 1.1808374384236453: 1, 1.1813156167979002: 1, 1.181405635648755: 1, 1.1814954188481674: 1, 1.1815849673202614: 1, 1.180805609915199: 1, 1.1770616883116882: 1, 1.177156290531777: 1, 1.1772506476683937: 1, 1.1769641125121242: 1, 1.1766785022595223: 1, 1.1771525314414706: 1, 1.177625644329897: 1, 1.1769614147909968: 1, 1.1770552344251766: 1, 1.178282504012841: 1, 1.1798876404494383: 1, 1.1811136071887034: 1, 1.180823454021147: 1, 1.1805342290467051: 1, 1.1810003195909238: 1, 1.1814655172413793: 1, 1.180423701815865: 1, 1.1805122494432072: 1, 1.1809758423394787: 1, 1.1810634920634921: 1, 1.1815255312400887: 1, 1.180864197530864: 1, 1.1816988294843405: 1, 1.1814118761844599: 1, 1.1811258278145695: 1, 1.1808406801007556: 1, 1.1809276729559748: 1, 1.1817567567567568: 1, 1.1814716033887669: 1, 1.1815575054841743: 1, 1.1812734668335418: 1, 1.18130527599878: 5, 1.1813636363636364: 1, 1.1814467312348669: 1, 1.1818869065618385: 5, 1.1819411057692308: 4, 1.1822667464114833: 1, 1.1837619617224882: 1, 1.1852571770334928: 1, 1.1856886764266508: 1, 1.185765443151298: 1, 1.1858420268256333: 1, 1.1859184281036022: 1, 1.1863474122546103: 14, 1.1805967976710336: 1, 1.181020942408377: 1, 1.1807580598315421: 1, 1.1811810795124782: 1, 1.1809185743262822: 1, 1.1803153022852184: 1, 1.1803958393527882: 1, 1.1801356030005772: 1, 1.1805563562986452: 1, 1.1806363374604087: 1, 1.180716134598792: 1, 1.180456634118323: 1, 1.180536431440046: 1, 1.1809544282029234: 1, 1.180695477962221: 1, 1.1804372677907973: 1, 1.1808537978298117: 1, 1.1809326868225898: 1, 1.1810113960113962: 1, 1.1814261315115286: 1, 1.1801108899630366: 1, 1.17451950254381: 1, 1.1749364586275064: 1, 1.1740276211950396: 1, 1.174774647887324: 1, 1.1745288326300984: 1, 1.1742837078651684: 1, 1.1746982879595846: 1, 1.174453475336323: 1, 1.1748669840380845: 1, 1.1746224832214764: 1, 1.1747067039106145: 1, 1.174463040446304: 1, 1.1748745819397994: 1, 1.1749582405345211: 1, 1.1750417130144606: 1, 1.1747986670369341: 1, 1.1752081021087681: 1, 1.1749653643668605: 1, 1.1743983402489626: 1, 1.1751313243019077: 1, 1.1748895637769188: 1, 1.1749724214009927: 1, 1.1750550964187327: 1, 1.175461051472612: 1, 1.17521990104453: 1, 1.1749794125720558: 1, 1.1753839824465169: 1, 1.1751437962202136: 1, 1.1755473453749317: 1, 1.1754784034991799: 1, 1.1704458945078846: 1, 1.1702144990496877: 1, 1.1699837310195227: 1, 1.1707046070460705: 1, 1.1707904710341095: 1, 1.1705596107055962: 1, 1.1709616423554836: 1, 1.171046950890448: 1, 1.1705010775862068: 1, 1.1702717245090126: 1, 1.1709868244151653: 1, 1.1704429530201343: 1, 1.1708422746781115: 1, 1.1712409541677835: 1, 1.171011777301927: 1, 1.171096256684492: 1, 1.1711805555555554: 1, 1.171264674493063: 1, 1.1713486140724947: 1, 1.1714323748668796: 1, 1.1708931419457735: 1, 1.1709771640998408: 1, 1.1713717166357125: 1, 1.1711446740858507: 1, 1.170918232336597: 1, 1.171621264215816: 1, 1.1713946117274168: 1, 1.1711685571089423: 1, 1.1715603584607275: 1, 1.1716429699842024: 1, 1.1711093585699264: 1, 1.1718076720966895: 1, 1.1705874639391556: 1, 1.1660882045929017: 1, 1.1658717748240812: 1, 1.1659593855766728: 1, 1.1660468140442133: 1, 1.1658311688311689: 1, 1.1662211263950168: 1, 1.1660057024364956: 1, 1.1663947163947164: 1, 1.1658779415567624: 1, 1.1662661498708011: 1, 1.166051612903226: 1, 1.1661381799432844: 1, 1.1665249871200412: 1, 1.1660108024691358: 1, 1.1660971223021581: 1, 1.166482670089859: 1, 1.1659702640348628: 1, 1.1666538560081987: 1, 1.1667391860762735: 1, 1.166526073619632: 1, 1.1666113381001022: 1, 1.1663988778372865: 1, 1.166484076433121: 1, 1.1668660896130345: 1, 1.166653953724892: 1, 1.166738633477267: 1, 1.1665271435819382: 1, 1.1669074778200252: 1, 1.1669916434540388: 1, 1.1670756387553756: 1, 1.1671594642405865: 1, 1.1666540499621498: 1, 1.1673266078184112: 1, 1.167998487522057: 1, 1.1689642137096774: 1, 1.1690458207452166: 1, 1.168539467068879: 1, 1.168914845516202: 1, 1.1687029603612644: 1, 1.169077463023314: 1, 1.1693011022044089: 1, 1.1658807385229542: 1, 1.1659646061814555: 1, 1.1663387297633874: 1, 1.16613184079602: 1, 1.1662152087475148: 1, 1.166298411122145: 1, 1.1660922390280188: 1, 1.1658865775136207: 1, 1.1659698169223158: 1, 1.1663411619283066: 1, 1.3296257796257795: 32}
+LOOP lateness (busy_until - due) at feed: median 0 ms, p90 0 ms, max 0 ms, n=6274
+ratio (speech/dub): tracker 0.752 vs true 0.709   (per-turn sums: counted 33480 / dub 44664)
+burst-successor ratio measurements: 4
+slice D-check: rejected 191 samples, D-based re-anchors 6
+stretch speed distribution: {1.3470949887808525: 1, 1.35: 67, 1.2841068917018283: 1, 1.3172793102716018: 1, 1.345960938077455: 2, 1.334665859612481: 1, 1.3312929081132265: 1, 1.3260448286365496: 2, 1.3196282262868526: 1, 1.3271132452220213: 1, 1.324286451304765: 1, 1.3303411837200254: 1, 1.3253651055985507: 1, 1.3358538513946978: 1, 1.3432966854858315: 1, 1.345790688735619: 2, 1.3385728455158732: 2, 1.2945172611313218: 1, 1.3352717769035216: 1, 1.2976165724339757: 1, 1.2999663172376152: 1, 1.2997230636269521: 2, 1.3063573397365893: 1, 1.3132910918928407: 1, 1.3434670158194877: 2, 1.309975313634244: 1, 1.3136610847234766: 1, 1.3135288859897225: 1, 1.3113523480179718: 1, 1.3228066063837405: 1, 1.3226883153822164: 1, 1.3233183674938367: 3, 1.2749152542372881: 1, 1.2485486211901307: 1, 1.2435973597359735: 1, 1.2328180737217598: 1, 1.2189770821688093: 1, 1.2113163371488032: 1, 1.2015173067804648: 1, 1.2: 4, 1.179177943166441: 1, 1.1812213740458015: 1, 1.1863474122546103: 1, 1.1736378876781224: 1, 1.1709868244151653: 1, 1.165362767880196: 1, 1.3296257796257795: 1}
+pipeline EMA now: 50.0 ms   dynamic margin now: 850 ms
+
+VOICE CONTINUITY (v1.0.20): lines with >= 1 dub burst: 137/194 (71%)   longest unexplained inter-burst gap: 14589.666666666628 ms (over 104 gaps)
+VOICE CONTINUITY (render-level): lines with >= 1 rendered chunk: 177/194 (91%)   longest unexplained inter-render gap: 3035.333333333314 ms (over 5618 gaps)
+VAD/feed: turns started 24   tracker-fed speech 518880 ms   gate-rejected frames 1031
+sent to Live: 518880 ms / true speech 489024 ms (106%)   total dub 637217 ms
+stall: episodes 1   reset invocations (old-style count) 2   burst D-check bypass streak now 0
+ratio display (dub/speech): 1.33x (true 1.41x)
+
+SYNC ERROR max/p90 (21d): burst-start |err| max 18218.333333333314 ms, p90 14337.277777777694 ms (n=124); slice-play steady |err| max 17358.0 ms, p90 13765.666666666686 ms (n=799); per-burst END lateness |err| max 17358.0 ms, p90 14120.314814814832 ms (n=113 bursts)
+D-based selection: 16 picks (21a)   split attempts: Kotlin-count 20 vs fixed-count 0 (== splits 0) (21c)
+TRANSCRIPTION ANCHOR (21b): sentences seen 379   ok 59 / no-mk 46 / cons 63 / agree 6   asrLag EMA 796 ms (calibrated from 1 short turns)
+VAD/feed: turns started 24 (5 in last 60 s)   tracker-fed speech 518880 ms (40800 ms in last 60 s)   gate rejects: start-path 43 + in-turn 1031
+FIRST 60 s (restart gate): pairs 10, first sync error at 8229.0 ms, D pinned (>=7.9 s) 0% of the session
+
+KOTLIN-REPORTED vs TRUE (22, §2): 124 bursts with slice records; TRUE end lateness (chunk-level, last chunk) median 5961 / p90(|.|) 14766.711977935338 / max 18403.695035460987 ms (steady-window p90(|.|) 15252.49605988973 ms); KOTLIN-FULL (same last slice, 1.0x + anchor) median 1147 / p90(|.|) 2503.8333333333285 / max 3489.0; KOTLIN-AT-PLAY (partial burst, what the HUD shows) median 648 / p90(|.|) 1645.0 / max 2839.333333333314; TRUE err of the last pairing entry's audio (chunk-referenced, same D) median 5349 / p90(|.|) 13756.680851063866 ms
+  bias per burst (kotlin - true), decomposed on the last pairing entry (p90 = p90 of |value|, sim convention): TOTAL median 4398 / p90 12559 / max 2053 / min -16947 ms = PURE 1.0x bias median 752 / p90 419064 / max 429673 / min -15521 + ANCHOR error median 6165 / p90 422758 / max 3937 / min -430167 ms (pure bias is 18% / p90 10323% of the burst's dub offset); anchor error over all slices median 6165 / p90 423708 ms; AT-PLAY minus FULL median 651 ms = the partial-burst effect; slice-level |err| p90 TRUE 14175.705673758814 ms (steady 14485.975177304877 ms, n=5758 chunks)
+PER-WINDOW (60 s): pairs [10, 12, 9, 10, 6, 8, 9, 3, 3, 5]; samples [123, 134, 89, 131, 99, 110, 138, 7, 40, 63]; tx ok [10, 11, 7, 10, 4, 8, 9, 0, 0, 0]; tx no-mk [0, 4, 13, 4, 2, 2, 3, 6, 6, 6]
+TX NO-MK REASONS (22, §3/§4): {'b-residual': 44, 'a-no-group-in-window': 1, 'a-no-closed-group': 1} (a-no-group = no closed group in window; b-residual = merged-group start seconds off; c-refallback = audioAt null + marker >2500 ms)
+TX GROUPS: seen 379, open at end 1
+LAG / 12 s (22, §2): true lag median 10656 / p90 18541.13120567368 / max 22984.195035461045 ms; per-minute true-lag medians [5913, 11173, 11456, 6396, 8796, 14622, 15240, 18461, 8984, 7912]; chunks with true lag >12 s: 2609, >20 s: 304; last feed sample (incl. D-check rejects) 6267 ms at 599353.8333333334 ms, D end 5565 ms (gap +702 ms); D 60 s 5062.0 / 300 s 5655.0 / max 5815; dropped samples LARGE (>20 s) 134, SMALL (deferred) 0, dropped slices 1; ratio display 1.33x
+STRETCH (22): ratio measurements burst-successor 4, tx-ok 52; floor median 1.34 (first 60 s 1.35, steady 1.31); mean speed used 1.34 (0% of chunks at 1.5x); corrected endLag of last burst 0 ms (kotlin-reported 0 ms); valve fires 13, valve-dropped 6300 ms over 63 chunks; chase accepts 0 (runs []), chase rejects seen 0, D-reanchors 6
+  valve cut lines [44, 46, 92, 97, 99, 158, 162, 165, 170, 172, 174, 188] (dropped ms per line {44: 500, 46: 500, 92: 500, 97: 500, 99: 500, 158: 500, 162: 500, 165: 500, 170: 500, 172: 500, 174: 500, 188: 500})
+
+GATE22 P2-G120:
+  lines with dub >= 90% (render-level)           PASS
+  max unexplained inter-render gap <= 3000 ms    FAIL
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60s >= 40 (min over windows)           FAIL
+  D max <= 8000                                  PASS
+  D pinned 0% of session                         PASS
+  combined burst unpaired fraction < 0.70        PASS
+  slice-play steady |err| median < 500 (TRUE chunk) FAIL
+  slice-play steady |err| p90 < 1000 (TRUE chunk) FAIL
+  per-burst END lateness p90 (TRUE chunk) < 1000 FAIL
+  sync err (burst-start) max < 1000              FAIL
+  sync err (burst-start) p90 < 1000              FAIL
+  line-start steady |err| median < 1200          FAIL
+  dropped audio steady < 5%                      PASS
+  pairs in first 60 s > 0                        PASS
+  sync measurable in first 60 s (not '--')       PASS
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    FAIL
+  GATE22: FAIL
+
+device-signature check P2-G120 (09:21 film B dense: D 5.1 s, LAST SAMPLE 12.0 s, samples/60s 25, pairs/60s 0, pairs first60 4, D pinned 0%, burst 91: 17/66/8/2, turns60 4, fed60 57940, gate 57/60 s, ratio 1.42x, end-late p90 2098 (n=15), slice-play p90 2032, sync max/p90 1750/1714, dropped LARGE 171, stall 3):
+  bursts 137 over 194 lines; burst ok/no-mk/cons/fb 21/103/11/7; samples/60s 63, pairs/60s 5, pairs first 60 s 10
+  D last 5565 ms, D max 5815 ms, D pinned 0%, last sample (accepted) 6.2 s, last feed sample (incl. rejects) 6267 ms, D gap +702 ms
+  true lag median 10656 / p90 18541.13120567368 / max 22984.195035461045 ms; >12 s: 2609 chunks, >20 s: 304 chunks; dropped LARGE 134, SMALL 0, slices 1; stall episodes 1
+  turns/60s 5, fed/60s 40800 ms, gate rejects/60s ~107, ratio display 1.33x; TRUE end-late p90 14766.711977935338 ms, KOTLIN-AT-PLAY end-late p90 1645.0 ms
+
+DIAG23 P2-G120:
+  tx lat_tx err vs TRUE lag (ok, n=59): median -5033 (signed) / p90|.| 12357 / max 19 ms; frac >+600 ms 0.00; frac <-600 ms 0.88
+  tx lat_tx err (R-b blocked, n=23): median -3339 (signed) / p90|.| 8686 ms
+  boundary-sample err vs TRUE lag (tx, n=59): median -5033 (signed) / p10 -12357 / p90 -324 / max 19; frac |err|>1500 0.69
+  boundary-sample err vs TRUE lag (vad, n=21): median -2944 (signed) / p10 -14781 / p90 15 / max 327; frac |err|>1500 0.71
+  per-minute (D med / refLag med / true-lag med): [(5000, 4138, 5913), (5312, 4335, 11173), (5107, 4311, 11456), (5357, 4334, 6396), (5352, 4317, 8796), (5438, 4357, 14622), (5216, 4357, 15240), (5315, 4270, 18461), (5315, 4327, 8984), (5815, 4400, 7912)]
+  D end 5565 vs true lag med 10656 -> |err| 5091.191489361809 ms; D pinned steady 0%; R-b blocks 23
+  tx groups: 379 seen, frags/group median 1 (1-frag 100%, >=3-frag 0%); no multi-frag groups
+  ratio pairs n=58 (consec 9%): counted/dub median 0.886 (true world fed/dub 0.755); pause-corrected/dub (K=0.40) median 0.751; pause ms/pair median 2071; floor median 1.34 (steady 1.31); ratio display 1.33x (true 1.32x)
+  ratio display check: tracker ratio() 0.752 vs true fed/dub 0.755; tx-ok ratio measurements 52 (rf meas 52 / skipped 0)
+
+DIAG24-bootstrap P2-G120:
+  seed: loop=5779.0 err=1205.4609929078015 ms; corrected=4138.0 err=-497.1843971631206 ms (mode Sa2, group first/last/closed/startEst=(4341, 4992, True, 3241.0)); true lag med 10656 ms
+  cluster mode switches (unintentional, >1500 ms jumps of the established ref): 0 
+  B-c: trials 0, adopted switches 0; log []
+  first tx-anchor decisions (now, seq, dlag, best_res, lat_tx, outcome):
+    t=7547 seq=1 dlag=5779 best_res=None lat_tx=None cons/agree
+    t=11225 seq=2 dlag=4138 best_res=140.83333333333212 lat_tx=3997.166666666668 ok
+    t=15039 seq=3 dlag=4138 best_res=261.5000000000018 lat_tx=4399.500000000002 ok
+    t=18660 seq=4 dlag=4138 best_res=958.5 lat_tx=3179.5 ok
+    t=25468 seq=5 dlag=4138 best_res=15.5 lat_tx=4153.5 ok
+    t=28321 seq=6 dlag=4138 best_res=1164.8333333333321 lat_tx=5302.833333333332 ok
+    t=31614 seq=7 dlag=3997 best_res=253.16666666666424 lat_tx=4250.333333333332 ok
+    t=34707 seq=8 dlag=3997 best_res=357.99999999999636 lat_tx=4355.166666666664 ok
+    t=41765 seq=9 dlag=4154 best_res=181.5 lat_tx=4335.0 ok
+    t=45245 seq=10 dlag=4154 best_res=1084.5 lat_tx=5238.0 cons/agree
+    t=52479 seq=11 dlag=4154 best_res=254.5 lat_tx=4408.0 ok
+    t=56042 seq=12 dlag=4335 best_res=253.33333333333576 lat_tx=4588.333333333336 ok
+
+GATE23 P2-G120:
+  end-p90 TRUE steady < 1000 ms                  FAIL
+  sync max < 1000 ms (full session)              FAIL
+  sync p90 < 1000 ms                             FAIL
+  sync max < 1000 ms (steady, t>60 s)            FAIL
+  D pinned 0% steady (t>60 s)                    PASS
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60 s >= 40 (min window)                FAIL
+  dropped audio steady < 5%                      PASS
+  line-start steady median < 1200 ms             FAIL
+  |D end - true lag| <= 1000 ms (anti-ratchet)   FAIL
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    FAIL
+  end-p90/|D-lag| vs REPRO                       PENDING (no REPRO yet)
+  GATE23: FAIL (strict) / FAIL (ex-cold-start sync max)
+
+GATE24-bootstrap P2-G120:
+  |seed - true lag| <= 600 ms (first seed)       PASS (|seed err| -497.1843971631206 ms)
+  cluster mode switches after established = 0    PASS (unintentional 0, B-c adopted 0)
+  GATE24: FAIL (gate23 strict=False)
+
+DIAG25-seed/referee P2-G120:
+  (no NewTracker25 instance captured)
+
+GATE25 P2-G120:
+  end-p90 TRUE steady < 1000 ms                        FAIL
+  sync max < 1000 ms (full session)                    FAIL
+  sync p90 < 1000 ms                                   FAIL
+  sync max < 1000 ms (steady, t>60 s)                  FAIL
+  D pinned 0% steady (t>60 s)                          PASS
+  pairs > 0 in EVERY 60 s window                       PASS
+  samples/60 s >= 40 (min window)                      FAIL
+  dropped audio steady < 5%                            PASS
+  line-start steady median < 1200 ms                   FAIL
+  |D end - true lag| <= 1000 ms ABSOLUTE (main bar)    FAIL
+  |seed - true lag| <= 600 ms (first seed)             PASS
+  cluster mode switches after established = 0          PASS
+  |D end - true lag| <= REPRO (reported only)          n/a (|D-lag| 5091.191489361809 vs REPRO None)
+  GATE25: FAIL (strict=False excold=False)
+
+DIAG26 P2-G120:
+  true lag med 10656; D end 5565 (signed err -5091); last sample 6162.833333333372; hold end 115.0
+  end-burst TRUE t>60s: p90 14778.843183609133 / max 18403.695035460987 / median 6392.871552403492 (n=112); first-chunk median 6326.53900709236; within-burst growth median 482.4499605988967 / p90 938.574074074073
+  slice-play t>60s: p90 13304.240740740788 / max 17358.0 (n=924); sync t>60s: max 18218.333333333314 / p90 14338.0 (n=111)
+  stretch: mean 1.28, frac>=1.49 0.00, ratio-floor median 1.336; valve fires 13, dropped 6500 ms total, max/60s 2500 ms, last/60s 1300 ms
+  pairs/60s [10, 12, 9, 10, 6, 8, 9, 3, 3, 5] (mean 7.5); samples/60s [123, 134, 89, 131, 99, 110, 138, 7, 40, 63] (mean 93.4); drop steady 1.2%; dropped slices 1; Sb trials 0 adopts 0; seedErr -497.1843971631206
+  end-burst median by minute [1921, 5650, 8638, 1414, 3783, 10109, 10936, 14351, 14365, 2310] (rising = backlog accumulating faster than the drain); total dub 637217 ms; drain check dense-minute: net -7.69 s/min (claim at 1.5x/1.47: +1.76 s/min)
+
+SUM38 P2-G120          TRUEend p90  14767 (t60  14779) KOTend p90   2504 med   1044 | TRUEslc p90  14176 KOTslc p90   2212 med    754 | sync max  18218 p90  14337 med   5768 (t60 p90  14338) firstSync   8.2s | pairs mean 7.5 min 3 first60 10 | valve 13/6500 ms stale 6300 ms/0 chk drop 1.2% | D-endErr 5091.191489361809 Dpin 0.0 | HUDmed 1.07 p90 1.20 @300s 1.22 idle 3%
+      end-vs-length: <5s n=93 trueMed 6261 kotMed 832 | 5-15s n=30 trueMed 4553 kotMed 1698 | >15s n=1 trueMed 9886 kotMed 1486
+

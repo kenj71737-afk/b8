@@ -1,0 +1,1616 @@
+CLOCK CHECK: buggy lech -135043353 ms, khung -135043346 ms, phat 0 ms (estimated) — reproduces the device screenshot exactly (suspend = 135035353 ms = 37.5 h)
+CLOCK CHECK: System.nanoTime() reference + |.| > 60 s guard rejects the garbage, accepts sane values: PASS
+
+sim1038 DEVICE REPRODUCTION: ABCD tracker, (r, applied speed) = device-measured pairs. Bars are REPRODUCTION against the photos, not the sim gate.
+
+WORLD-DEV P1-photo1: 115 lines, 88 VAD turns (8.8/60s), speech 45.4 s/60s, turns60(last) 8 fed60(last) 46800
+WORLD-DEV P2-photo2: 194 lines, 24 VAD turns (2.4/60s), speech 48.9 s/60s, turns60(last) 5 fed60(last) 40800
+TARGETS: P1 11.0 turns/60s, 51.6 s speech/60s; P2 2.0 turns/60s, 49.3 s speech/60s.
+
+PHOTO TARGETS: P1 KOTend p90 7353 KOTslc p90 9115 syncMax 2187 pairs 6/60s firstSync 43s burst 8/41 valve 6000ms staleChk 4 HUD 0.78 | P2 KOTend p90 6528 KOTslc p90 5287 syncMax 4806 p90 2630 pairs 3/60s firstSync 9s burst 29/52 valve 6000ms staleChk 6 HUD 1.02 (user: moi gan khop).
+
+##### P1-CTRL-meas: 24116 vad events, 88 VAD turns (115 lines), 5351 dub chunks, 227 tx-in fragments #####
+=== P1-CTRL-meas ===
+D changes: 4   D range: 5000..8000 ms (max 8000)   D last 60 s: [7934.0, 7934.0, 7934.0, 7934.0, 7934.0, 7934.0, 7934.0, 7934.0, 7934.0, 7934.0, 7934.0, 7934.0]
+last sample: 8.3 s   samples/60s: 87   queue: 15   deferred: 0   dropped: 0/0   empty: 1
+turn pairs: total 100, last 60 s: 8   bursts: 111   hold saturated (hold=0): 62
+tc: recv 0 (no-marker 0, anchor-back 0, consist 0, ok 0, fallback 0)
+burst: recv 109 (no-marker 24, anchor-back 0, consist 7, ok 78, fallback 0)
+marker splitting: splits 0
+marker diagnostics: markers now 0, newest marker age None ms, split attempts 0, splits 0, stall resets 0
+BOUNDARY-sample err vs TRUE sample of the same turn: signed median +4982 ms, p10 +4231, p90 +5811 | |err| median 4982 ms, p90 5811 ms, n=116
+slice-sample err vs true lag: median +5020 ms, p10 +4050, p90 +6020, n=1051
+BURST SYNC ERROR, TRUE render (n=62): signed median -3295 ms, p10 -3341, p90 -3266 | |err| median 3297 ms, p90 3341 ms, n=62
+LINE-START SYNC ERROR, ACTUAL hold (n=110): signed median -3266 ms, p10 -3329, p90 -2939 | |err| median 3266 ms, p90 3335 ms, n=110
+LINE-START ACTUAL, steady regimes only (n=88): signed median -3266 ms, p10 -3340, p90 -2943 | |err| median 3267 ms, p90 3340 ms, n=88
+LINE-START FRESH-HOLD (n=82): signed median -3266 ms, p10 -3324, p90 -2942 | |err| median 3266 ms, p90 3324 ms, n=82
+SLICE-PLAY SYNC ERROR (n=1001): signed median -1485 ms, p10 -2814, p90 +12 | |err| median 1485 ms, p90 2814 ms, n=1001
+SLICE-PLAY, steady regimes only (n=795): signed median -1505 ms, p10 -2836, p90 -4 | |err| median 1505 ms, p90 2836 ms, n=795
+MEASURED pipeline (what the tracker eats): median 52 ms, p90 54 ms, max 325 ms, n=62
+TRUE pipeline (render - due): median 224 ms, p90 376 ms, max 521 ms
+backlog ahead at burst write: median 0 ms, p90 0 ms, max 341 ms
+DROPPED audio (hold queue, >500 ms overdue): 24500 ms of 529470 ms (4.6%)
+DROPPED audio, steady regimes only (excl. the 30 s continuous stretch 180-300 s): 19000 ms of 398917 ms (4.8%)
+mid-burst pipeline samples (every 20th chunk): median 215 ms, p90 374 ms, n=253
+DECOMP (steady, first slice of each played chunk): pipeline median 207 ms, hold median 0 ms, sample median 9270 ms (true lag median 4201 ms), D median 7934 ms, lag_est median 9344 ms, implied slice-play median 1520 ms
+STRETCH actually used at chunk feeds: {1.0: 42, 1.1: 510, 1.2: 50, 1.25: 1072, 1.3228545696273106: 160, 1.2040121975322586: 19, 1.35: 2613, 1.1572367985524197: 6, 1.3296291422581803: 100, 1.307388295465396: 1, 1.3202030945326546: 107, 1.3228197006697453: 50, 1.3093885526589186: 38, 1.3019213174748399: 56, 1.312234610513769: 34, 1.3073908122836295: 62, 1.3470059344806977: 42, 1.3276138528984573: 4, 1.34409286589421: 10, 1.3474405267629563: 6, 1.3456417613826674: 49, 1.3424381860112096: 41}
+LOOP lateness (busy_until - due) at feed: median 0 ms, p90 74 ms, max 219 ms, n=5072
+ratio (speech/dub): tracker 0.721 vs true 0.826   (per-turn sums: counted 519331 / dub 720878)
+burst-successor ratio measurements: 47
+slice D-check: rejected 128 samples, D-based re-anchors 1
+stretch speed distribution: {1.0: 1, 1.25: 2, 1.3228545696273106: 2, 1.2040121975322586: 1, 1.35: 41, 1.1572367985524197: 1, 1.3296291422581803: 2, 1.3202030945326546: 2, 1.3228197006697453: 1, 1.3093885526589186: 1, 1.3019213174748399: 1, 1.312234610513769: 1, 1.3073908122836295: 1, 1.3470059344806977: 1, 1.3276138528984573: 1, 1.34409286589421: 1, 1.3456417613826674: 1, 1.3424381860112096: 1}
+pipeline EMA now: 257.0 ms   dynamic margin now: 1057 ms
+
+VOICE CONTINUITY (v1.0.20): lines with >= 1 dub burst: 110/115 (96%)   longest unexplained inter-burst gap: 15471.0 ms (over 55 gaps)
+VOICE CONTINUITY (render-level): lines with >= 1 rendered chunk: 110/115 (96%)   longest unexplained inter-render gap: 7781.703703703741 ms (over 4655 gaps)
+VAD/feed: turns started 88   tracker-fed speech 478800 ms   gate-rejected frames 1264
+sent to Live: 478800 ms / true speech 453527 ms (106%)   total dub 529470 ms
+stall: episodes 0   reset invocations (old-style count) 0   burst D-check bypass streak now 0
+ratio display (dub/speech): 1.39x (true 1.21x)
+
+SYNC ERROR max/p90 (21d): burst-start |err| max 3363.0 ms, p90 3341.0 ms (n=62); slice-play steady |err| max 3341.0 ms, p90 2835.925925925927 ms (n=795); per-burst END lateness |err| max 1100.962962965481 ms, p90 841.7037037031259 ms (n=111 bursts)
+D-based selection: 77 picks (21a)   split attempts: Kotlin-count 87 vs fixed-count 0 (== splits 0) (21c)
+TRANSCRIPTION ANCHOR (21b): sentences seen 227   ok 38 / no-mk 34 / cons 0 / agree 46   asrLag EMA 600 ms (calibrated from 0 short turns)
+VAD/feed: turns started 88 (8 in last 60 s)   tracker-fed speech 478800 ms (46800 ms in last 60 s)   gate rejects: start-path 131 + in-turn 1264
+FIRST 60 s (restart gate): pairs 6, first sync error at 9955.0 ms, D pinned (>=7.9 s) 99% of the session
+
+KOTLIN-REPORTED vs TRUE (22, §2): 62 bursts with slice records; TRUE end lateness (chunk-level, last chunk) median 3709 / p90(|.|) 3814.4808692998486 / max 3851.819100091867 ms (steady-window p90(|.|) 3817.881848790974 ms); KOTLIN-FULL (same last slice, 1.0x + anchor) median 2693 / p90(|.|) 4095.666666666628 / max 5428.333333333372; KOTLIN-AT-PLAY (partial burst, what the HUD shows) median 2600 / p90(|.|) 3989.3333333333285 / max 5428.333333333372; TRUE err of the last pairing entry's audio (chunk-referenced, same D) median 3701 / p90(|.|) 3807.143556779949 ms
+  bias per burst (kotlin - true), decomposed on the last pairing entry (p90 = p90 of |value|, sim convention): TOTAL median 6309 / p90 7768 / max 9062 / min 4082 ms = PURE 1.0x bias median 982 / p90 1486 / max 1506 / min -6096 + ANCHOR error median 5784 / p90 7946 / max 12194 / min 2632 ms (pure bias is 26% / p90 28% of the burst's dub offset); anchor error over all slices median 5367 / p90 6473 ms; AT-PLAY minus FULL median 0 ms = the partial-burst effect; slice-level |err| p90 TRUE 3713.1444750535884 ms (steady 3719.692990511183 ms, n=2927 chunks)
+PER-WINDOW (60 s): pairs [6, 10, 11, 10, 10, 12, 9, 12, 12, 8]; samples [66, 106, 118, 103, 105, 119, 100, 118, 104, 84]; tx ok [4, 5, 5, 6, 2, 5, 2, 4, 2, 3]; tx no-mk [1, 2, 3, 1, 8, 2, 4, 3, 4, 6]
+TX NO-MK REASONS (22, §3/§4): {'b-residual': 17, 'a-no-closed-group': 17} (a-no-group = no closed group in window; b-residual = merged-group start seconds off; c-refallback = audioAt null + marker >2500 ms)
+TX GROUPS: seen 227, open at end 1
+LAG / 12 s (22, §2): true lag median 4181 / p90 4487.7878787878435 / max 4583.677685950417 ms; per-minute true-lag medians [4149, 4189, 4184, 4141, 4200, 4185, 4178, 4177, 4210, 4184]; chunks with true lag >12 s: 0, >20 s: 0; last feed sample (incl. D-check rejects) 8343 ms at 599985.3333333334 ms, D end 7934 ms (gap +409 ms); D 60 s 7981.0 / 300 s 7934.0 / max 8000; dropped samples LARGE (>20 s) 0, SMALL (deferred) 0, dropped slices 0; ratio display 1.39x
+STRETCH (22): ratio measurements burst-successor 47, tx-ok 34; floor median 1.32 (first 60 s 1.32, steady 1.35); mean speed used 1.35 (0% of chunks at 1.5x); corrected endLag of last burst 0 ms (kotlin-reported 0 ms); valve fires 49, valve-dropped 24500 ms over 245 chunks; chase accepts 0 (runs []), chase rejects seen 0, D-reanchors 1
+  valve cut lines [10, 12, 15, 17, 19, 21, 26, 28, 30, 32, 34, 36] (dropped ms per line {10: 500, 12: 500, 15: 500, 17: 500, 19: 500, 21: 500, 26: 500, 28: 500, 30: 500, 32: 500, 34: 500, 36: 500})
+
+GATE22 P1-CTRL-meas:
+  lines with dub >= 90% (render-level)           PASS
+  max unexplained inter-render gap <= 3000 ms    FAIL
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60s >= 40 (min over windows)           PASS
+  D max <= 8000                                  PASS
+  D pinned 0% of session                         FAIL
+  combined burst unpaired fraction < 0.70        PASS
+  slice-play steady |err| median < 500 (TRUE chunk) FAIL
+  slice-play steady |err| p90 < 1000 (TRUE chunk) FAIL
+  per-burst END lateness p90 (TRUE chunk) < 1000 FAIL
+  sync err (burst-start) max < 1000              FAIL
+  sync err (burst-start) p90 < 1000              FAIL
+  line-start steady |err| median < 1200          FAIL
+  dropped audio steady < 5%                      PASS
+  pairs in first 60 s > 0                        PASS
+  sync measurable in first 60 s (not '--')       PASS
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    PASS
+  GATE22: FAIL
+
+device-signature check P1-CTRL-meas (09:10 film A: D 5.3 s, last sample 7.8 s, samples/60s 8, pairs/60s 0, pairs first60 4, D pinned 0%, burst 33: 11/18/4 (ok/no-mk/cons), turns60 1, fed60 53820, gate 136/60 s, ratio 1.42x, end-late p90 2448 (n=9), slice-play p90 2098, sync max/p90 1714/1267, dropped large 10, stall 0):
+  bursts 111 over 115 lines; burst ok/no-mk/cons/fb 78/24/7/0; samples/60s 87, pairs/60s 8, pairs first 60 s 6
+  D last 7934 ms, D max 8000 ms, D pinned 99%, last sample (accepted) 8.3 s, last feed sample (incl. rejects) 8343 ms, D gap +409 ms
+  true lag median 4181 / p90 4487.7878787878435 / max 4583.677685950417 ms; >12 s: 0 chunks, >20 s: 0 chunks; dropped LARGE 0, SMALL 0, slices 0; stall episodes 0
+  turns/60s 8, fed/60s 46800 ms, gate rejects/60s ~140, ratio display 1.39x; TRUE end-late p90 3814.4808692998486 ms, KOTLIN-AT-PLAY end-late p90 3989.3333333333285 ms
+
+DIAG23 P1-CTRL-meas:
+  tx lat_tx err vs TRUE lag (ok, n=38): median 4964 (signed) / p90|.| 5294 / max 5381 ms; frac >+600 ms 0.97; frac <-600 ms 0.00
+  boundary-sample err vs TRUE lag (tx, n=38): median 4964 (signed) / p10 4116 / p90 5294 / max 5381; frac |err|>1500 0.97
+  boundary-sample err vs TRUE lag (vad, n=78): median 5183 (signed) / p10 4348 / p90 6023 / max 6286; frac |err|>1500 1.00
+  per-minute (D med / refLag med / true-lag med): [(8000, 9865, 4149), (7981, 9636, 4189), (7981, 9576, 4184), (7934, 9541, 4141), (7934, 9541, 4200), (7934, 9613, 4185), (7934, 9552, 4178), (7934, 9552, 4177), (7934, 9636, 4210), (7934, 9235, 4184)]
+  D end 7934 vs true lag med 4181 -> |err| 3752.793388429738 ms; D pinned steady 100%; R-b blocks 0
+  tx groups: 227 seen, frags/group median 1 (1-frag 100%, >=3-frag 0%); no multi-frag groups
+  ratio pairs n=37 (consec 11%): counted/dub median 0.920 (true world fed/dub 0.854); pause-corrected/dub (K=0.40) median 0.643; pause ms/pair median 7583; floor median 1.32 (steady 1.35); ratio display 1.39x (true 1.17x)
+  ratio display check: tracker ratio() 0.721 vs true fed/dub 0.854; tx-ok ratio measurements 34 (rf meas 34 / skipped 0)
+
+DIAG24-bootstrap P1-CTRL-meas:
+  seed: loop=8145.0 err=3577.3223140495866 ms; corrected=9865.0 err=5349.234159779615 ms (mode Sa2-fallback-BaSent, group first/last/closed/startEst=(1140, 1831, True, 40.0)); true lag med 4181 ms
+  cluster mode switches (unintentional, >1500 ms jumps of the established ref): 0 
+  B-c: trials 0, adopted switches 0; log []
+  first tx-anchor decisions (now, seq, dlag, best_res, lat_tx, outcome):
+    t=10073 seq=1 dlag=8145 best_res=None lat_tx=None cons/agree
+    t=15468 seq=2 dlag=9865 best_res=229.0 lat_tx=9636.0 ok
+    t=21128 seq=3 dlag=9865 best_res=178.0 lat_tx=9687.0 ok
+    t=33186 seq=4 dlag=9865 best_res=5286.0 lat_tx=4579.0 ok
+    t=38743 seq=5 dlag=9865 best_res=324.0 lat_tx=9541.0 ok
+    t=43941 seq=6 dlag=9636 best_res=197.0 lat_tx=9833.0 cons/agree
+    t=48316 seq=7 dlag=9636 best_res=785.0 lat_tx=8851.0 cons/agree
+    t=55175 seq=8 dlag=9636 best_res=5166.0 lat_tx=4470.0 no-mk
+    t=61038 seq=9 dlag=9636 best_res=212.0 lat_tx=9848.0 ok
+    t=66495 seq=10 dlag=9636 best_res=337.0 lat_tx=9299.0 ok
+    t=71065 seq=11 dlag=9636 best_res=280.0 lat_tx=9356.0 ok
+    t=76212 seq=12 dlag=9636 best_res=294.0 lat_tx=9930.0 ok
+
+GATE23 P1-CTRL-meas:
+  end-p90 TRUE steady < 1000 ms                  FAIL
+  sync max < 1000 ms (full session)              FAIL
+  sync p90 < 1000 ms                             FAIL
+  sync max < 1000 ms (steady, t>60 s)            FAIL
+  D pinned 0% steady (t>60 s)                    FAIL
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60 s >= 40 (min window)                PASS
+  dropped audio steady < 5%                      PASS
+  line-start steady median < 1200 ms             FAIL
+  |D end - true lag| <= 1000 ms (anti-ratchet)   FAIL
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    PASS
+  end-p90/|D-lag| vs REPRO                       PENDING (no REPRO yet)
+  GATE23: FAIL (strict) / FAIL (ex-cold-start sync max)
+
+GATE24-bootstrap P1-CTRL-meas:
+  |seed - true lag| <= 600 ms (first seed)       FAIL (|seed err| 5349.234159779615 ms)
+  cluster mode switches after established = 0    PASS (unintentional 0, B-c adopted 0)
+  GATE24: FAIL (gate23 strict=False)
+
+DIAG25-seed/referee P1-CTRL-meas:
+  (no NewTracker25 instance captured)
+
+GATE25 P1-CTRL-meas:
+  end-p90 TRUE steady < 1000 ms                        FAIL
+  sync max < 1000 ms (full session)                    FAIL
+  sync p90 < 1000 ms                                   FAIL
+  sync max < 1000 ms (steady, t>60 s)                  FAIL
+  D pinned 0% steady (t>60 s)                          FAIL
+  pairs > 0 in EVERY 60 s window                       PASS
+  samples/60 s >= 40 (min window)                      PASS
+  dropped audio steady < 5%                            PASS
+  line-start steady median < 1200 ms                   FAIL
+  |D end - true lag| <= 1000 ms ABSOLUTE (main bar)    FAIL
+  |seed - true lag| <= 600 ms (first seed)             FAIL
+  cluster mode switches after established = 0          PASS
+  |D end - true lag| <= REPRO (reported only)          n/a (|D-lag| 3752.793388429738 vs REPRO None)
+  GATE25: FAIL (strict=False excold=False)
+
+DIAG26 P1-CTRL-meas:
+  true lag med 4181; D end 7934 (signed err 3753); last sample 8343; hold end 0
+  end-burst TRUE t>60s: p90 3799.2271196811053 / max 3817.881848790974 / median -3698.992347720021 (n=54); first-chunk median -3335.322314049583; within-burst growth median -357.6767676767777 / p90 431.55953474139096
+  slice-play t>60s: p90 2798.51851851854 / max 3341.0 (n=919); sync t>60s: max 3350.0 / p90 3324.0 (n=54)
+  stretch: mean 1.29, frac>=1.49 0.00, ratio-floor median 1.32; valve fires 49, dropped 24500 ms total, max/60s 3000 ms, last/60s 3000 ms
+  pairs/60s [6, 10, 11, 10, 10, 12, 9, 12, 12, 8] (mean 10.0); samples/60s [66, 106, 118, 103, 105, 119, 100, 118, 104, 84] (mean 102.3); drop steady 4.8%; dropped slices 0; Sb trials 0 adopts 0; seedErr 5349.234159779615
+  end-burst median by minute [-3760, -3720, -3735, -3701, -3660, -3654, -3709, -3629, -3661, -3694] (rising = backlog accumulating faster than the drain); total dub 529470 ms; drain check dense-minute: net 5.08 s/min (claim at 1.5x/1.47: +1.76 s/min)
+
+SUM38 P1-CTRL-meas     TRUEend p90   3814 (t60   3799) KOTend p90   4096 med   2693 | TRUEslc p90   3713 KOTslc p90   3590 med   2484 | sync max   3363 p90   3341 med   3297 (t60 p90   3324) firstSync  10.0s | pairs mean 10.0 min 6 first60 6 | valve 49/24500 ms stale 24500 ms/0 chk drop 4.8% | D-endErr 3752.793388429738 Dpin 1.0 | HUDmed 0.90 p90 1.35 @300s 1.35 idle 6%
+      end-vs-length: <5s n=42 trueMed -3682 kotMed 2759 | 5-15s n=20 trueMed -3791 kotMed 2276 | >15s n=0 trueMed - kotMed -
+
+##### P1-CTRL-tgt: 24116 vad events, 88 VAD turns (115 lines), 5351 dub chunks, 227 tx-in fragments #####
+=== P1-CTRL-tgt ===
+D changes: 6   D range: 5000..8000 ms (max 8000)   D last 60 s: [7946.0, 7946.0, 7946.0, 7946.0, 7946.0, 7946.0, 7946.0, 7946.0, 7946.0, 7946.0, 7946.0, 7946.0]
+last sample: 8.3 s   samples/60s: 87   queue: 15   deferred: 0   dropped: 0/0   empty: 1
+turn pairs: total 100, last 60 s: 8   bursts: 111   hold saturated (hold=0): 97
+tc: recv 0 (no-marker 0, anchor-back 0, consist 0, ok 0, fallback 0)
+burst: recv 109 (no-marker 24, anchor-back 0, consist 7, ok 78, fallback 0)
+marker splitting: splits 0
+marker diagnostics: markers now 0, newest marker age None ms, split attempts 0, splits 0, stall resets 0
+BOUNDARY-sample err vs TRUE sample of the same turn: signed median +4982 ms, p10 +4231, p90 +5811 | |err| median 4982 ms, p90 5811 ms, n=116
+slice-sample err vs true lag: median +5020 ms, p10 +4050, p90 +6020, n=1051
+BURST SYNC ERROR, TRUE render (n=97): signed median -3314 ms, p10 -3341, p90 -3287 | |err| median 3314 ms, p90 3341 ms, n=97
+LINE-START SYNC ERROR, ACTUAL hold (n=110): signed median -3306 ms, p10 -3341, p90 -2981 | |err| median 3307 ms, p90 3341 ms, n=110
+LINE-START ACTUAL, steady regimes only (n=88): signed median -3306 ms, p10 -3341, p90 -2972 | |err| median 3306 ms, p90 3341 ms, n=88
+LINE-START FRESH-HOLD (n=83): signed median -3304 ms, p10 -3336, p90 -2976 | |err| median 3304 ms, p90 3336 ms, n=83
+SLICE-PLAY SYNC ERROR (n=1036): signed median -1540 ms, p10 -2927, p90 -25 | |err| median 1540 ms, p90 2927 ms, n=1036
+SLICE-PLAY, steady regimes only (n=821): signed median -1549 ms, p10 -2927, p90 -40 | |err| median 1549 ms, p90 2927 ms, n=821
+MEASURED pipeline (what the tracker eats): median 52 ms, p90 54 ms, max 380 ms, n=97
+TRUE pipeline (render - due): median 231 ms, p90 387 ms, max 521 ms
+backlog ahead at burst write: median 0 ms, p90 0 ms, max 341 ms
+DROPPED audio (hold queue, >500 ms overdue): 7000 ms of 529470 ms (1.3%)
+DROPPED audio, steady regimes only (excl. the 30 s continuous stretch 180-300 s): 6000 ms of 411917 ms (1.5%)
+mid-burst pipeline samples (every 20th chunk): median 243 ms, p90 394 ms, n=262
+DECOMP (steady, first slice of each played chunk): pipeline median 208 ms, hold median 0 ms, sample median 9274 ms (true lag median 4229 ms), D median 7955 ms, lag_est median 9344 ms, implied slice-play median 1512 ms
+STRETCH actually used at chunk feeds: {1.0: 15, 1.1: 191, 1.2: 25, 1.25: 311, 1.3228545696273106: 160, 1.2040121975322586: 19, 1.35: 3073, 1.1572367985524197: 6, 1.2698093892941833: 48, 1.3253626405269539: 1, 1.3217108271102307: 50, 1.3352857093051635: 49, 1.3296291422581803: 149, 1.307388295465396: 47, 1.3296118944945634: 37, 1.3202030945326546: 108, 1.3228197006697453: 50, 1.3093885526589186: 39, 1.3019213174748399: 106, 1.312234610513769: 38, 1.3073908122836295: 147, 1.321561127326504: 44, 1.3203724948315056: 59, 1.3225705507116343: 56, 1.3241405587153947: 60, 1.333038222786287: 55, 1.3470059344806977: 57, 1.3276138528984573: 4, 1.34409286589421: 43, 1.3474405267629563: 40, 1.3456417613826674: 49, 1.3424381860112096: 111}
+LOOP lateness (busy_until - due) at feed: median 0 ms, p90 85 ms, max 219 ms, n=5247
+ratio (speech/dub): tracker 0.721 vs true 0.826   (per-turn sums: counted 519331 / dub 720878)
+burst-successor ratio measurements: 47
+slice D-check: rejected 128 samples, D-based re-anchors 1
+stretch speed distribution: {1.0: 1, 1.25: 2, 1.3228545696273106: 2, 1.2040121975322586: 1, 1.35: 58, 1.1572367985524197: 1, 1.2698093892941833: 1, 1.3253626405269539: 1, 1.3352857093051635: 1, 1.3296291422581803: 3, 1.307388295465396: 1, 1.3296118944945634: 1, 1.3202030945326546: 2, 1.3228197006697453: 1, 1.3093885526589186: 1, 1.3019213174748399: 3, 1.312234610513769: 1, 1.3073908122836295: 3, 1.3203724948315056: 1, 1.3225705507116343: 1, 1.3241405587153947: 1, 1.333038222786287: 1, 1.3470059344806977: 1, 1.3276138528984573: 1, 1.34409286589421: 2, 1.3474405267629563: 1, 1.3456417613826674: 1, 1.3424381860112096: 3}
+pipeline EMA now: 241.0 ms   dynamic margin now: 1041 ms
+
+VOICE CONTINUITY (v1.0.20): lines with >= 1 dub burst: 110/115 (96%)   longest unexplained inter-burst gap: 12078.0 ms (over 94 gaps)
+VOICE CONTINUITY (render-level): lines with >= 1 rendered chunk: 110/115 (96%)   longest unexplained inter-render gap: 7781.703703703741 ms (over 4826 gaps)
+VAD/feed: turns started 88   tracker-fed speech 478800 ms   gate-rejected frames 1264
+sent to Live: 478800 ms / true speech 453527 ms (106%)   total dub 529470 ms
+stall: episodes 0   reset invocations (old-style count) 0   burst D-check bypass streak now 0
+ratio display (dub/speech): 1.39x (true 1.21x)
+
+SYNC ERROR max/p90 (21d): burst-start |err| max 3363.0 ms, p90 3341.0 ms (n=97); slice-play steady |err| max 3341.0 ms, p90 2927.037037037022 ms (n=821); per-burst END lateness |err| max 1088.962962965481 ms, p90 854.1481481489318 ms (n=111 bursts)
+D-based selection: 77 picks (21a)   split attempts: Kotlin-count 87 vs fixed-count 0 (== splits 0) (21c)
+TRANSCRIPTION ANCHOR (21b): sentences seen 227   ok 38 / no-mk 34 / cons 0 / agree 46   asrLag EMA 600 ms (calibrated from 0 short turns)
+VAD/feed: turns started 88 (8 in last 60 s)   tracker-fed speech 478800 ms (46800 ms in last 60 s)   gate rejects: start-path 131 + in-turn 1264
+FIRST 60 s (restart gate): pairs 6, first sync error at 9955.0 ms, D pinned (>=7.9 s) 99% of the session
+
+KOTLIN-REPORTED vs TRUE (22, §2): 97 bursts with slice records; TRUE end lateness (chunk-level, last chunk) median 3735 / p90(|.|) 3813.3783287394326 / max 3851.819100091867 ms (steady-window p90(|.|) 3813.3783287394326 ms); KOTLIN-FULL (same last slice, 1.0x + anchor) median 2514 / p90(|.|) 4083.666666666628 / max 6077.333333333372; KOTLIN-AT-PLAY (partial burst, what the HUD shows) median 2293 / p90(|.|) 4002.3333333333285 / max 6077.333333333372; TRUE err of the last pairing entry's audio (chunk-referenced, same D) median 3623 / p90(|.|) 3786.2271196811053 ms
+  bias per burst (kotlin - true), decomposed on the last pairing entry (p90 = p90 of |value|, sim convention): TOTAL median 6033 / p90 7624 / max 9433 / min 3822 ms = PURE 1.0x bias median 486 / p90 1486 / max 1506 / min -6096 + ANCHOR error median 5717 / p90 7872 / max 12194 / min 2632 ms (pure bias is 13% / p90 28% of the burst's dub offset); anchor error over all slices median 5270 / p90 6427 ms; AT-PLAY minus FULL median 0 ms = the partial-burst effect; slice-level |err| p90 TRUE 3732.240587695618 ms (steady 3730.2855831037887 ms, n=4665 chunks)
+PER-WINDOW (60 s): pairs [6, 10, 11, 10, 10, 12, 9, 12, 12, 8]; samples [66, 106, 118, 103, 105, 119, 100, 118, 104, 84]; tx ok [4, 5, 5, 6, 2, 5, 2, 4, 2, 3]; tx no-mk [1, 2, 3, 1, 8, 2, 4, 3, 4, 6]
+TX NO-MK REASONS (22, §3/§4): {'b-residual': 17, 'a-no-closed-group': 17} (a-no-group = no closed group in window; b-residual = merged-group start seconds off; c-refallback = audioAt null + marker >2500 ms)
+TX GROUPS: seen 227, open at end 1
+LAG / 12 s (22, §2): true lag median 4181 / p90 4487.7878787878435 / max 4583.677685950417 ms; per-minute true-lag medians [4149, 4189, 4184, 4141, 4200, 4185, 4178, 4177, 4210, 4184]; chunks with true lag >12 s: 0, >20 s: 0; last feed sample (incl. D-check rejects) 8343 ms at 599985.3333333334 ms, D end 7946 ms (gap +397 ms); D 60 s 7981.0 / 300 s 7955.0 / max 8000; dropped samples LARGE (>20 s) 0, SMALL (deferred) 0, dropped slices 0; ratio display 1.39x
+STRETCH (22): ratio measurements burst-successor 47, tx-ok 34; floor median 1.35 (first 60 s 1.32, steady 1.35); mean speed used 1.35 (0% of chunks at 1.5x); corrected endLag of last burst 1129 ms (kotlin-reported 1285 ms); valve fires 14, valve-dropped 7000 ms over 70 chunks; chase accepts 0 (runs []), chase rejects seen 0, D-reanchors 1
+  valve cut lines [26, 46, 48, 58, 68, 70, 76, 85, 87, 89, 91, 96] (dropped ms per line {26: 500, 46: 500, 48: 500, 58: 500, 68: 500, 70: 500, 76: 500, 85: 500, 87: 500, 89: 500, 91: 500, 96: 500})
+
+GATE22 P1-CTRL-tgt:
+  lines with dub >= 90% (render-level)           PASS
+  max unexplained inter-render gap <= 3000 ms    FAIL
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60s >= 40 (min over windows)           PASS
+  D max <= 8000                                  PASS
+  D pinned 0% of session                         FAIL
+  combined burst unpaired fraction < 0.70        PASS
+  slice-play steady |err| median < 500 (TRUE chunk) FAIL
+  slice-play steady |err| p90 < 1000 (TRUE chunk) FAIL
+  per-burst END lateness p90 (TRUE chunk) < 1000 FAIL
+  sync err (burst-start) max < 1000              FAIL
+  sync err (burst-start) p90 < 1000              FAIL
+  line-start steady |err| median < 1200          FAIL
+  dropped audio steady < 5%                      PASS
+  pairs in first 60 s > 0                        PASS
+  sync measurable in first 60 s (not '--')       PASS
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    PASS
+  GATE22: FAIL
+
+device-signature check P1-CTRL-tgt (09:10 film A: D 5.3 s, last sample 7.8 s, samples/60s 8, pairs/60s 0, pairs first60 4, D pinned 0%, burst 33: 11/18/4 (ok/no-mk/cons), turns60 1, fed60 53820, gate 136/60 s, ratio 1.42x, end-late p90 2448 (n=9), slice-play p90 2098, sync max/p90 1714/1267, dropped large 10, stall 0):
+  bursts 111 over 115 lines; burst ok/no-mk/cons/fb 78/24/7/0; samples/60s 87, pairs/60s 8, pairs first 60 s 6
+  D last 7946 ms, D max 8000 ms, D pinned 99%, last sample (accepted) 8.3 s, last feed sample (incl. rejects) 8343 ms, D gap +397 ms
+  true lag median 4181 / p90 4487.7878787878435 / max 4583.677685950417 ms; >12 s: 0 chunks, >20 s: 0 chunks; dropped LARGE 0, SMALL 0, slices 0; stall episodes 0
+  turns/60s 8, fed/60s 46800 ms, gate rejects/60s ~140, ratio display 1.39x; TRUE end-late p90 3813.3783287394326 ms, KOTLIN-AT-PLAY end-late p90 4002.3333333333285 ms
+
+DIAG23 P1-CTRL-tgt:
+  tx lat_tx err vs TRUE lag (ok, n=38): median 4964 (signed) / p90|.| 5294 / max 5381 ms; frac >+600 ms 0.97; frac <-600 ms 0.00
+  boundary-sample err vs TRUE lag (tx, n=38): median 4964 (signed) / p10 4116 / p90 5294 / max 5381; frac |err|>1500 0.97
+  boundary-sample err vs TRUE lag (vad, n=78): median 5183 (signed) / p10 4348 / p90 6023 / max 6286; frac |err|>1500 1.00
+  per-minute (D med / refLag med / true-lag med): [(8000, 9865, 4149), (7981, 9636, 4189), (7968, 9576, 4184), (7968, 9541, 4141), (7955, 9541, 4200), (7955, 9613, 4185), (7955, 9552, 4178), (7955, 9552, 4177), (7946, 9636, 4210), (7946, 9235, 4184)]
+  D end 7946 vs true lag med 4181 -> |err| 3764.793388429738 ms; D pinned steady 100%; R-b blocks 0
+  tx groups: 227 seen, frags/group median 1 (1-frag 100%, >=3-frag 0%); no multi-frag groups
+  ratio pairs n=37 (consec 11%): counted/dub median 0.920 (true world fed/dub 0.854); pause-corrected/dub (K=0.40) median 0.643; pause ms/pair median 7583; floor median 1.35 (steady 1.35); ratio display 1.39x (true 1.17x)
+  ratio display check: tracker ratio() 0.721 vs true fed/dub 0.854; tx-ok ratio measurements 34 (rf meas 34 / skipped 0)
+
+DIAG24-bootstrap P1-CTRL-tgt:
+  seed: loop=8145.0 err=3577.3223140495866 ms; corrected=9865.0 err=5349.234159779615 ms (mode Sa2-fallback-BaSent, group first/last/closed/startEst=(1140, 1831, True, 40.0)); true lag med 4181 ms
+  cluster mode switches (unintentional, >1500 ms jumps of the established ref): 0 
+  B-c: trials 0, adopted switches 0; log []
+  first tx-anchor decisions (now, seq, dlag, best_res, lat_tx, outcome):
+    t=10073 seq=1 dlag=8145 best_res=None lat_tx=None cons/agree
+    t=15468 seq=2 dlag=9865 best_res=229.0 lat_tx=9636.0 ok
+    t=21128 seq=3 dlag=9865 best_res=178.0 lat_tx=9687.0 ok
+    t=33186 seq=4 dlag=9865 best_res=5286.0 lat_tx=4579.0 ok
+    t=38743 seq=5 dlag=9865 best_res=324.0 lat_tx=9541.0 ok
+    t=43941 seq=6 dlag=9636 best_res=197.0 lat_tx=9833.0 cons/agree
+    t=48316 seq=7 dlag=9636 best_res=785.0 lat_tx=8851.0 cons/agree
+    t=55175 seq=8 dlag=9636 best_res=5166.0 lat_tx=4470.0 no-mk
+    t=61038 seq=9 dlag=9636 best_res=212.0 lat_tx=9848.0 ok
+    t=66495 seq=10 dlag=9636 best_res=337.0 lat_tx=9299.0 ok
+    t=71065 seq=11 dlag=9636 best_res=280.0 lat_tx=9356.0 ok
+    t=76212 seq=12 dlag=9636 best_res=294.0 lat_tx=9930.0 ok
+
+GATE23 P1-CTRL-tgt:
+  end-p90 TRUE steady < 1000 ms                  FAIL
+  sync max < 1000 ms (full session)              FAIL
+  sync p90 < 1000 ms                             FAIL
+  sync max < 1000 ms (steady, t>60 s)            FAIL
+  D pinned 0% steady (t>60 s)                    FAIL
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60 s >= 40 (min window)                PASS
+  dropped audio steady < 5%                      PASS
+  line-start steady median < 1200 ms             FAIL
+  |D end - true lag| <= 1000 ms (anti-ratchet)   FAIL
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    PASS
+  end-p90/|D-lag| vs REPRO                       PENDING (no REPRO yet)
+  GATE23: FAIL (strict) / FAIL (ex-cold-start sync max)
+
+GATE24-bootstrap P1-CTRL-tgt:
+  |seed - true lag| <= 600 ms (first seed)       FAIL (|seed err| 5349.234159779615 ms)
+  cluster mode switches after established = 0    PASS (unintentional 0, B-c adopted 0)
+  GATE24: FAIL (gate23 strict=False)
+
+DIAG25-seed/referee P1-CTRL-tgt:
+  (no NewTracker25 instance captured)
+
+GATE25 P1-CTRL-tgt:
+  end-p90 TRUE steady < 1000 ms                        FAIL
+  sync max < 1000 ms (full session)                    FAIL
+  sync p90 < 1000 ms                                   FAIL
+  sync max < 1000 ms (steady, t>60 s)                  FAIL
+  D pinned 0% steady (t>60 s)                          FAIL
+  pairs > 0 in EVERY 60 s window                       PASS
+  samples/60 s >= 40 (min window)                      PASS
+  dropped audio steady < 5%                            PASS
+  line-start steady median < 1200 ms                   FAIL
+  |D end - true lag| <= 1000 ms ABSOLUTE (main bar)    FAIL
+  |seed - true lag| <= 600 ms (first seed)             FAIL
+  cluster mode switches after established = 0          PASS
+  |D end - true lag| <= REPRO (reported only)          n/a (|D-lag| 3764.793388429738 vs REPRO None)
+  GATE25: FAIL (strict=False excold=False)
+
+DIAG26 P1-CTRL-tgt:
+  true lag med 4181; D end 7946 (signed err 3765); last sample 8343; hold end 0
+  end-burst TRUE t>60s: p90 3802.3226201400394 / max 3838.9712274248886 / median -3734.571166208014 (n=89); first-chunk median -3351.322314049583; within-burst growth median -375.5870829493506 / p90 452.3177226787666
+  slice-play t>60s: p90 2924.03703703708 / max 3341.0 (n=954); sync t>60s: max 3355.0 / p90 3340.0 (n=89)
+  stretch: mean 1.32, frac>=1.49 0.00, ratio-floor median 1.347; valve fires 14, dropped 7000 ms total, max/60s 1500 ms, last/60s 1000 ms
+  pairs/60s [6, 10, 11, 10, 10, 12, 9, 12, 12, 8] (mean 10.0); samples/60s [66, 106, 118, 103, 105, 119, 100, 118, 104, 84] (mean 102.3); drop steady 1.5%; dropped slices 0; Sb trials 0 adopts 0; seedErr 5349.234159779615
+  end-burst median by minute [-3760, -3739, -3723, -3755, -3705, -3675, -3735, -3732, -3673, -3706] (rising = backlog accumulating faster than the drain); total dub 529470 ms; drain check dense-minute: net 6.85 s/min (claim at 1.5x/1.47: +1.76 s/min)
+
+SUM38 P1-CTRL-tgt      TRUEend p90   3813 (t60   3802) KOTend p90   4084 med   2514 | TRUEslc p90   3732 KOTslc p90   3545 med   2374 | sync max   3363 p90   3341 med   3314 (t60 p90   3340) firstSync  10.0s | pairs mean 10.0 min 6 first60 6 | valve 14/7000 ms stale 7000 ms/0 chk drop 1.5% | D-endErr 3764.793388429738 Dpin 1.0 | HUDmed 0.95 p90 1.35 @300s 1.35 idle 6%
+      end-vs-length: <5s n=59 trueMed -3693 kotMed 2627 | 5-15s n=38 trueMed -3787 kotMed 2233 | >15s n=0 trueMed - kotMed -
+
+##### P1-A078: 24116 vad events, 88 VAD turns (115 lines), 5351 dub chunks, 227 tx-in fragments #####
+=== P1-A078 ===
+D changes: 5   D range: 5000..8000 ms (max 8000)   D last 60 s: [7836.0, 7836.0, 7836.0, 7836.0, 7836.0, 7836.0, 7836.0, 7836.0, 7836.0, 7836.0, 7836.0, 7836.0]
+last sample: 8.3 s   samples/60s: 87   queue: 15   deferred: 0   dropped: 0/0   empty: 1
+turn pairs: total 100, last 60 s: 8   bursts: 111   hold saturated (hold=0): 62
+tc: recv 0 (no-marker 0, anchor-back 0, consist 0, ok 0, fallback 0)
+burst: recv 109 (no-marker 24, anchor-back 0, consist 7, ok 78, fallback 0)
+marker splitting: splits 0
+marker diagnostics: markers now 0, newest marker age None ms, split attempts 0, splits 0, stall resets 0
+BOUNDARY-sample err vs TRUE sample of the same turn: signed median +4982 ms, p10 +4231, p90 +5811 | |err| median 4982 ms, p90 5811 ms, n=116
+slice-sample err vs true lag: median +5020 ms, p10 +4050, p90 +6020, n=1051
+BURST SYNC ERROR, TRUE render (n=62): signed median -3222 ms, p10 -3341, p90 -3168 | |err| median 3245 ms, p90 3341 ms, n=62
+LINE-START SYNC ERROR, ACTUAL hold (n=110): signed median -3168 ms, p10 -3325, p90 -2848 | |err| median 3169 ms, p90 3329 ms, n=110
+LINE-START ACTUAL, steady regimes only (n=88): signed median -3168 ms, p10 -3337, p90 -2845 | |err| median 3169 ms, p90 3337 ms, n=88
+LINE-START FRESH-HOLD (n=82): signed median -3168 ms, p10 -3294, p90 -2846 | |err| median 3169 ms, p90 3294 ms, n=82
+SLICE-PLAY SYNC ERROR (n=684): signed median -1088 ms, p10 -2728, p90 +695 | |err| median 1256 ms, p90 2728 ms, n=684
+SLICE-PLAY, steady regimes only (n=551): signed median -1079 ms, p10 -2719, p90 +632 | |err| median 1245 ms, p90 2719 ms, n=551
+MEASURED pipeline (what the tracker eats): median 52 ms, p90 54 ms, max 1180 ms, n=62
+TRUE pipeline (render - due): median 1027 ms, p90 1171 ms, max 1187 ms
+backlog ahead at burst write: median 0 ms, p90 0 ms, max 341 ms
+DROPPED audio (hold queue, >500 ms overdue): 167802 ms of 529470 ms (31.7%)
+DROPPED audio, steady regimes only (excl. the 30 s continuous stretch 180-300 s): 132639 ms of 285278 ms (46.5%)
+mid-burst pipeline samples (every 20th chunk): median 1041 ms, p90 1171 ms, n=180
+DECOMP (steady, first slice of each played chunk): pipeline median 918 ms, hold median 0 ms, sample median 9283 ms (true lag median 4305 ms), D median 7836 ms, lag_est median 9344 ms, implied slice-play median 2228 ms
+STRETCH actually used at chunk feeds: {1.0: 18, 1.1: 108, 1.2: 11, 1.25: 161, 1.35: 4673, 1.3228545696273106: 27, 1.1572367985524197: 2, 1.3296291422581803: 1, 1.3202030945326546: 19, 1.3228197006697453: 7, 1.3093885526589186: 10, 1.3470059344806977: 9, 1.3276138528984573: 2, 1.34409286589421: 9, 1.3474405267629563: 6, 1.3456417613826674: 9}
+LOOP lateness (busy_until - due) at feed: median 655 ms, p90 742 ms, max 807 ms, n=5072
+ratio (speech/dub): tracker 0.721 vs true 0.826   (per-turn sums: counted 519331 / dub 720878)
+burst-successor ratio measurements: 47
+slice D-check: rejected 128 samples, D-based re-anchors 1
+stretch speed distribution: {1.0: 1, 1.35: 53, 1.3228545696273106: 2, 1.1572367985524197: 1, 1.3202030945326546: 2, 1.3093885526589186: 1, 1.3276138528984573: 1, 1.3456417613826674: 1}
+pipeline EMA now: 827.0 ms   dynamic margin now: 1627 ms
+
+VOICE CONTINUITY (v1.0.20): lines with >= 1 dub burst: 110/115 (96%)   longest unexplained inter-burst gap: 15471.0 ms (over 55 gaps)
+VOICE CONTINUITY (render-level): lines with >= 1 rendered chunk: 110/115 (96%)   longest unexplained inter-render gap: 7078.000000000098 ms (over 3359 gaps)
+VAD/feed: turns started 88   tracker-fed speech 478800 ms   gate-rejected frames 1264
+sent to Live: 478800 ms / true speech 453527 ms (106%)   total dub 529470 ms
+stall: episodes 0   reset invocations (old-style count) 0   burst D-check bypass streak now 0
+ratio display (dub/speech): 1.39x (true 1.21x)
+
+SYNC ERROR max/p90 (21d): burst-start |err| max 3363.0 ms, p90 3341.0 ms (n=62); slice-play steady |err| max 3360.0 ms, p90 2719.461538461561 ms (n=551); per-burst END lateness |err| max 1775.717948721256 ms, p90 1445.3076923076296 ms (n=111 bursts)
+D-based selection: 77 picks (21a)   split attempts: Kotlin-count 87 vs fixed-count 0 (== splits 0) (21c)
+TRANSCRIPTION ANCHOR (21b): sentences seen 227   ok 38 / no-mk 34 / cons 0 / agree 46   asrLag EMA 600 ms (calibrated from 0 short turns)
+VAD/feed: turns started 88 (8 in last 60 s)   tracker-fed speech 478800 ms (46800 ms in last 60 s)   gate rejects: start-path 131 + in-turn 1264
+FIRST 60 s (restart gate): pairs 6, first sync error at 9955.0 ms, D pinned (>=7.9 s) 38% of the session
+
+KOTLIN-REPORTED vs TRUE (22, §2): 62 bursts with slice records; TRUE end lateness (chunk-level, last chunk) median 2908 / p90(|.|) 3086.851239669486 / max 3202.2464505192766 ms (steady-window p90(|.|) 3119.006781097767 ms); KOTLIN-FULL (same last slice, 1.0x + anchor) median 2670 / p90(|.|) 4053.0 / max 5387.666666666628; KOTLIN-AT-PLAY (partial burst, what the HUD shows) median 2523 / p90(|.|) 4048.3333333333285 / max 5387.666666666628; TRUE err of the last pairing entry's audio (chunk-referenced, same D) median 2866 / p90(|.|) 3072.934731934716 ms
+  bias per burst (kotlin - true), decomposed on the last pairing entry (p90 = p90 of |value|, sim convention): TOTAL median 5445 / p90 7026 / max 8072 / min 1284 ms = PURE 1.0x bias median 385 / p90 789 / max 789 / min -6313 + ANCHOR error median 5506 / p90 7744 / max 12194 / min 539 ms (pure bias is 9% / p90 24% of the burst's dub offset); anchor error over all slices median 5302 / p90 6421 ms; AT-PLAY minus FULL median 0 ms = the partial-burst effect; slice-level |err| p90 TRUE 3156.640813731734 ms (steady 3156.6408137317194 ms, n=2064 chunks)
+PER-WINDOW (60 s): pairs [6, 10, 11, 10, 10, 12, 9, 12, 12, 8]; samples [66, 106, 118, 103, 105, 119, 100, 118, 104, 84]; tx ok [4, 5, 5, 6, 2, 5, 2, 4, 2, 3]; tx no-mk [1, 2, 3, 1, 8, 2, 4, 3, 4, 6]
+TX NO-MK REASONS (22, §3/§4): {'b-residual': 17, 'a-no-closed-group': 17} (a-no-group = no closed group in window; b-residual = merged-group start seconds off; c-refallback = audioAt null + marker >2500 ms)
+TX GROUPS: seen 227, open at end 1
+LAG / 12 s (22, §2): true lag median 4181 / p90 4487.7878787878435 / max 4583.677685950417 ms; per-minute true-lag medians [4149, 4189, 4184, 4141, 4200, 4185, 4178, 4177, 4210, 4184]; chunks with true lag >12 s: 0, >20 s: 0; last feed sample (incl. D-check rejects) 8343 ms at 599985.3333333334 ms, D end 7836 ms (gap +507 ms); D 60 s 8000 / 300 s 7892.0 / max 8000; dropped samples LARGE (>20 s) 0, SMALL (deferred) 0, dropped slices 0; ratio display 1.39x
+STRETCH (22): ratio measurements burst-successor 47, tx-ok 34; floor median 1.32 (first 60 s 1.32, steady 1.35); mean speed used 1.35 (0% of chunks at 1.5x); corrected endLag of last burst 0 ms (kotlin-reported 0 ms); valve fires 49, valve-dropped 24500 ms over 245 chunks; chase accepts 0 (runs []), chase rejects seen 0, D-reanchors 1
+  valve cut lines [10, 12, 15, 17, 19, 21, 26, 28, 30, 32, 34, 36] (dropped ms per line {10: 500, 12: 500, 15: 500, 17: 500, 19: 500, 21: 500, 26: 500, 28: 500, 30: 500, 32: 500, 34: 500, 36: 500})
+
+GATE22 P1-A078:
+  lines with dub >= 90% (render-level)           PASS
+  max unexplained inter-render gap <= 3000 ms    FAIL
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60s >= 40 (min over windows)           PASS
+  D max <= 8000                                  PASS
+  D pinned 0% of session                         FAIL
+  combined burst unpaired fraction < 0.70        PASS
+  slice-play steady |err| median < 500 (TRUE chunk) FAIL
+  slice-play steady |err| p90 < 1000 (TRUE chunk) FAIL
+  per-burst END lateness p90 (TRUE chunk) < 1000 FAIL
+  sync err (burst-start) max < 1000              FAIL
+  sync err (burst-start) p90 < 1000              FAIL
+  line-start steady |err| median < 1200          FAIL
+  dropped audio steady < 5%                      FAIL
+  pairs in first 60 s > 0                        PASS
+  sync measurable in first 60 s (not '--')       PASS
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    PASS
+  GATE22: FAIL
+
+device-signature check P1-A078 (09:10 film A: D 5.3 s, last sample 7.8 s, samples/60s 8, pairs/60s 0, pairs first60 4, D pinned 0%, burst 33: 11/18/4 (ok/no-mk/cons), turns60 1, fed60 53820, gate 136/60 s, ratio 1.42x, end-late p90 2448 (n=9), slice-play p90 2098, sync max/p90 1714/1267, dropped large 10, stall 0):
+  bursts 111 over 115 lines; burst ok/no-mk/cons/fb 78/24/7/0; samples/60s 87, pairs/60s 8, pairs first 60 s 6
+  D last 7836 ms, D max 8000 ms, D pinned 38%, last sample (accepted) 8.3 s, last feed sample (incl. rejects) 8343 ms, D gap +507 ms
+  true lag median 4181 / p90 4487.7878787878435 / max 4583.677685950417 ms; >12 s: 0 chunks, >20 s: 0 chunks; dropped LARGE 0, SMALL 0, slices 0; stall episodes 0
+  turns/60s 8, fed/60s 46800 ms, gate rejects/60s ~140, ratio display 1.39x; TRUE end-late p90 3086.851239669486 ms, KOTLIN-AT-PLAY end-late p90 4048.3333333333285 ms
+
+DIAG23 P1-A078:
+  tx lat_tx err vs TRUE lag (ok, n=38): median 4964 (signed) / p90|.| 5294 / max 5381 ms; frac >+600 ms 0.97; frac <-600 ms 0.00
+  boundary-sample err vs TRUE lag (tx, n=38): median 4964 (signed) / p10 4116 / p90 5294 / max 5381; frac |err|>1500 0.97
+  boundary-sample err vs TRUE lag (vad, n=78): median 5183 (signed) / p10 4348 / p90 6023 / max 6286; frac |err|>1500 1.00
+  per-minute (D med / refLag med / true-lag med): [(8000, 9865, 4149), (8000, 9636, 4189), (7922, 9576, 4184), (7922, 9541, 4141), (7892, 9541, 4200), (7836, 9613, 4185), (7836, 9552, 4178), (7836, 9552, 4177), (7836, 9636, 4210), (7836, 9235, 4184)]
+  D end 7836 vs true lag med 4181 -> |err| 3654.793388429738 ms; D pinned steady 32%; R-b blocks 0
+  tx groups: 227 seen, frags/group median 1 (1-frag 100%, >=3-frag 0%); no multi-frag groups
+  ratio pairs n=37 (consec 11%): counted/dub median 0.920 (true world fed/dub 0.854); pause-corrected/dub (K=0.40) median 0.643; pause ms/pair median 7583; floor median 1.32 (steady 1.35); ratio display 1.39x (true 1.17x)
+  ratio display check: tracker ratio() 0.721 vs true fed/dub 0.854; tx-ok ratio measurements 34 (rf meas 34 / skipped 0)
+
+DIAG24-bootstrap P1-A078:
+  seed: loop=8145.0 err=3577.3223140495866 ms; corrected=9865.0 err=5349.234159779615 ms (mode Sa2-fallback-BaSent, group first/last/closed/startEst=(1140, 1831, True, 40.0)); true lag med 4181 ms
+  cluster mode switches (unintentional, >1500 ms jumps of the established ref): 0 
+  B-c: trials 0, adopted switches 0; log []
+  first tx-anchor decisions (now, seq, dlag, best_res, lat_tx, outcome):
+    t=10073 seq=1 dlag=8145 best_res=None lat_tx=None cons/agree
+    t=15468 seq=2 dlag=9865 best_res=229.0 lat_tx=9636.0 ok
+    t=21128 seq=3 dlag=9865 best_res=178.0 lat_tx=9687.0 ok
+    t=33186 seq=4 dlag=9865 best_res=5286.0 lat_tx=4579.0 ok
+    t=38743 seq=5 dlag=9865 best_res=324.0 lat_tx=9541.0 ok
+    t=43941 seq=6 dlag=9636 best_res=197.0 lat_tx=9833.0 cons/agree
+    t=48316 seq=7 dlag=9636 best_res=785.0 lat_tx=8851.0 cons/agree
+    t=55175 seq=8 dlag=9636 best_res=5166.0 lat_tx=4470.0 no-mk
+    t=61038 seq=9 dlag=9636 best_res=212.0 lat_tx=9848.0 ok
+    t=66495 seq=10 dlag=9636 best_res=337.0 lat_tx=9299.0 ok
+    t=71065 seq=11 dlag=9636 best_res=280.0 lat_tx=9356.0 ok
+    t=76212 seq=12 dlag=9636 best_res=294.0 lat_tx=9930.0 ok
+
+GATE23 P1-A078:
+  end-p90 TRUE steady < 1000 ms                  FAIL
+  sync max < 1000 ms (full session)              FAIL
+  sync p90 < 1000 ms                             FAIL
+  sync max < 1000 ms (steady, t>60 s)            FAIL
+  D pinned 0% steady (t>60 s)                    FAIL
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60 s >= 40 (min window)                PASS
+  dropped audio steady < 5%                      FAIL
+  line-start steady median < 1200 ms             FAIL
+  |D end - true lag| <= 1000 ms (anti-ratchet)   FAIL
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    PASS
+  end-p90/|D-lag| vs REPRO                       PENDING (no REPRO yet)
+  GATE23: FAIL (strict) / FAIL (ex-cold-start sync max)
+
+GATE24-bootstrap P1-A078:
+  |seed - true lag| <= 600 ms (first seed)       FAIL (|seed err| 5349.234159779615 ms)
+  cluster mode switches after established = 0    PASS (unintentional 0, B-c adopted 0)
+  GATE24: FAIL (gate23 strict=False)
+
+DIAG25-seed/referee P1-A078:
+  (no NewTracker25 instance captured)
+
+GATE25 P1-A078:
+  end-p90 TRUE steady < 1000 ms                        FAIL
+  sync max < 1000 ms (full session)                    FAIL
+  sync p90 < 1000 ms                                   FAIL
+  sync max < 1000 ms (steady, t>60 s)                  FAIL
+  D pinned 0% steady (t>60 s)                          FAIL
+  pairs > 0 in EVERY 60 s window                       PASS
+  samples/60 s >= 40 (min window)                      PASS
+  dropped audio steady < 5%                            FAIL
+  line-start steady median < 1200 ms                   FAIL
+  |D end - true lag| <= 1000 ms ABSOLUTE (main bar)    FAIL
+  |seed - true lag| <= 600 ms (first seed)             FAIL
+  cluster mode switches after established = 0          PASS
+  |D end - true lag| <= REPRO (reported only)          n/a (|D-lag| 3654.793388429738 vs REPRO None)
+  GATE25: FAIL (strict=False excold=False)
+
+DIAG26 P1-A078:
+  true lag med 4181; D end 7836 (signed err 3655); last sample 8343; hold end 0
+  end-burst TRUE t>60s: p90 3040.5424878152844 / max 3180.4943844035733 / median -2881.6920957830735 (n=54); first-chunk median -3245.322314049583; within-burst growth median 401.9389701235341 / p90 530.1440983258362
+  slice-play t>60s: p90 2718.9743589743593 / max 3360.0 (n=629); sync t>60s: max 3360.0 / p90 3295.0 (n=54)
+  stretch: mean 1.34, frac>=1.49 0.00, ratio-floor median 1.32; valve fires 49, dropped 24500 ms total, max/60s 3000 ms, last/60s 3000 ms
+  pairs/60s [6, 10, 11, 10, 10, 12, 9, 12, 12, 8] (mean 10.0); samples/60s [66, 106, 118, 103, 105, 119, 100, 118, 104, 84] (mean 102.3); drop steady 46.5%; dropped slices 0; Sb trials 0 adopts 0; seedErr 5349.234159779615
+  end-burst median by minute [-3055, -2952, -2956, -2926, -2778, -2762, -2869, -2776, -2786, -2779] (rising = backlog accumulating faster than the drain); total dub 529470 ms; drain check dense-minute: net 7.77 s/min (claim at 1.5x/1.47: +1.76 s/min)
+
+SUM38 P1-A078          TRUEend p90   3087 (t60   3041) KOTend p90   4053 med   2670 | TRUEslc p90   3157 KOTslc p90   3547 med   2435 | sync max   3363 p90   3341 med   3245 (t60 p90   3295) firstSync  10.0s | pairs mean 10.0 min 6 first60 6 | valve 49/24500 ms stale 167802 ms/1460 chk drop 46.5% | D-endErr 3654.793388429738 Dpin 0.3177570093457944 | HUDmed 0.68 p90 0.78 @300s 0.78 idle 4%
+      end-vs-length: <5s n=45 trueMed -2861 kotMed 2698 | 5-15s n=17 trueMed -3041 kotMed 2288 | >15s n=0 trueMed - kotMed -
+
+##### P1-A078-B32: 24116 vad events, 88 VAD turns (115 lines), 5351 dub chunks, 227 tx-in fragments #####
+=== P1-A078-B32 ===
+D changes: 5   D range: 5000..8000 ms (max 8000)   D last 60 s: [7909.0, 7909.0, 7909.0, 7909.0, 7909.0, 7909.0, 7909.0, 7909.0, 7909.0, 7909.0, 7909.0, 7909.0]
+last sample: 8.3 s   samples/60s: 87   queue: 15   deferred: 0   dropped: 0/0   empty: 1
+turn pairs: total 100, last 60 s: 8   bursts: 111   hold saturated (hold=0): 63
+tc: recv 0 (no-marker 0, anchor-back 0, consist 0, ok 0, fallback 0)
+burst: recv 109 (no-marker 24, anchor-back 0, consist 7, ok 78, fallback 0)
+marker splitting: splits 0
+marker diagnostics: markers now 0, newest marker age None ms, split attempts 0, splits 0, stall resets 0
+BOUNDARY-sample err vs TRUE sample of the same turn: signed median +4982 ms, p10 +4231, p90 +5811 | |err| median 4982 ms, p90 5811 ms, n=116
+slice-sample err vs true lag: median +5020 ms, p10 +4050, p90 +6020, n=1051
+BURST SYNC ERROR, TRUE render (n=63): signed median -3277 ms, p10 -3347, p90 -3248 | |err| median 3277 ms, p90 3347 ms, n=63
+LINE-START SYNC ERROR, ACTUAL hold (n=110): signed median -3248 ms, p10 -3329, p90 -2918 | |err| median 3248 ms, p90 3336 ms, n=110
+LINE-START ACTUAL, steady regimes only (n=88): signed median -3248 ms, p10 -3340, p90 -2918 | |err| median 3251 ms, p90 3340 ms, n=88
+LINE-START FRESH-HOLD (n=82): signed median -3252 ms, p10 -3325, p90 -2918 | |err| median 3255 ms, p90 3325 ms, n=82
+SLICE-PLAY SYNC ERROR (n=799): signed median -841 ms, p10 -2731, p90 +1044 | |err| median 1184 ms, p90 2731 ms, n=799
+SLICE-PLAY, steady regimes only (n=638): signed median -850 ms, p10 -2745, p90 +992 | |err| median 1184 ms, p90 2745 ms, n=638
+MEASURED pipeline (what the tracker eats): median 52 ms, p90 54 ms, max 97 ms, n=63
+TRUE pipeline (render - due): median 1136 ms, p90 1602 ms, max 1624 ms
+backlog ahead at burst write: median 0 ms, p90 0 ms, max 34 ms
+DROPPED audio (hold queue, >500 ms overdue): 129707 ms of 529470 ms (24.5%)
+DROPPED audio, steady regimes only (excl. the 30 s continuous stretch 180-300 s): 101944 ms of 315973 ms (32.3%)
+mid-burst pipeline samples (every 20th chunk): median 1139 ms, p90 1600 ms, n=199
+DECOMP (steady, first slice of each played chunk): pipeline median 1035 ms, hold median 0 ms, sample median 9288 ms (true lag median 4268 ms), D median 7909 ms, lag_est median 9340 ms, implied slice-play median 2332 ms
+STRETCH actually used at chunk feeds: {1.0: 19, 1.1: 283, 1.2: 14, 1.25: 233, 1.35: 4383, 1.3228545696273106: 36, 1.1572367985524197: 6, 1.3296291422581803: 1, 1.3202030945326546: 34, 1.3228197006697453: 7, 1.3093885526589186: 18, 1.3470059344806977: 9, 1.3276138528984573: 2, 1.34409286589421: 9, 1.3474405267629563: 6, 1.3456417613826674: 16, 1.3424381860112096: 6}
+LOOP lateness (busy_until - due) at feed: median 518 ms, p90 734 ms, max 803 ms, n=5082
+ratio (speech/dub): tracker 0.721 vs true 0.826   (per-turn sums: counted 519331 / dub 720878)
+burst-successor ratio measurements: 47
+slice D-check: rejected 128 samples, D-based re-anchors 1
+stretch speed distribution: {1.0: 1, 1.35: 55, 1.3228545696273106: 1, 1.1572367985524197: 1, 1.3202030945326546: 2, 1.3093885526589186: 1, 1.3276138528984573: 1, 1.3456417613826674: 1}
+pipeline EMA now: 1000 ms   dynamic margin now: 1800 ms
+
+VOICE CONTINUITY (v1.0.20): lines with >= 1 dub burst: 110/115 (96%)   longest unexplained inter-burst gap: 16379.0 ms (over 57 gaps)
+VOICE CONTINUITY (render-level): lines with >= 1 rendered chunk: 110/115 (96%)   longest unexplained inter-render gap: 6693.384615384704 ms (over 3731 gaps)
+VAD/feed: turns started 88   tracker-fed speech 478800 ms   gate-rejected frames 1264
+sent to Live: 478800 ms / true speech 453527 ms (106%)   total dub 529470 ms
+stall: episodes 0   reset invocations (old-style count) 0   burst D-check bypass streak now 0
+ratio display (dub/speech): 1.39x (true 1.21x)
+
+SYNC ERROR max/p90 (21d): burst-start |err| max 3369.0 ms, p90 3347.0 ms (n=63); slice-play steady |err| max 3360.0 ms, p90 2745.256410256421 ms (n=638); per-burst END lateness |err| max 2213.538461538381 ms, p90 1844.205128205067 ms (n=111 bursts)
+D-based selection: 77 picks (21a)   split attempts: Kotlin-count 87 vs fixed-count 0 (== splits 0) (21c)
+TRANSCRIPTION ANCHOR (21b): sentences seen 227   ok 38 / no-mk 34 / cons 0 / agree 46   asrLag EMA 600 ms (calibrated from 0 short turns)
+VAD/feed: turns started 88 (8 in last 60 s)   tracker-fed speech 478800 ms (46800 ms in last 60 s)   gate rejects: start-path 131 + in-turn 1264
+FIRST 60 s (restart gate): pairs 6, first sync error at 9955.0 ms, D pinned (>=7.9 s) 99% of the session
+
+KOTLIN-REPORTED vs TRUE (22, §2): 63 bursts with slice records; TRUE end lateness (chunk-level, last chunk) median 2506 / p90(|.|) 2663.4740411105013 / max 2757.996185632637 ms (steady-window p90(|.|) 2694.3666030939494 ms); KOTLIN-FULL (same last slice, 1.0x + anchor) median 2726 / p90(|.|) 4027.3333333333285 / max 5453.333333333372; KOTLIN-AT-PLAY (partial burst, what the HUD shows) median 2657 / p90(|.|) 3980.0 / max 5453.333333333372; TRUE err of the last pairing entry's audio (chunk-referenced, same D) median 2491 / p90(|.|) 2716.9271031998123 ms
+  bias per burst (kotlin - true), decomposed on the last pairing entry (p90 = p90 of |value|, sim convention): TOTAL median 5189 / p90 6350 / max 7773 / min 2970 ms = PURE 1.0x bias median 324 / p90 1403 / max 367 / min -6313 + ANCHOR error median 5378 / p90 7753 / max 12194 / min 2632 ms (pure bias is 7% / p90 34% of the burst's dub offset); anchor error over all slices median 5297 / p90 6363 ms; AT-PLAY minus FULL median 0 ms = the partial-burst effect; slice-level |err| p90 TRUE 3181.640813731705 ms (steady 3181.640813731705 ms, n=2336 chunks)
+PER-WINDOW (60 s): pairs [6, 10, 11, 10, 10, 12, 9, 12, 12, 8]; samples [66, 106, 118, 103, 105, 119, 100, 118, 104, 84]; tx ok [4, 5, 5, 6, 2, 5, 2, 4, 2, 3]; tx no-mk [1, 2, 3, 1, 8, 2, 4, 3, 4, 6]
+TX NO-MK REASONS (22, §3/§4): {'b-residual': 17, 'a-no-closed-group': 17} (a-no-group = no closed group in window; b-residual = merged-group start seconds off; c-refallback = audioAt null + marker >2500 ms)
+TX GROUPS: seen 227, open at end 1
+LAG / 12 s (22, §2): true lag median 4181 / p90 4487.7878787878435 / max 4583.677685950417 ms; per-minute true-lag medians [4149, 4189, 4184, 4141, 4200, 4185, 4178, 4177, 4210, 4184]; chunks with true lag >12 s: 0, >20 s: 0; last feed sample (incl. D-check rejects) 8343 ms at 599985.3333333334 ms, D end 7909 ms (gap +434 ms); D 60 s 8000 / 300 s 7914.0 / max 8000; dropped samples LARGE (>20 s) 0, SMALL (deferred) 0, dropped slices 0; ratio display 1.39x
+STRETCH (22): ratio measurements burst-successor 47, tx-ok 34; floor median 1.32 (first 60 s 1.32, steady 1.35); mean speed used 1.35 (0% of chunks at 1.5x); corrected endLag of last burst 0 ms (kotlin-reported 0 ms); valve fires 47, valve-dropped 23500 ms over 235 chunks; chase accepts 0 (runs []), chase rejects seen 0, D-reanchors 1
+  valve cut lines [10, 12, 15, 17, 19, 21, 26, 28, 30, 32, 34, 36] (dropped ms per line {10: 500, 12: 500, 15: 500, 17: 500, 19: 500, 21: 500, 26: 500, 28: 500, 30: 500, 32: 500, 34: 500, 36: 500})
+
+GATE22 P1-A078-B32:
+  lines with dub >= 90% (render-level)           PASS
+  max unexplained inter-render gap <= 3000 ms    FAIL
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60s >= 40 (min over windows)           PASS
+  D max <= 8000                                  PASS
+  D pinned 0% of session                         FAIL
+  combined burst unpaired fraction < 0.70        PASS
+  slice-play steady |err| median < 500 (TRUE chunk) FAIL
+  slice-play steady |err| p90 < 1000 (TRUE chunk) FAIL
+  per-burst END lateness p90 (TRUE chunk) < 1000 FAIL
+  sync err (burst-start) max < 1000              FAIL
+  sync err (burst-start) p90 < 1000              FAIL
+  line-start steady |err| median < 1200          FAIL
+  dropped audio steady < 5%                      FAIL
+  pairs in first 60 s > 0                        PASS
+  sync measurable in first 60 s (not '--')       PASS
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    PASS
+  GATE22: FAIL
+
+device-signature check P1-A078-B32 (09:10 film A: D 5.3 s, last sample 7.8 s, samples/60s 8, pairs/60s 0, pairs first60 4, D pinned 0%, burst 33: 11/18/4 (ok/no-mk/cons), turns60 1, fed60 53820, gate 136/60 s, ratio 1.42x, end-late p90 2448 (n=9), slice-play p90 2098, sync max/p90 1714/1267, dropped large 10, stall 0):
+  bursts 111 over 115 lines; burst ok/no-mk/cons/fb 78/24/7/0; samples/60s 87, pairs/60s 8, pairs first 60 s 6
+  D last 7909 ms, D max 8000 ms, D pinned 99%, last sample (accepted) 8.3 s, last feed sample (incl. rejects) 8343 ms, D gap +434 ms
+  true lag median 4181 / p90 4487.7878787878435 / max 4583.677685950417 ms; >12 s: 0 chunks, >20 s: 0 chunks; dropped LARGE 0, SMALL 0, slices 0; stall episodes 0
+  turns/60s 8, fed/60s 46800 ms, gate rejects/60s ~140, ratio display 1.39x; TRUE end-late p90 2663.4740411105013 ms, KOTLIN-AT-PLAY end-late p90 3980.0 ms
+
+DIAG23 P1-A078-B32:
+  tx lat_tx err vs TRUE lag (ok, n=38): median 4964 (signed) / p90|.| 5294 / max 5381 ms; frac >+600 ms 0.97; frac <-600 ms 0.00
+  boundary-sample err vs TRUE lag (tx, n=38): median 4964 (signed) / p10 4116 / p90 5294 / max 5381; frac |err|>1500 0.97
+  boundary-sample err vs TRUE lag (vad, n=78): median 5183 (signed) / p10 4348 / p90 6023 / max 6286; frac |err|>1500 1.00
+  per-minute (D med / refLag med / true-lag med): [(8000, 9865, 4149), (8000, 9636, 4189), (7923, 9576, 4184), (7923, 9541, 4141), (7923, 9541, 4200), (7914, 9613, 4185), (7909, 9552, 4178), (7909, 9552, 4177), (7909, 9636, 4210), (7909, 9235, 4184)]
+  D end 7909 vs true lag med 4181 -> |err| 3727.793388429738 ms; D pinned steady 100%; R-b blocks 0
+  tx groups: 227 seen, frags/group median 1 (1-frag 100%, >=3-frag 0%); no multi-frag groups
+  ratio pairs n=37 (consec 11%): counted/dub median 0.920 (true world fed/dub 0.854); pause-corrected/dub (K=0.40) median 0.643; pause ms/pair median 7583; floor median 1.32 (steady 1.35); ratio display 1.39x (true 1.17x)
+  ratio display check: tracker ratio() 0.721 vs true fed/dub 0.854; tx-ok ratio measurements 34 (rf meas 34 / skipped 0)
+
+DIAG24-bootstrap P1-A078-B32:
+  seed: loop=8145.0 err=3577.3223140495866 ms; corrected=9865.0 err=5349.234159779615 ms (mode Sa2-fallback-BaSent, group first/last/closed/startEst=(1140, 1831, True, 40.0)); true lag med 4181 ms
+  cluster mode switches (unintentional, >1500 ms jumps of the established ref): 0 
+  B-c: trials 0, adopted switches 0; log []
+  first tx-anchor decisions (now, seq, dlag, best_res, lat_tx, outcome):
+    t=10073 seq=1 dlag=8145 best_res=None lat_tx=None cons/agree
+    t=15468 seq=2 dlag=9865 best_res=229.0 lat_tx=9636.0 ok
+    t=21128 seq=3 dlag=9865 best_res=178.0 lat_tx=9687.0 ok
+    t=33186 seq=4 dlag=9865 best_res=5286.0 lat_tx=4579.0 ok
+    t=38743 seq=5 dlag=9865 best_res=324.0 lat_tx=9541.0 ok
+    t=43941 seq=6 dlag=9636 best_res=197.0 lat_tx=9833.0 cons/agree
+    t=48316 seq=7 dlag=9636 best_res=785.0 lat_tx=8851.0 cons/agree
+    t=55175 seq=8 dlag=9636 best_res=5166.0 lat_tx=4470.0 no-mk
+    t=61038 seq=9 dlag=9636 best_res=212.0 lat_tx=9848.0 ok
+    t=66495 seq=10 dlag=9636 best_res=337.0 lat_tx=9299.0 ok
+    t=71065 seq=11 dlag=9636 best_res=280.0 lat_tx=9356.0 ok
+    t=76212 seq=12 dlag=9636 best_res=294.0 lat_tx=9930.0 ok
+
+GATE23 P1-A078-B32:
+  end-p90 TRUE steady < 1000 ms                  FAIL
+  sync max < 1000 ms (full session)              FAIL
+  sync p90 < 1000 ms                             FAIL
+  sync max < 1000 ms (steady, t>60 s)            FAIL
+  D pinned 0% steady (t>60 s)                    FAIL
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60 s >= 40 (min window)                PASS
+  dropped audio steady < 5%                      FAIL
+  line-start steady median < 1200 ms             FAIL
+  |D end - true lag| <= 1000 ms (anti-ratchet)   FAIL
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    PASS
+  end-p90/|D-lag| vs REPRO                       PENDING (no REPRO yet)
+  GATE23: FAIL (strict) / FAIL (ex-cold-start sync max)
+
+GATE24-bootstrap P1-A078-B32:
+  |seed - true lag| <= 600 ms (first seed)       FAIL (|seed err| 5349.234159779615 ms)
+  cluster mode switches after established = 0    PASS (unintentional 0, B-c adopted 0)
+  GATE24: FAIL (gate23 strict=False)
+
+DIAG25-seed/referee P1-A078-B32:
+  (no NewTracker25 instance captured)
+
+GATE25 P1-A078-B32:
+  end-p90 TRUE steady < 1000 ms                        FAIL
+  sync max < 1000 ms (full session)                    FAIL
+  sync p90 < 1000 ms                                   FAIL
+  sync max < 1000 ms (steady, t>60 s)                  FAIL
+  D pinned 0% steady (t>60 s)                          FAIL
+  pairs > 0 in EVERY 60 s window                       PASS
+  samples/60 s >= 40 (min window)                      PASS
+  dropped audio steady < 5%                            FAIL
+  line-start steady median < 1200 ms                   FAIL
+  |D end - true lag| <= 1000 ms ABSOLUTE (main bar)    FAIL
+  |seed - true lag| <= 600 ms (first seed)             FAIL
+  cluster mode switches after established = 0          PASS
+  |D end - true lag| <= REPRO (reported only)          n/a (|D-lag| 3727.793388429738 vs REPRO None)
+  GATE25: FAIL (strict=False excold=False)
+
+DIAG26 P1-A078-B32:
+  true lag med 4181; D end 7909 (signed err 3728); last sample 8343; hold end 0
+  end-burst TRUE t>60s: p90 2651.450731083867 / max 2702.095359186351 / median -2482.1112523840566 (n=55); first-chunk median -3316.322314049583; within-burst growth median 848.6543759270571 / p90 963.7211273574503
+  slice-play t>60s: p90 2698.9743589743593 / max 3360.0 (n=735); sync t>60s: max 3369.0 / p90 3298.0 (n=55)
+  stretch: mean 1.33, frac>=1.49 0.00, ratio-floor median 1.32; valve fires 47, dropped 23500 ms total, max/60s 3000 ms, last/60s 3000 ms
+  pairs/60s [6, 10, 11, 10, 10, 12, 9, 12, 12, 8] (mean 10.0); samples/60s [66, 106, 118, 103, 105, 119, 100, 118, 104, 84] (mean 102.3); drop steady 32.3%; dropped slices 0; Sb trials 0 adopts 0; seedErr 5349.234159779615
+  end-burst median by minute [-2624, -2522, -2517, -2482, -2425, -2352, -2513, -2539, -2420, -2482] (rising = backlog accumulating faster than the drain); total dub 529470 ms; drain check dense-minute: net 7.14 s/min (claim at 1.5x/1.47: +1.76 s/min)
+
+SUM38 P1-A078-B32      TRUEend p90   2663 (t60   2651) KOTend p90   4027 med   2726 | TRUEslc p90   3182 KOTslc p90   3471 med   2402 | sync max   3369 p90   3347 med   3277 (t60 p90   3298) firstSync  10.0s | pairs mean 10.0 min 6 first60 6 | valve 47/23500 ms stale 129707 ms/1094 chk drop 32.3% | D-endErr 3727.793388429738 Dpin 1.0 | HUDmed 0.77 p90 0.78 @300s 0.78 idle 4%
+      end-vs-length: <5s n=41 trueMed -2427 kotMed 2756 | 5-15s n=22 trueMed -2624 kotMed 2693 | >15s n=0 trueMed - kotMed -
+
+##### P1-G121: 24116 vad events, 88 VAD turns (115 lines), 5351 dub chunks, 227 tx-in fragments #####
+=== P1-G121 ===
+D changes: 4   D range: 5000..8000 ms (max 8000)   D last 60 s: [7727.0, 7727.0, 7727.0, 7727.0, 7727.0, 7727.0, 7727.0, 7727.0, 7727.0, 7727.0, 7727.0, 7727.0]
+last sample: 9.0 s   samples/60s: 90   queue: 17   deferred: 0   dropped: 0/0   empty: 1
+turn pairs: total 100, last 60 s: 8   bursts: 111   hold saturated (hold=0): 59
+tc: recv 0 (no-marker 0, anchor-back 0, consist 0, ok 0, fallback 0)
+burst: recv 109 (no-marker 24, anchor-back 0, consist 8, ok 77, fallback 0)
+marker splitting: splits 0
+marker diagnostics: markers now 0, newest marker age None ms, split attempts 0, splits 0, stall resets 0
+BOUNDARY-sample err vs TRUE sample of the same turn: signed median +4962 ms, p10 +4231, p90 +5811 | |err| median 4962 ms, p90 5811 ms, n=115
+slice-sample err vs true lag: median +5031 ms, p10 +4027, p90 +6020, n=1049
+BURST SYNC ERROR, TRUE render (n=59): signed median -3078 ms, p10 -3100, p90 -2837 | |err| median 3078 ms, p90 3100 ms, n=59
+LINE-START SYNC ERROR, ACTUAL hold (n=110): signed median -2802 ms, p10 -3095, p90 -2644 | |err| median 2817 ms, p90 3095 ms, n=110
+LINE-START ACTUAL, steady regimes only (n=88): signed median -2687 ms, p10 -3095, p90 -2642 | |err| median 2802 ms, p90 3095 ms, n=88
+LINE-START FRESH-HOLD (n=83): signed median -2680 ms, p10 -3090, p90 -2644 | |err| median 2680 ms, p90 3090 ms, n=83
+SLICE-PLAY SYNC ERROR (n=997): signed median -1003 ms, p10 -2493, p90 +640 | |err| median 1154 ms, p90 2493 ms, n=997
+SLICE-PLAY, steady regimes only (n=791): signed median -1005 ms, p10 -2497, p90 +638 | |err| median 1156 ms, p90 2497 ms, n=791
+MEASURED pipeline (what the tracker eats): median 52 ms, p90 54 ms, max 54 ms, n=59
+TRUE pipeline (render - due): median 50 ms, p90 71 ms, max 91 ms
+backlog ahead at burst write: median 0 ms, p90 0 ms, max 0 ms
+DROPPED audio (hold queue, >500 ms overdue): 26000 ms of 529470 ms (4.9%)
+DROPPED audio, steady regimes only (excl. the 30 s continuous stretch 180-300 s): 21000 ms of 396417 ms (5.3%)
+mid-burst pipeline samples (every 20th chunk): median 53 ms, p90 72 ms, n=252
+DECOMP (steady, first slice of each played chunk): pipeline median 50 ms, hold median 0 ms, sample median 9582 ms (true lag median 4558 ms), D median 7727 ms, lag_est median 9616 ms, implied slice-play median 1943 ms
+STRETCH actually used at chunk feeds: {1.0: 100, 1.1: 1382, 1.3228545696273106: 160, 1.35: 2795, 1.2236204353192643: 46, 1.3427392160565432: 107, 1.3346506481188745: 61, 1.3271189765577929: 43, 1.3190389129893874: 57, 1.328578895824947: 37, 1.322989568971034: 56, 1.3354924865354687: 45, 1.3110420135388396: 47, 1.333503002196269: 59, 1.3444776269163536: 55}
+LOOP lateness (busy_until - due) at feed: median 0 ms, p90 0 ms, max 0 ms, n=5050
+ratio (speech/dub): tracker 0.719 vs true 0.826   (per-turn sums: counted 514491 / dub 716159)
+burst-successor ratio measurements: 46
+slice D-check: rejected 87 samples, D-based re-anchors 1
+stretch speed distribution: {1.0: 3, 1.3228545696273106: 2, 1.35: 42, 1.2236204353192643: 1, 1.3427392160565432: 2, 1.3346506481188745: 2, 1.3190389129893874: 2, 1.322989568971034: 2, 1.3110420135388396: 1, 1.333503002196269: 1, 1.3444776269163536: 1}
+pipeline EMA now: 63.0 ms   dynamic margin now: 863 ms
+
+VOICE CONTINUITY (v1.0.20): lines with >= 1 dub burst: 110/115 (96%)   longest unexplained inter-burst gap: 15471.0 ms (over 51 gaps)
+VOICE CONTINUITY (render-level): lines with >= 1 rendered chunk: 110/115 (96%)   longest unexplained inter-render gap: 7275.611570247933 ms (over 4661 gaps)
+VAD/feed: turns started 88   tracker-fed speech 478800 ms   gate-rejected frames 1264
+sent to Live: 478800 ms / true speech 453527 ms (106%)   total dub 529470 ms
+stall: episodes 0   reset invocations (old-style count) 0   burst D-check bypass streak now 0
+ratio display (dub/speech): 1.39x (true 1.21x)
+
+SYNC ERROR max/p90 (21d): burst-start |err| max 3347.0 ms, p90 3100.0 ms (n=59); slice-play steady |err| max 3097.0661157024806 ms, p90 2497.487603305781 ms (n=791); per-burst END lateness |err| max 1892.6688093051707 ms, p90 1466.3884297520672 ms (n=111 bursts)
+D-based selection: 77 picks (21a)   split attempts: Kotlin-count 87 vs fixed-count 0 (== splits 0) (21c)
+TRANSCRIPTION ANCHOR (21b): sentences seen 227   ok 38 / no-mk 34 / cons 0 / agree 46   asrLag EMA 600 ms (calibrated from 0 short turns)
+VAD/feed: turns started 88 (8 in last 60 s)   tracker-fed speech 478800 ms (46800 ms in last 60 s)   gate rejects: start-path 131 + in-turn 1264
+FIRST 60 s (restart gate): pairs 6, first sync error at 9955.0 ms, D pinned (>=7.9 s) 5% of the session
+
+KOTLIN-REPORTED vs TRUE (22, §2): 59 bursts with slice records; TRUE end lateness (chunk-level, last chunk) median 3085 / p90(|.|) 3114.842975206615 / max 3357.9421487603304 ms (steady-window p90(|.|) 3109.6782981328433 ms); KOTLIN-FULL (same last slice, 1.0x + anchor) median 2725 / p90(|.|) 4454.2148760330165 / max 5795.793388429796; KOTLIN-AT-PLAY (partial burst, what the HUD shows) median 2725 / p90(|.|) 3873.9008264462755 / max 5795.793388429796; TRUE err of the last pairing entry's audio (chunk-referenced, same D) median 3090 / p90(|.|) 3127.322314049583 ms
+  bias per burst (kotlin - true), decomposed on the last pairing entry (p90 = p90 of |value|, sim convention): TOTAL median 5880 / p90 7382 / max 8877 / min 1546 ms = PURE 1.0x bias median 507 / p90 1100 / max 1051 / min -6117 + ANCHOR error median 5530 / p90 7880 / max 12194 / min 495 ms (pure bias is 17% / p90 21% of the burst's dub offset); anchor error over all slices median 5316 / p90 6440 ms; AT-PLAY minus FULL median 0 ms = the partial-burst effect; slice-level |err| p90 TRUE 3134.322314049583 ms (steady 3141.322314049583 ms, n=2870 chunks)
+PER-WINDOW (60 s): pairs [6, 10, 11, 10, 10, 12, 9, 12, 12, 8]; samples [73, 101, 125, 116, 104, 121, 98, 125, 114, 88]; tx ok [4, 5, 5, 6, 2, 5, 2, 4, 2, 3]; tx no-mk [1, 2, 3, 1, 8, 2, 4, 3, 4, 6]
+TX NO-MK REASONS (22, §3/§4): {'b-residual': 17, 'a-no-closed-group': 17} (a-no-group = no closed group in window; b-residual = merged-group start seconds off; c-refallback = audioAt null + marker >2500 ms)
+TX GROUPS: seen 227, open at end 1
+LAG / 12 s (22, §2): true lag median 4559 / p90 4579.677685950388 / max 4613.975206611591 ms; per-minute true-lag medians [4561, 4558, 4557, 4560, 4558, 4558, 4559, 4558, 4561, 4559]; chunks with true lag >12 s: 0, >20 s: 0; last feed sample (incl. D-check rejects) 9001 ms at 599916.4049586777 ms, D end 7727 ms (gap +1274 ms); D 60 s 7477.0 / 300 s 7727.0 / max 8000; dropped samples LARGE (>20 s) 0, SMALL (deferred) 0, dropped slices 0; ratio display 1.39x
+STRETCH (22): ratio measurements burst-successor 46, tx-ok 34; floor median 1.32 (first 60 s 1.32, steady 1.35); mean speed used 1.35 (0% of chunks at 1.5x); corrected endLag of last burst 0 ms (kotlin-reported 0 ms); valve fires 52, valve-dropped 26000 ms over 260 chunks; chase accepts 0 (runs []), chase rejects seen 0, D-reanchors 1
+  valve cut lines [7, 10, 12, 15, 17, 19, 21, 23, 25, 27, 29, 31] (dropped ms per line {7: 500, 10: 500, 12: 500, 15: 500, 17: 500, 19: 500, 21: 500, 23: 500, 25: 500, 27: 500, 29: 500, 31: 500})
+
+GATE22 P1-G121:
+  lines with dub >= 90% (render-level)           PASS
+  max unexplained inter-render gap <= 3000 ms    FAIL
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60s >= 40 (min over windows)           PASS
+  D max <= 8000                                  PASS
+  D pinned 0% of session                         FAIL
+  combined burst unpaired fraction < 0.70        PASS
+  slice-play steady |err| median < 500 (TRUE chunk) FAIL
+  slice-play steady |err| p90 < 1000 (TRUE chunk) FAIL
+  per-burst END lateness p90 (TRUE chunk) < 1000 FAIL
+  sync err (burst-start) max < 1000              FAIL
+  sync err (burst-start) p90 < 1000              FAIL
+  line-start steady |err| median < 1200          FAIL
+  dropped audio steady < 5%                      FAIL
+  pairs in first 60 s > 0                        PASS
+  sync measurable in first 60 s (not '--')       PASS
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    PASS
+  GATE22: FAIL
+
+device-signature check P1-G121 (09:10 film A: D 5.3 s, last sample 7.8 s, samples/60s 8, pairs/60s 0, pairs first60 4, D pinned 0%, burst 33: 11/18/4 (ok/no-mk/cons), turns60 1, fed60 53820, gate 136/60 s, ratio 1.42x, end-late p90 2448 (n=9), slice-play p90 2098, sync max/p90 1714/1267, dropped large 10, stall 0):
+  bursts 111 over 115 lines; burst ok/no-mk/cons/fb 77/24/8/0; samples/60s 90, pairs/60s 8, pairs first 60 s 6
+  D last 7727 ms, D max 8000 ms, D pinned 5%, last sample (accepted) 9.0 s, last feed sample (incl. rejects) 9001 ms, D gap +1274 ms
+  true lag median 4559 / p90 4579.677685950388 / max 4613.975206611591 ms; >12 s: 0 chunks, >20 s: 0 chunks; dropped LARGE 0, SMALL 0, slices 0; stall episodes 0
+  turns/60s 8, fed/60s 46800 ms, gate rejects/60s ~140, ratio display 1.39x; TRUE end-late p90 3114.842975206615 ms, KOTLIN-AT-PLAY end-late p90 3873.9008264462755 ms
+
+DIAG23 P1-G121:
+  tx lat_tx err vs TRUE lag (ok, n=38): median 4964 (signed) / p90|.| 5294 / max 5381 ms; frac >+600 ms 0.97; frac <-600 ms 0.00
+  boundary-sample err vs TRUE lag (tx, n=38): median 4964 (signed) / p10 4116 / p90 5294 / max 5381; frac |err|>1500 0.97
+  boundary-sample err vs TRUE lag (vad, n=77): median 5182 (signed) / p10 4348 / p90 6023 / max 6286; frac |err|>1500 1.00
+  per-minute (D med / refLag med / true-lag med): [(8000, 9865, 4561), (7727, 9636, 4558), (7727, 9576, 4557), (7727, 9541, 4560), (7727, 9541, 4558), (7727, 9613, 4558), (7727, 9552, 4559), (7727, 9552, 4558), (7727, 9636, 4561), (7727, 9235, 4559)]
+  D end 7727 vs true lag med 4559 -> |err| 3168.322314049583 ms; D pinned steady 0%; R-b blocks 0
+  tx groups: 227 seen, frags/group median 1 (1-frag 100%, >=3-frag 0%); no multi-frag groups
+  ratio pairs n=37 (consec 11%): counted/dub median 0.920 (true world fed/dub 0.854); pause-corrected/dub (K=0.40) median 0.637; pause ms/pair median 7583; floor median 1.32 (steady 1.35); ratio display 1.39x (true 1.17x)
+  ratio display check: tracker ratio() 0.719 vs true fed/dub 0.854; tx-ok ratio measurements 34 (rf meas 34 / skipped 0)
+
+DIAG24-bootstrap P1-G121:
+  seed: loop=8145.0 err=3577.3223140495866 ms; corrected=9865.0 err=5285.322314049587 ms (mode Sa2-fallback-BaSent, group first/last/closed/startEst=(1140, 1831, True, 40.0)); true lag med 4559 ms
+  cluster mode switches (unintentional, >1500 ms jumps of the established ref): 0 
+  B-c: trials 0, adopted switches 0; log []
+  first tx-anchor decisions (now, seq, dlag, best_res, lat_tx, outcome):
+    t=10073 seq=1 dlag=8145 best_res=None lat_tx=None cons/agree
+    t=15468 seq=2 dlag=9865 best_res=229.0 lat_tx=9636.0 ok
+    t=21128 seq=3 dlag=9865 best_res=178.0 lat_tx=9687.0 ok
+    t=33186 seq=4 dlag=9865 best_res=5286.0 lat_tx=4579.0 ok
+    t=38743 seq=5 dlag=9865 best_res=324.0 lat_tx=9541.0 ok
+    t=43941 seq=6 dlag=9636 best_res=197.0 lat_tx=9833.0 cons/agree
+    t=48316 seq=7 dlag=9636 best_res=785.0 lat_tx=8851.0 cons/agree
+    t=55175 seq=8 dlag=9636 best_res=5166.0 lat_tx=4470.0 no-mk
+    t=61038 seq=9 dlag=9636 best_res=212.0 lat_tx=9848.0 ok
+    t=66495 seq=10 dlag=9636 best_res=337.0 lat_tx=9299.0 ok
+    t=71065 seq=11 dlag=9636 best_res=280.0 lat_tx=9356.0 ok
+    t=76212 seq=12 dlag=9636 best_res=294.0 lat_tx=9930.0 ok
+
+GATE23 P1-G121:
+  end-p90 TRUE steady < 1000 ms                  FAIL
+  sync max < 1000 ms (full session)              FAIL
+  sync p90 < 1000 ms                             FAIL
+  sync max < 1000 ms (steady, t>60 s)            FAIL
+  D pinned 0% steady (t>60 s)                    PASS
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60 s >= 40 (min window)                PASS
+  dropped audio steady < 5%                      FAIL
+  line-start steady median < 1200 ms             FAIL
+  |D end - true lag| <= 1000 ms (anti-ratchet)   FAIL
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    PASS
+  end-p90/|D-lag| vs REPRO                       PENDING (no REPRO yet)
+  GATE23: FAIL (strict) / FAIL (ex-cold-start sync max)
+
+GATE24-bootstrap P1-G121:
+  |seed - true lag| <= 600 ms (first seed)       FAIL (|seed err| 5285.322314049587 ms)
+  cluster mode switches after established = 0    PASS (unintentional 0, B-c adopted 0)
+  GATE24: FAIL (gate23 strict=False)
+
+DIAG25-seed/referee P1-G121:
+  (no NewTracker25 instance captured)
+
+GATE25 P1-G121:
+  end-p90 TRUE steady < 1000 ms                        FAIL
+  sync max < 1000 ms (full session)                    FAIL
+  sync p90 < 1000 ms                                   FAIL
+  sync max < 1000 ms (steady, t>60 s)                  FAIL
+  D pinned 0% steady (t>60 s)                          PASS
+  pairs > 0 in EVERY 60 s window                       PASS
+  samples/60 s >= 40 (min window)                      PASS
+  dropped audio steady < 5%                            FAIL
+  line-start steady median < 1200 ms                   FAIL
+  |D end - true lag| <= 1000 ms ABSOLUTE (main bar)    FAIL
+  |seed - true lag| <= 600 ms (first seed)             FAIL
+  cluster mode switches after established = 0          PASS
+  |D end - true lag| <= REPRO (reported only)          n/a (|D-lag| 3168.322314049583 vs REPRO None)
+  GATE25: FAIL (strict=False excold=False)
+
+DIAG26 P1-G121:
+  true lag med 4559; D end 7727 (signed err 3168); last sample 9001; hold end 0
+  end-burst TRUE t>60s: p90 3104.60330578516 / max 3119.842975206615 / median -3085.314355677925 (n=52); first-chunk median -3119.322314049583; within-burst growth median 30.619834710727446 / p90 59.61126415675972
+  slice-play t>60s: p90 2489.0581573308737 / max 3073.0 (n=916); sync t>60s: max 3102.0 / p90 3096.0 (n=52)
+  stretch: mean 1.27, frac>=1.49 0.00, ratio-floor median 1.323; valve fires 52, dropped 26000 ms total, max/60s 3000 ms, last/60s 3000 ms
+  pairs/60s [6, 10, 11, 10, 10, 12, 9, 12, 12, 8] (mean 10.0); samples/60s [73, 101, 125, 116, 104, 121, 98, 125, 114, 88] (mean 106.5); drop steady 5.3%; dropped slices 0; Sb trials 0 adopts 0; seedErr 5285.322314049587
+  end-burst median by minute [-2840, -3081, -3078, -3086, -3082, -3084, -3088, -3087, -3080, -3089] (rising = backlog accumulating faster than the drain); total dub 529470 ms; drain check dense-minute: net 3.63 s/min (claim at 1.5x/1.47: +1.76 s/min)
+
+SUM38 P1-G121          TRUEend p90   3115 (t60   3105) KOTend p90   4454 med   2725 | TRUEslc p90   3134 KOTslc p90   3818 med   2658 | sync max   3347 p90   3100 med   3078 (t60 p90   3096) firstSync  10.0s | pairs mean 10.0 min 6 first60 6 | valve 52/26000 ms stale 26000 ms/0 chk drop 5.3% | D-endErr 3168.322314049583 Dpin 0.0 | HUDmed 0.93 p90 1.22 @300s 1.21 idle 5%
+      end-vs-length: <5s n=37 trueMed -3085 kotMed 2892 | 5-15s n=22 trueMed -3084 kotMed 2480 | >15s n=0 trueMed - kotMed -
+
+##### P1-A100: 24116 vad events, 88 VAD turns (115 lines), 5351 dub chunks, 227 tx-in fragments #####
+=== P1-A100 ===
+D changes: 7   D range: 5000..8000 ms (max 8000)   D last 60 s: [7874.0, 7874.0, 7874.0, 7874.0, 7874.0, 7874.0, 7874.0, 7874.0, 7874.0, 7874.0, 7874.0, 7874.0]
+last sample: 8.3 s   samples/60s: 87   queue: 15   deferred: 0   dropped: 0/0   empty: 1
+turn pairs: total 100, last 60 s: 8   bursts: 111   hold saturated (hold=0): 63
+tc: recv 0 (no-marker 0, anchor-back 0, consist 0, ok 0, fallback 0)
+burst: recv 109 (no-marker 24, anchor-back 0, consist 7, ok 78, fallback 0)
+marker splitting: splits 0
+marker diagnostics: markers now 0, newest marker age None ms, split attempts 0, splits 0, stall resets 0
+BOUNDARY-sample err vs TRUE sample of the same turn: signed median +4982 ms, p10 +4231, p90 +5811 | |err| median 4982 ms, p90 5811 ms, n=116
+slice-sample err vs true lag: median +5020 ms, p10 +4050, p90 +6020, n=1051
+BURST SYNC ERROR, TRUE render (n=63): signed median -3249 ms, p10 -3329, p90 -3213 | |err| median 3249 ms, p90 3329 ms, n=63
+LINE-START SYNC ERROR, ACTUAL hold (n=110): signed median -3217 ms, p10 -3297, p90 -2884 | |err| median 3217 ms, p90 3301 ms, n=110
+LINE-START ACTUAL, steady regimes only (n=88): signed median -3217 ms, p10 -3306, p90 -2883 | |err| median 3217 ms, p90 3306 ms, n=88
+LINE-START FRESH-HOLD (n=82): signed median -3217 ms, p10 -3291, p90 -2886 | |err| median 3220 ms, p90 3291 ms, n=82
+SLICE-PLAY SYNC ERROR (n=881): signed median -1125 ms, p10 -2739, p90 +561 | |err| median 1240 ms, p90 2739 ms, n=881
+SLICE-PLAY, steady regimes only (n=699): signed median -1159 ms, p10 -2743, p90 +539 | |err| median 1243 ms, p90 2743 ms, n=699
+MEASURED pipeline (what the tracker eats): median 52 ms, p90 54 ms, max 54 ms, n=63
+TRUE pipeline (render - due): median 716 ms, p90 1066 ms, max 1091 ms
+backlog ahead at burst write: median 0 ms, p90 0 ms, max 0 ms
+DROPPED audio (hold queue, >500 ms overdue): 78273 ms of 529470 ms (14.8%)
+DROPPED audio, steady regimes only (excl. the 30 s continuous stretch 180-300 s): 61066 ms of 356851 ms (17.1%)
+mid-burst pipeline samples (every 20th chunk): median 723 ms, p90 1073 ms, n=226
+DECOMP (steady, first slice of each played chunk): pipeline median 656 ms, hold median 0 ms, sample median 9284 ms (true lag median 4241 ms), D median 7874 ms, lag_est median 9344 ms, implied slice-play median 2009 ms
+STRETCH actually used at chunk feeds: {1.0: 15, 1.1: 156, 1.2: 7, 1.25: 314, 1.35: 4448, 1.3228545696273106: 34, 1.1572367985524197: 3, 1.3296291422581803: 2, 1.3202030945326546: 31, 1.3228197006697453: 7, 1.3093885526589186: 17, 1.3470059344806977: 12, 1.3276138528984573: 2, 1.34409286589421: 9, 1.3474405267629563: 6, 1.3456417613826674: 14, 1.3424381860112096: 5}
+LOOP lateness (busy_until - due) at feed: median 413 ms, p90 704 ms, max 771 ms, n=5082
+ratio (speech/dub): tracker 0.721 vs true 0.826   (per-turn sums: counted 519331 / dub 720878)
+burst-successor ratio measurements: 47
+slice D-check: rejected 128 samples, D-based re-anchors 1
+stretch speed distribution: {1.0: 1, 1.35: 55, 1.3228545696273106: 1, 1.1572367985524197: 1, 1.3202030945326546: 2, 1.3093885526589186: 1, 1.3276138528984573: 1, 1.3456417613826674: 1}
+pipeline EMA now: 774.0 ms   dynamic margin now: 1574 ms
+
+VOICE CONTINUITY (v1.0.20): lines with >= 1 dub burst: 110/115 (96%)   longest unexplained inter-burst gap: 16379.0 ms (over 57 gaps)
+VOICE CONTINUITY (render-level): lines with >= 1 rendered chunk: 110/115 (96%)   longest unexplained inter-render gap: 7178.0 ms (over 4196 gaps)
+VAD/feed: turns started 88   tracker-fed speech 478800 ms   gate-rejected frames 1264
+sent to Live: 478800 ms / true speech 453527 ms (106%)   total dub 529470 ms
+stall: episodes 0   reset invocations (old-style count) 0   burst D-check bypass streak now 0
+ratio display (dub/speech): 1.39x (true 1.21x)
+
+SYNC ERROR max/p90 (21d): burst-start |err| max 3363.0 ms, p90 3329.0 ms (n=63); slice-play steady |err| max 3359.0 ms, p90 2743.0 ms (n=699); per-burst END lateness |err| max 1709.333333333343 ms, p90 1373.333333333343 ms (n=111 bursts)
+D-based selection: 77 picks (21a)   split attempts: Kotlin-count 87 vs fixed-count 0 (== splits 0) (21c)
+TRANSCRIPTION ANCHOR (21b): sentences seen 227   ok 38 / no-mk 34 / cons 0 / agree 46   asrLag EMA 600 ms (calibrated from 0 short turns)
+VAD/feed: turns started 88 (8 in last 60 s)   tracker-fed speech 478800 ms (46800 ms in last 60 s)   gate rejects: start-path 131 + in-turn 1264
+FIRST 60 s (restart gate): pairs 6, first sync error at 9955.0 ms, D pinned (>=7.9 s) 29% of the session
+
+KOTLIN-REPORTED vs TRUE (22, §2): 63 bursts with slice records; TRUE end lateness (chunk-level, last chunk) median 2997 / p90(|.|) 3203.3966942148763 / max 3274.0413223140495 ms (steady-window p90(|.|) 3213.8842975206644 ms); KOTLIN-FULL (same last slice, 1.0x + anchor) median 2785 / p90(|.|) 4033.3333333333285 / max 5488.333333333372; KOTLIN-AT-PLAY (partial burst, what the HUD shows) median 2629 / p90(|.|) 4015.0 / max 5488.333333333372; TRUE err of the last pairing entry's audio (chunk-referenced, same D) median 2984 / p90(|.|) 3233.132231404961 ms
+  bias per burst (kotlin - true), decomposed on the last pairing entry (p90 = p90 of |value|, sim convention): TOTAL median 5634 / p90 7144 / max 8264 / min 3456 ms = PURE 1.0x bias median 545 / p90 1018 / max 908 / min -6200 + ANCHOR error median 5506 / p90 7744 / max 12194 / min 2632 ms (pure bias is 11% / p90 25% of the burst's dub offset); anchor error over all slices median 5301 / p90 6378 ms; AT-PLAY minus FULL median 0 ms = the partial-burst effect; slice-level |err| p90 TRUE 3238.9008264462755 ms (steady 3240.966942148749 ms, n=2654 chunks)
+PER-WINDOW (60 s): pairs [6, 10, 11, 10, 10, 12, 9, 12, 12, 8]; samples [66, 106, 118, 103, 105, 119, 100, 118, 104, 84]; tx ok [4, 5, 5, 6, 2, 5, 2, 4, 2, 3]; tx no-mk [1, 2, 3, 1, 8, 2, 4, 3, 4, 6]
+TX NO-MK REASONS (22, §3/§4): {'b-residual': 17, 'a-no-closed-group': 17} (a-no-group = no closed group in window; b-residual = merged-group start seconds off; c-refallback = audioAt null + marker >2500 ms)
+TX GROUPS: seen 227, open at end 1
+LAG / 12 s (22, §2): true lag median 4181 / p90 4487.7878787878435 / max 4583.677685950417 ms; per-minute true-lag medians [4149, 4189, 4184, 4141, 4200, 4185, 4178, 4177, 4210, 4184]; chunks with true lag >12 s: 0, >20 s: 0; last feed sample (incl. D-check rejects) 8343 ms at 599985.3333333334 ms, D end 7874 ms (gap +469 ms); D 60 s 8000 / 300 s 7899.0 / max 8000; dropped samples LARGE (>20 s) 0, SMALL (deferred) 0, dropped slices 0; ratio display 1.39x
+STRETCH (22): ratio measurements burst-successor 47, tx-ok 34; floor median 1.32 (first 60 s 1.32, steady 1.35); mean speed used 1.35 (0% of chunks at 1.5x); corrected endLag of last burst 0 ms (kotlin-reported 0 ms); valve fires 47, valve-dropped 23500 ms over 235 chunks; chase accepts 0 (runs []), chase rejects seen 0, D-reanchors 1
+  valve cut lines [10, 12, 15, 17, 19, 21, 26, 28, 30, 32, 34, 36] (dropped ms per line {10: 500, 12: 500, 15: 500, 17: 500, 19: 500, 21: 500, 26: 500, 28: 500, 30: 500, 32: 500, 34: 500, 36: 500})
+
+GATE22 P1-A100:
+  lines with dub >= 90% (render-level)           PASS
+  max unexplained inter-render gap <= 3000 ms    FAIL
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60s >= 40 (min over windows)           PASS
+  D max <= 8000                                  PASS
+  D pinned 0% of session                         FAIL
+  combined burst unpaired fraction < 0.70        PASS
+  slice-play steady |err| median < 500 (TRUE chunk) FAIL
+  slice-play steady |err| p90 < 1000 (TRUE chunk) FAIL
+  per-burst END lateness p90 (TRUE chunk) < 1000 FAIL
+  sync err (burst-start) max < 1000              FAIL
+  sync err (burst-start) p90 < 1000              FAIL
+  line-start steady |err| median < 1200          FAIL
+  dropped audio steady < 5%                      FAIL
+  pairs in first 60 s > 0                        PASS
+  sync measurable in first 60 s (not '--')       PASS
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    PASS
+  GATE22: FAIL
+
+device-signature check P1-A100 (09:10 film A: D 5.3 s, last sample 7.8 s, samples/60s 8, pairs/60s 0, pairs first60 4, D pinned 0%, burst 33: 11/18/4 (ok/no-mk/cons), turns60 1, fed60 53820, gate 136/60 s, ratio 1.42x, end-late p90 2448 (n=9), slice-play p90 2098, sync max/p90 1714/1267, dropped large 10, stall 0):
+  bursts 111 over 115 lines; burst ok/no-mk/cons/fb 78/24/7/0; samples/60s 87, pairs/60s 8, pairs first 60 s 6
+  D last 7874 ms, D max 8000 ms, D pinned 29%, last sample (accepted) 8.3 s, last feed sample (incl. rejects) 8343 ms, D gap +469 ms
+  true lag median 4181 / p90 4487.7878787878435 / max 4583.677685950417 ms; >12 s: 0 chunks, >20 s: 0 chunks; dropped LARGE 0, SMALL 0, slices 0; stall episodes 0
+  turns/60s 8, fed/60s 46800 ms, gate rejects/60s ~140, ratio display 1.39x; TRUE end-late p90 3203.3966942148763 ms, KOTLIN-AT-PLAY end-late p90 4015.0 ms
+
+DIAG23 P1-A100:
+  tx lat_tx err vs TRUE lag (ok, n=38): median 4964 (signed) / p90|.| 5294 / max 5381 ms; frac >+600 ms 0.97; frac <-600 ms 0.00
+  boundary-sample err vs TRUE lag (tx, n=38): median 4964 (signed) / p10 4116 / p90 5294 / max 5381; frac |err|>1500 0.97
+  boundary-sample err vs TRUE lag (vad, n=78): median 5183 (signed) / p10 4348 / p90 6023 / max 6286; frac |err|>1500 1.00
+  per-minute (D med / refLag med / true-lag med): [(8000, 9865, 4149), (7937, 9636, 4189), (7937, 9576, 4184), (7899, 9541, 4141), (7899, 9541, 4200), (7874, 9613, 4185), (7874, 9552, 4178), (7874, 9552, 4177), (7874, 9636, 4210), (7874, 9235, 4184)]
+  D end 7874 vs true lag med 4181 -> |err| 3692.793388429738 ms; D pinned steady 21%; R-b blocks 0
+  tx groups: 227 seen, frags/group median 1 (1-frag 100%, >=3-frag 0%); no multi-frag groups
+  ratio pairs n=37 (consec 11%): counted/dub median 0.920 (true world fed/dub 0.854); pause-corrected/dub (K=0.40) median 0.643; pause ms/pair median 7583; floor median 1.32 (steady 1.35); ratio display 1.39x (true 1.17x)
+  ratio display check: tracker ratio() 0.721 vs true fed/dub 0.854; tx-ok ratio measurements 34 (rf meas 34 / skipped 0)
+
+DIAG24-bootstrap P1-A100:
+  seed: loop=8145.0 err=3577.3223140495866 ms; corrected=9865.0 err=5349.234159779615 ms (mode Sa2-fallback-BaSent, group first/last/closed/startEst=(1140, 1831, True, 40.0)); true lag med 4181 ms
+  cluster mode switches (unintentional, >1500 ms jumps of the established ref): 0 
+  B-c: trials 0, adopted switches 0; log []
+  first tx-anchor decisions (now, seq, dlag, best_res, lat_tx, outcome):
+    t=10073 seq=1 dlag=8145 best_res=None lat_tx=None cons/agree
+    t=15468 seq=2 dlag=9865 best_res=229.0 lat_tx=9636.0 ok
+    t=21128 seq=3 dlag=9865 best_res=178.0 lat_tx=9687.0 ok
+    t=33186 seq=4 dlag=9865 best_res=5286.0 lat_tx=4579.0 ok
+    t=38743 seq=5 dlag=9865 best_res=324.0 lat_tx=9541.0 ok
+    t=43941 seq=6 dlag=9636 best_res=197.0 lat_tx=9833.0 cons/agree
+    t=48316 seq=7 dlag=9636 best_res=785.0 lat_tx=8851.0 cons/agree
+    t=55175 seq=8 dlag=9636 best_res=5166.0 lat_tx=4470.0 no-mk
+    t=61038 seq=9 dlag=9636 best_res=212.0 lat_tx=9848.0 ok
+    t=66495 seq=10 dlag=9636 best_res=337.0 lat_tx=9299.0 ok
+    t=71065 seq=11 dlag=9636 best_res=280.0 lat_tx=9356.0 ok
+    t=76212 seq=12 dlag=9636 best_res=294.0 lat_tx=9930.0 ok
+
+GATE23 P1-A100:
+  end-p90 TRUE steady < 1000 ms                  FAIL
+  sync max < 1000 ms (full session)              FAIL
+  sync p90 < 1000 ms                             FAIL
+  sync max < 1000 ms (steady, t>60 s)            FAIL
+  D pinned 0% steady (t>60 s)                    FAIL
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60 s >= 40 (min window)                PASS
+  dropped audio steady < 5%                      FAIL
+  line-start steady median < 1200 ms             FAIL
+  |D end - true lag| <= 1000 ms (anti-ratchet)   FAIL
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    PASS
+  end-p90/|D-lag| vs REPRO                       PENDING (no REPRO yet)
+  GATE23: FAIL (strict) / FAIL (ex-cold-start sync max)
+
+GATE24-bootstrap P1-A100:
+  |seed - true lag| <= 600 ms (first seed)       FAIL (|seed err| 5349.234159779615 ms)
+  cluster mode switches after established = 0    PASS (unintentional 0, B-c adopted 0)
+  GATE24: FAIL (gate23 strict=False)
+
+DIAG25-seed/referee P1-A100:
+  (no NewTracker25 instance captured)
+
+GATE25 P1-A100:
+  end-p90 TRUE steady < 1000 ms                        FAIL
+  sync max < 1000 ms (full session)                    FAIL
+  sync p90 < 1000 ms                                   FAIL
+  sync max < 1000 ms (steady, t>60 s)                  FAIL
+  D pinned 0% steady (t>60 s)                          FAIL
+  pairs > 0 in EVERY 60 s window                       PASS
+  samples/60 s >= 40 (min window)                      PASS
+  dropped audio steady < 5%                            FAIL
+  line-start steady median < 1200 ms                   FAIL
+  |D end - true lag| <= 1000 ms ABSOLUTE (main bar)    FAIL
+  |seed - true lag| <= 600 ms (first seed)             FAIL
+  cluster mode switches after established = 0          PASS
+  |D end - true lag| <= REPRO (reported only)          n/a (|D-lag| 3692.793388429738 vs REPRO None)
+  GATE25: FAIL (strict=False excold=False)
+
+DIAG26 P1-A100:
+  true lag med 4181; D end 7874 (signed err 3693); last sample 8343; hold end 0
+  end-burst TRUE t>60s: p90 3146.7851239669544 / max 3224.8512396694277 / median -2991.2561983471096 (n=55); first-chunk median -3283.322314049583; within-burst growth median 302.0661157024733 / p90 442.5619834710669
+  slice-play t>60s: p90 2724.666666666686 / max 3297.0 (n=811); sync t>60s: max 3306.0 / p90 3280.0 (n=55)
+  stretch: mean 1.33, frac>=1.49 0.00, ratio-floor median 1.32; valve fires 47, dropped 23500 ms total, max/60s 3000 ms, last/60s 3000 ms
+  pairs/60s [6, 10, 11, 10, 10, 12, 9, 12, 12, 8] (mean 10.0); samples/60s [66, 106, 118, 103, 105, 119, 100, 118, 104, 84] (mean 102.3); drop steady 17.1%; dropped slices 0; Sb trials 0 adopts 0; seedErr 5349.234159779615
+  end-burst median by minute [-3150, -2966, -3022, -3005, -2960, -2858, -3021, -3032, -2906, -2963] (rising = backlog accumulating faster than the drain); total dub 529470 ms; drain check dense-minute: net 7.45 s/min (claim at 1.5x/1.47: +1.76 s/min)
+
+SUM38 P1-A100          TRUEend p90   3203 (t60   3147) KOTend p90   4033 med   2785 | TRUEslc p90   3239 KOTslc p90   3506 med   2456 | sync max   3363 p90   3329 med   3249 (t60 p90   3280) firstSync  10.0s | pairs mean 10.0 min 6 first60 6 | valve 47/23500 ms stale 78273 ms/562 chk drop 17.1% | D-endErr 3692.793388429738 Dpin 0.21495327102803738 | HUDmed 0.84 p90 1.00 @300s 1.00 idle 4%
+      end-vs-length: <5s n=40 trueMed -2946 kotMed 2785 | 5-15s n=23 trueMed -3140 kotMed 2839 | >15s n=0 trueMed - kotMed -
+
+##### P2-CTRL-meas: 25992 vad events, 24 VAD turns (194 lines), 6707 dub chunks, 379 tx-in fragments #####
+=== P2-CTRL-meas ===
+D changes: 17   D range: 4991..6120 ms (max 6120)   D last 60 s: [5558.0, 5558.0, 5558.0, 5334.0, 5334.0, 5334.0, 5320.0, 5320.0, 5320.0, 5175.0, 4991.0, 4991.0]
+last sample: 4.1 s   samples/60s: 106   queue: 9   deferred: 0   dropped: 4/128   empty: 6
+turn pairs: total 126, last 60 s: 5   bursts: 169   hold saturated (hold=0): 0
+tc: recv 0 (no-marker 0, anchor-back 0, consist 0, ok 0, fallback 0)
+burst: recv 166 (no-marker 124, anchor-back 0, consist 17, ok 25, fallback 4)
+marker splitting: splits 0
+marker diagnostics: markers now 0, newest marker age None ms, split attempts 0, splits 0, stall resets 0
+BOUNDARY-sample err vs TRUE sample of the same turn: signed median -52 ms, p10 -495, p90 +196 | |err| median 190 ms, p90 529 ms, n=132
+slice-sample err vs true lag: median -22 ms, p10 -496, p90 +586, n=1175
+BURST SYNC ERROR, TRUE render (n=166): signed median -94 ms, p10 -347, p90 +168 | |err| median 129 ms, p90 369 ms, n=166
+LINE-START SYNC ERROR, ACTUAL hold (n=186): signed median -94 ms, p10 -347, p90 +163 | |err| median 128 ms, p90 369 ms, n=186
+LINE-START ACTUAL, steady regimes only (n=145): signed median -103 ms, p10 -369, p90 +186 | |err| median 140 ms, p90 374 ms, n=145
+LINE-START FRESH-HOLD (n=37): signed median -138 ms, p10 -671, p90 +2467 | |err| median 407 ms, p90 2467 ms, n=37
+SLICE-PLAY SYNC ERROR (n=1170): signed median +1210 ms, p10 +137, p90 +2345 | |err| median 1210 ms, p90 2345 ms, n=1170
+SLICE-PLAY, steady regimes only (n=882): signed median +1198 ms, p10 +130, p90 +2356 | |err| median 1198 ms, p90 2356 ms, n=882
+MEASURED pipeline (what the tracker eats): median 52 ms, p90 67 ms, max 301 ms, n=166
+TRUE pipeline (render - due): median 194 ms, p90 310 ms, max 579 ms
+backlog ahead at burst write: median 0 ms, p90 18 ms, max 338 ms
+DROPPED audio (hold queue, >500 ms overdue): 1500 ms of 661016 ms (0.2%)
+DROPPED audio, steady regimes only (excl. the 30 s continuous stretch 180-300 s): 1500 ms of 509205 ms (0.3%)
+mid-burst pipeline samples (every 20th chunk): median 197 ms, p90 318 ms, n=331
+DECOMP (steady, first slice of each played chunk): pipeline median 189 ms, hold median 565 ms, sample median 4465 ms (true lag median 4492 ms), D median 5246 ms, lag_est median 4475 ms, implied slice-play median -93 ms
+STRETCH actually used at chunk feeds: {1.0077220077220077: 1, 1.0092449922958397: 1, 1.1: 138, 1.2: 85, 1.35: 5424, 1.0: 65, 1.25: 365, 1.1452991452991454: 1, 1.1495726495726495: 1, 1.0220962199312715: 1, 1.0694460813199764: 1, 1.1082832832832832: 1, 1.109675: 1, 1.1105092361457813: 1, 1.110787244643747: 1, 1.1121702339472375: 1, 1.1124441132637855: 1, 1.11271690629648: 1, 1.1129886194952994: 1, 1.1143598615916954: 1, 1.136804347826087: 1, 1.137494572297004: 1, 1.1569045771916213: 1, 1.158844065166796: 1, 1.1603334625823962: 1, 1.179465221950367: 1, 1.3311117413499718: 270, 1.344489247311828: 67, 1.3057014925373134: 182, 1.3244300455963522: 12}
+LOOP lateness (busy_until - due) at feed: median 0 ms, p90 7 ms, max 277 ms, n=6629
+ratio (speech/dub): tracker 0.755 vs true 0.709   (per-turn sums: counted 78340 / dub 103878)
+burst-successor ratio measurements: 14
+slice D-check: rejected 26 samples, D-based re-anchors 0
+stretch speed distribution: {1.35: 140, 1.141025641025641: 1, 1.25: 7, 1.1: 1, 1.111888284725655: 1, 1.1569045771916213: 1, 1.3311117413499718: 8, 1.344489247311828: 2, 1.3057014925373134: 5}
+pipeline EMA now: 195.0 ms   dynamic margin now: 995 ms
+
+VOICE CONTINUITY (v1.0.20): lines with >= 1 dub burst: 168/194 (87%)   longest unexplained inter-burst gap: 11477.0 ms (over 153 gaps)
+VOICE CONTINUITY (render-level): lines with >= 1 rendered chunk: 186/194 (96%)   longest unexplained inter-render gap: 3742.25925925927 ms (over 6599 gaps)
+VAD/feed: turns started 24   tracker-fed speech 518880 ms   gate-rejected frames 1031
+sent to Live: 518880 ms / true speech 489024 ms (106%)   total dub 661016 ms
+stall: episodes 1   reset invocations (old-style count) 2   burst D-check bypass streak now 0
+ratio display (dub/speech): 1.32x (true 1.41x)
+
+SYNC ERROR max/p90 (21d): burst-start |err| max 2092.814814814832 ms, p90 369.0 ms (n=166); slice-play steady |err| max 3259.8888888888796 ms, p90 2355.96296296292 ms (n=882); per-burst END lateness |err| max 3259.8888888888796 ms, p90 2834.148148147855 ms (n=151 bursts)
+D-based selection: 18 picks (21a)   split attempts: Kotlin-count 20 vs fixed-count 0 (== splits 0) (21c)
+TRANSCRIPTION ANCHOR (21b): sentences seen 379   ok 107 / no-mk 11 / cons 54 / agree 14   asrLag EMA 796 ms (calibrated from 1 short turns)
+VAD/feed: turns started 24 (5 in last 60 s)   tracker-fed speech 518880 ms (40800 ms in last 60 s)   gate rejects: start-path 43 + in-turn 1031
+FIRST 60 s (restart gate): pairs 15, first sync error at 8229.0 ms, D pinned (>=7.9 s) 0% of the session
+
+KOTLIN-REPORTED vs TRUE (22, §2): 166 bursts with slice records; TRUE end lateness (chunk-level, last chunk) median 78 / p90(|.|) 346.6895193067612 / max 973.426319936174 ms (steady-window p90(|.|) 387.5287628057413 ms); KOTLIN-FULL (same last slice, 1.0x + anchor) median 1151 / p90(|.|) 1994.666666666686 / max 7790.0; KOTLIN-AT-PLAY (partial burst, what the HUD shows) median 340 / p90(|.|) 802.0 / max 6976.481481481227; TRUE err of the last pairing entry's audio (chunk-referenced, same D) median 101 / p90(|.|) 367.0047281323932 ms
+  bias per burst (kotlin - true), decomposed on the last pairing entry (p90 = p90 of |value|, sim convention): TOTAL median 1213 / p90 2230 / max 7978 / min -264 ms = PURE 1.0x bias median 1039 / p90 441142 / max 459661 / min -4819 + ANCHOR error median 420 / p90 440169 / max 7415 / min -459128 ms (pure bias is 27% / p90 12293% of the burst's dub offset); anchor error over all slices median 280 / p90 439785 ms; AT-PLAY minus FULL median 814 ms = the partial-burst effect; slice-level |err| p90 TRUE 333.97872340425965 ms (steady 356.95587076438824 ms, n=6539 chunks)
+PER-WINDOW (60 s): pairs [15, 21, 12, 20, 17, 13, 17, 2, 4, 5]; samples [154, 179, 105, 172, 153, 145, 158, 5, 102, 106]; tx ok [15, 19, 10, 20, 14, 13, 16, 0, 0, 0]; tx no-mk [0, 0, 2, 0, 0, 3, 1, 2, 0, 3]
+TX NO-MK REASONS (22, §3/§4): {'b-residual': 11} (a-no-group = no closed group in window; b-residual = merged-group start seconds off; c-refallback = audioAt null + marker >2500 ms)
+TX GROUPS: seen 379, open at end 1
+LAG / 12 s (22, §2): true lag median 4490 / p90 4552.751773049647 / max 4589.5390070922 ms; per-minute true-lag medians [4487, 4489, 4494, 4487, 4492, 4492, 4489, 4490, 4491, 4490]; chunks with true lag >12 s: 0, >20 s: 0; last feed sample (incl. D-check rejects) 4108 ms at 599566.0 ms, D end 4991 ms (gap -883 ms); D 60 s 5338.0 / 300 s 5246.0 / max 6120; dropped samples LARGE (>20 s) 128, SMALL (deferred) 0, dropped slices 4; ratio display 1.32x
+STRETCH (22): ratio measurements burst-successor 14, tx-ok 92; floor median 1.35 (first 60 s 1.35, steady 1.35); mean speed used 1.35 (0% of chunks at 1.5x); corrected endLag of last burst 429 ms (kotlin-reported 728 ms); valve fires 3, valve-dropped 1500 ms over 15 chunks; chase accepts 0 (runs []), chase rejects seen 0, D-reanchors 0
+  valve cut lines [160, 162, 164] (dropped ms per line {160: 500, 162: 500, 164: 500})
+
+GATE22 P2-CTRL-meas:
+  lines with dub >= 90% (render-level)           PASS
+  max unexplained inter-render gap <= 3000 ms    FAIL
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60s >= 40 (min over windows)           FAIL
+  D max <= 8000                                  PASS
+  D pinned 0% of session                         PASS
+  combined burst unpaired fraction < 0.70        PASS
+  slice-play steady |err| median < 500 (TRUE chunk) PASS
+  slice-play steady |err| p90 < 1000 (TRUE chunk) PASS
+  per-burst END lateness p90 (TRUE chunk) < 1000 PASS
+  sync err (burst-start) max < 1000              FAIL
+  sync err (burst-start) p90 < 1000              PASS
+  line-start steady |err| median < 1200          PASS
+  dropped audio steady < 5%                      PASS
+  pairs in first 60 s > 0                        PASS
+  sync measurable in first 60 s (not '--')       PASS
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    PASS
+  GATE22: FAIL
+
+device-signature check P2-CTRL-meas (09:21 film B dense: D 5.1 s, LAST SAMPLE 12.0 s, samples/60s 25, pairs/60s 0, pairs first60 4, D pinned 0%, burst 91: 17/66/8/2, turns60 4, fed60 57940, gate 57/60 s, ratio 1.42x, end-late p90 2098 (n=15), slice-play p90 2032, sync max/p90 1750/1714, dropped LARGE 171, stall 3):
+  bursts 169 over 194 lines; burst ok/no-mk/cons/fb 25/124/17/4; samples/60s 106, pairs/60s 5, pairs first 60 s 15
+  D last 4991 ms, D max 6120 ms, D pinned 0%, last sample (accepted) 4.1 s, last feed sample (incl. rejects) 4108 ms, D gap -883 ms
+  true lag median 4490 / p90 4552.751773049647 / max 4589.5390070922 ms; >12 s: 0 chunks, >20 s: 0 chunks; dropped LARGE 128, SMALL 0, slices 4; stall episodes 1
+  turns/60s 5, fed/60s 40800 ms, gate rejects/60s ~107, ratio display 1.32x; TRUE end-late p90 346.6895193067612 ms, KOTLIN-AT-PLAY end-late p90 802.0 ms
+
+DIAG23 P2-CTRL-meas:
+  tx lat_tx err vs TRUE lag (ok, n=107): median -49 (signed) / p90|.| 442 / max 506 ms; frac >+600 ms 0.00; frac <-600 ms 0.04
+  tx lat_tx err (R-b blocked, n=1): median 142 (signed) / p90|.| 142 ms
+  boundary-sample err vs TRUE lag (tx, n=107): median -49 (signed) / p10 -433 / p90 237 / max 506; frac |err|>1500 0.00
+  boundary-sample err vs TRUE lag (vad, n=25): median 15 (signed) / p10 -1445 / p90 35 / max 1236; frac |err|>1500 0.08
+  per-minute (D med / refLag med / true-lag med): [(5088, 4118, 4487), (5338, 4343, 4489), (5338, 4535, 4494), (5338, 4549, 4487), (5246, 4469, 4492), (5246, 4510, 4492), (5246, 4451, 4489), (5246, 4451, 4490), (5370, 4475, 4491), (5334, 4514, 4490)]
+  D end 4991 vs true lag med 4490 -> |err| 501.0354609929054 ms; D pinned steady 0%; R-b blocks 1
+  tx groups: 379 seen, frags/group median 1 (1-frag 100%, >=3-frag 0%); no multi-frag groups
+  ratio pairs n=106 (consec 30%): counted/dub median 0.762 (true world fed/dub 0.728); pause-corrected/dub (K=0.40) median 0.634; pause ms/pair median 1514; floor median 1.35 (steady 1.35); ratio display 1.32x (true 1.37x)
+  ratio display check: tracker ratio() 0.755 vs true fed/dub 0.728; tx-ok ratio measurements 92 (rf meas 92 / skipped 0)
+
+DIAG24-bootstrap P2-CTRL-meas:
+  seed: loop=5779.0 err=1205.4609929078015 ms; corrected=4138.0 err=-430.51773049645453 ms (mode Sa2, group first/last/closed/startEst=(4341, 4992, True, 3241.0)); true lag med 4490 ms
+  cluster mode switches (unintentional, >1500 ms jumps of the established ref): 0 
+  B-c: trials 0, adopted switches 0; log []
+  first tx-anchor decisions (now, seq, dlag, best_res, lat_tx, outcome):
+    t=7547 seq=1 dlag=5779 best_res=None lat_tx=None cons/agree
+    t=10593 seq=2 dlag=4138 best_res=20.0 lat_tx=4118.0 ok
+    t=13747 seq=3 dlag=4138 best_res=396.0 lat_tx=3742.0 ok
+    t=16764 seq=4 dlag=4138 best_res=490.0 lat_tx=4628.0 ok
+    t=19965 seq=5 dlag=4138 best_res=248.0 lat_tx=3890.0 ok
+    t=22822 seq=6 dlag=4138 best_res=15.0 lat_tx=4153.0 ok
+    t=24978 seq=7 dlag=4118 best_res=315.0 lat_tx=4433.0 ok
+    t=27614 seq=8 dlag=4118 best_res=603.0 lat_tx=4721.0 cons/agree
+    t=30704 seq=9 dlag=4118 best_res=162.0 lat_tx=3956.0 ok
+    t=33380 seq=10 dlag=4118 best_res=240.0 lat_tx=3878.0 ok
+    t=36158 seq=11 dlag=4118 best_res=161.0 lat_tx=4279.0 ok
+    t=39138 seq=12 dlag=4118 best_res=577.0 lat_tx=4695.0 ok
+
+GATE23 P2-CTRL-meas:
+  end-p90 TRUE steady < 1000 ms                  PASS
+  sync max < 1000 ms (full session)              FAIL
+  sync p90 < 1000 ms                             PASS
+  sync max < 1000 ms (steady, t>60 s)            FAIL
+  D pinned 0% steady (t>60 s)                    PASS
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60 s >= 40 (min window)                FAIL
+  dropped audio steady < 5%                      PASS
+  line-start steady median < 1200 ms             PASS
+  |D end - true lag| <= 1000 ms (anti-ratchet)   PASS
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    PASS
+  end-p90/|D-lag| vs REPRO                       PENDING (no REPRO yet)
+  GATE23: FAIL (strict) / FAIL (ex-cold-start sync max)
+
+GATE24-bootstrap P2-CTRL-meas:
+  |seed - true lag| <= 600 ms (first seed)       PASS (|seed err| -430.51773049645453 ms)
+  cluster mode switches after established = 0    PASS (unintentional 0, B-c adopted 0)
+  GATE24: FAIL (gate23 strict=False)
+
+DIAG25-seed/referee P2-CTRL-meas:
+  (no NewTracker25 instance captured)
+
+GATE25 P2-CTRL-meas:
+  end-p90 TRUE steady < 1000 ms                        PASS
+  sync max < 1000 ms (full session)                    FAIL
+  sync p90 < 1000 ms                                   PASS
+  sync max < 1000 ms (steady, t>60 s)                  FAIL
+  D pinned 0% steady (t>60 s)                          PASS
+  pairs > 0 in EVERY 60 s window                       PASS
+  samples/60 s >= 40 (min window)                      FAIL
+  dropped audio steady < 5%                            PASS
+  line-start steady median < 1200 ms                   PASS
+  |D end - true lag| <= 1000 ms ABSOLUTE (main bar)    PASS
+  |seed - true lag| <= 600 ms (first seed)             PASS
+  cluster mode switches after established = 0          PASS
+  |D end - true lag| <= REPRO (reported only)          n/a (|D-lag| 501.0354609929054 vs REPRO None)
+  GATE25: FAIL (strict=False excold=False)
+
+DIAG26 P2-CTRL-meas:
+  true lag med 4490; D end 4991 (signed err 501); last sample 4108; hold end 732.0
+  end-burst TRUE t>60s: p90 275.34988179657375 / max 973.426319936174 / median -8.332545311102876 (n=150); first-chunk median -141.46099290781422; within-burst growth median 134.95587076433003 / p90 167.80299448381993
+  slice-play t>60s: p90 2283.888888888934 / max 2993.555555555271 (n=1034); sync t>60s: max 2092.814814814832 / p90 372.0 (n=149)
+  stretch: mean 1.33, frac>=1.49 0.00, ratio-floor median 1.35; valve fires 3, dropped 1500 ms total, max/60s 1500 ms, last/60s 0 ms
+  pairs/60s [15, 21, 12, 20, 17, 13, 17, 2, 4, 5] (mean 12.6); samples/60s [154, 179, 105, 172, 153, 145, 158, 5, 102, 106] (mean 127.9); drop steady 0.3%; dropped slices 4; Sb trials 0 adopts 0; seedErr -430.51773049645453
+  end-burst median by minute [280, -41, 2, -8, 125, -39, 79, -49, -379, 274] (rising = backlog accumulating faster than the drain); total dub 661016 ms; drain check dense-minute: net -4.73 s/min (claim at 1.5x/1.47: +1.76 s/min)
+
+SUM38 P2-CTRL-meas     TRUEend p90    347 (t60    275) KOTend p90   1995 med   1151 | TRUEslc p90    334 KOTslc p90   1627 med    710 | sync max   2093 p90    369 med    129 (t60 p90    372) firstSync   8.2s | pairs mean 12.6 min 2 first60 15 | valve 3/1500 ms stale 1500 ms/0 chk drop 0.3% | D-endErr 501.0354609929054 Dpin 0.0 | HUDmed 1.30 p90 1.35 @300s 1.30 idle 12%
+      end-vs-length: <5s n=149 trueMed 9 kotMed 1068 | 5-15s n=17 trueMed 30 kotMed 2254 | >15s n=0 trueMed - kotMed -
+
+##### P2-A102: 25992 vad events, 24 VAD turns (194 lines), 6707 dub chunks, 379 tx-in fragments #####
+=== P2-A102 ===
+D changes: 24   D range: 5000..6831 ms (max 6831)   D last 60 s: [6324.0, 6324.0, 6324.0, 5884.0, 5884.0, 5884.0, 5884.0, 5884.0, 5884.0, 5818.0, 5714.0, 5714.0]
+last sample: 4.1 s   samples/60s: 106   queue: 9   deferred: 0   dropped: 4/128   empty: 6
+turn pairs: total 126, last 60 s: 5   bursts: 169   hold saturated (hold=0): 0
+tc: recv 0 (no-marker 0, anchor-back 0, consist 0, ok 0, fallback 0)
+burst: recv 166 (no-marker 124, anchor-back 0, consist 17, ok 25, fallback 4)
+marker splitting: splits 0
+marker diagnostics: markers now 0, newest marker age None ms, split attempts 0, splits 0, stall resets 0
+BOUNDARY-sample err vs TRUE sample of the same turn: signed median -52 ms, p10 -495, p90 +196 | |err| median 190 ms, p90 529 ms, n=132
+slice-sample err vs true lag: median -22 ms, p10 -496, p90 +586, n=1175
+BURST SYNC ERROR, TRUE render (n=166): signed median -250 ms, p10 -712, p90 +89 | |err| median 267 ms, p90 719 ms, n=166
+LINE-START SYNC ERROR, ACTUAL hold (n=186): signed median -229 ms, p10 -701, p90 +100 | |err| median 252 ms, p90 714 ms, n=186
+LINE-START ACTUAL, steady regimes only (n=145): signed median -229 ms, p10 -719, p90 +100 | |err| median 250 ms, p90 771 ms, n=145
+LINE-START FRESH-HOLD (n=37): signed median -361 ms, p10 -1270, p90 +2298 | |err| median 641 ms, p90 2298 ms, n=37
+SLICE-PLAY SYNC ERROR (n=918): signed median +1080 ms, p10 -39, p90 +2246 | |err| median 1080 ms, p90 2246 ms, n=918
+SLICE-PLAY, steady regimes only (n=697): signed median +1081 ms, p10 -44, p90 +2258 | |err| median 1081 ms, p90 2258 ms, n=697
+MEASURED pipeline (what the tracker eats): median 716 ms, p90 795 ms, max 972 ms, n=166
+TRUE pipeline (render - due): median 1019 ms, p90 1072 ms, max 1084 ms
+backlog ahead at burst write: median 341 ms, p90 341 ms, max 341 ms
+DROPPED audio (hold queue, >500 ms overdue): 132863 ms of 661016 ms (20.1%)
+DROPPED audio, steady regimes only (excl. the 30 s continuous stretch 180-300 s): 101865 ms of 408840 ms (24.9%)
+mid-burst pipeline samples (every 20th chunk): median 1019 ms, p90 1075 ms, n=264
+DECOMP (steady, first slice of each played chunk): pipeline median 1011 ms, hold median 521 ms, sample median 4470 ms (true lag median 4507 ms), D median 5917 ms, lag_est median 4475 ms, implied slice-play median -77 ms
+STRETCH actually used at chunk feeds: {1.0077220077220077: 1, 1.0092449922958397: 1, 1.1: 37, 1.2: 30, 1.25: 74, 1.35: 6455, 1.0: 24, 1.0220962199312715: 1, 1.3187162886933856: 4, 1.3244300455963522: 7}
+LOOP lateness (busy_until - due) at feed: median 655 ms, p90 719 ms, max 773 ms, n=6634
+ratio (speech/dub): tracker 0.755 vs true 0.709   (per-turn sums: counted 78340 / dub 103878)
+burst-successor ratio measurements: 14
+slice D-check: rejected 26 samples, D-based re-anchors 0
+stretch speed distribution: {1.35: 161, 1.25: 1, 1.3311117413499718: 1, 1.2961792799412197: 1, 1.3187162886933856: 1, 1.3434285850745984: 1}
+pipeline EMA now: 941.0 ms   dynamic margin now: 1741 ms
+
+VOICE CONTINUITY (v1.0.20): lines with >= 1 dub burst: 168/194 (87%)   longest unexplained inter-burst gap: 10904.666666668025 ms (over 153 gaps)
+VOICE CONTINUITY (render-level): lines with >= 1 rendered chunk: 186/194 (96%)   longest unexplained inter-render gap: 3332.176470588369 ms (over 5185 gaps)
+VAD/feed: turns started 24   tracker-fed speech 518880 ms   gate-rejected frames 1031
+sent to Live: 518880 ms / true speech 489024 ms (106%)   total dub 661016 ms
+stall: episodes 1   reset invocations (old-style count) 2   burst D-check bypass streak now 0
+ratio display (dub/speech): 1.32x (true 1.41x)
+
+SYNC ERROR max/p90 (21d): burst-start |err| max 1087.0 ms, p90 718.7647058838629 ms (n=166); slice-play steady |err| max 3250.509803921661 ms, p90 2257.568627451059 ms (n=697); per-burst END lateness |err| max 3250.509803921661 ms, p90 2798.2352941165445 ms (n=151 bursts)
+D-based selection: 18 picks (21a)   split attempts: Kotlin-count 20 vs fixed-count 0 (== splits 0) (21c)
+TRANSCRIPTION ANCHOR (21b): sentences seen 379   ok 107 / no-mk 11 / cons 54 / agree 14   asrLag EMA 796 ms (calibrated from 1 short turns)
+VAD/feed: turns started 24 (5 in last 60 s)   tracker-fed speech 518880 ms (40800 ms in last 60 s)   gate rejects: start-path 43 + in-turn 1031
+FIRST 60 s (restart gate): pairs 15, first sync error at 8229.0 ms, D pinned (>=7.9 s) 0% of the session
+
+KOTLIN-REPORTED vs TRUE (22, §2): 166 bursts with slice records; TRUE end lateness (chunk-level, last chunk) median 164 / p90(|.|) 405.0517313303135 / max 1172.7313308302555 ms (steady-window p90(|.|) 434.13934084118955 ms); KOTLIN-FULL (same last slice, 1.0x + anchor) median 903 / p90(|.|) 1753.8235294070328 / max 7528.274509803625; KOTLIN-AT-PLAY (partial burst, what the HUD shows) median 444 / p90(|.|) 962.00000000012 / max 7031.607843136939; TRUE err of the last pairing entry's audio (chunk-referenced, same D) median 211 / p90(|.|) 578.4697538588662 ms
+  bias per burst (kotlin - true), decomposed on the last pairing entry (p90 = p90 of |value|, sim convention): TOTAL median 959 / p90 2174 / max 7681 / min -365 ms = PURE 1.0x bias median 925 / p90 441123 / max 459742 / min -1264 + ANCHOR error median 362 / p90 440151 / max 3432 / min -459128 ms (pure bias is 25% / p90 12760% of the burst's dub offset); anchor error over all slices median 277 / p90 439803 ms; AT-PLAY minus FULL median 497 ms = the partial-burst effect; slice-level |err| p90 TRUE 506.9044639133499 ms (steady 550.7092198582795 ms, n=5222 chunks)
+PER-WINDOW (60 s): pairs [15, 21, 12, 20, 17, 13, 17, 2, 4, 5]; samples [154, 179, 105, 172, 153, 145, 158, 5, 102, 106]; tx ok [15, 19, 10, 20, 14, 13, 16, 0, 0, 0]; tx no-mk [0, 0, 2, 0, 0, 3, 1, 2, 0, 3]
+TX NO-MK REASONS (22, §3/§4): {'b-residual': 11} (a-no-group = no closed group in window; b-residual = merged-group start seconds off; c-refallback = audioAt null + marker >2500 ms)
+TX GROUPS: seen 379, open at end 1
+LAG / 12 s (22, §2): true lag median 4490 / p90 4552.751773049647 / max 4589.5390070922 ms; per-minute true-lag medians [4487, 4489, 4494, 4487, 4492, 4492, 4489, 4490, 4491, 4490]; chunks with true lag >12 s: 0, >20 s: 0; last feed sample (incl. D-check rejects) 4108 ms at 599566.0 ms, D end 5714 ms (gap -1606 ms); D 60 s 6088.0 / 300 s 5883.0 / max 6831; dropped samples LARGE (>20 s) 128, SMALL (deferred) 0, dropped slices 4; ratio display 1.32x
+STRETCH (22): ratio measurements burst-successor 14, tx-ok 92; floor median 1.35 (first 60 s 1.35, steady 1.35); mean speed used 1.35 (0% of chunks at 1.5x); corrected endLag of last burst 977 ms (kotlin-reported 1020 ms); valve fires 2, valve-dropped 1000 ms over 10 chunks; chase accepts 0 (runs []), chase rejects seen 0, D-reanchors 0
+  valve cut lines [160, 162] (dropped ms per line {160: 500, 162: 500})
+
+GATE22 P2-A102:
+  lines with dub >= 90% (render-level)           PASS
+  max unexplained inter-render gap <= 3000 ms    FAIL
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60s >= 40 (min over windows)           FAIL
+  D max <= 8000                                  PASS
+  D pinned 0% of session                         PASS
+  combined burst unpaired fraction < 0.70        PASS
+  slice-play steady |err| median < 500 (TRUE chunk) PASS
+  slice-play steady |err| p90 < 1000 (TRUE chunk) PASS
+  per-burst END lateness p90 (TRUE chunk) < 1000 PASS
+  sync err (burst-start) max < 1000              FAIL
+  sync err (burst-start) p90 < 1000              PASS
+  line-start steady |err| median < 1200          PASS
+  dropped audio steady < 5%                      FAIL
+  pairs in first 60 s > 0                        PASS
+  sync measurable in first 60 s (not '--')       PASS
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    PASS
+  GATE22: FAIL
+
+device-signature check P2-A102 (09:21 film B dense: D 5.1 s, LAST SAMPLE 12.0 s, samples/60s 25, pairs/60s 0, pairs first60 4, D pinned 0%, burst 91: 17/66/8/2, turns60 4, fed60 57940, gate 57/60 s, ratio 1.42x, end-late p90 2098 (n=15), slice-play p90 2032, sync max/p90 1750/1714, dropped LARGE 171, stall 3):
+  bursts 169 over 194 lines; burst ok/no-mk/cons/fb 25/124/17/4; samples/60s 106, pairs/60s 5, pairs first 60 s 15
+  D last 5714 ms, D max 6831 ms, D pinned 0%, last sample (accepted) 4.1 s, last feed sample (incl. rejects) 4108 ms, D gap -1606 ms
+  true lag median 4490 / p90 4552.751773049647 / max 4589.5390070922 ms; >12 s: 0 chunks, >20 s: 0 chunks; dropped LARGE 128, SMALL 0, slices 4; stall episodes 1
+  turns/60s 5, fed/60s 40800 ms, gate rejects/60s ~107, ratio display 1.32x; TRUE end-late p90 405.0517313303135 ms, KOTLIN-AT-PLAY end-late p90 962.00000000012 ms
+
+DIAG23 P2-A102:
+  tx lat_tx err vs TRUE lag (ok, n=107): median -49 (signed) / p90|.| 442 / max 506 ms; frac >+600 ms 0.00; frac <-600 ms 0.04
+  tx lat_tx err (R-b blocked, n=1): median 142 (signed) / p90|.| 142 ms
+  boundary-sample err vs TRUE lag (tx, n=107): median -49 (signed) / p10 -433 / p90 237 / max 506; frac |err|>1500 0.00
+  boundary-sample err vs TRUE lag (vad, n=25): median 15 (signed) / p10 -1445 / p90 35 / max 1236; frac |err|>1500 0.08
+  per-minute (D med / refLag med / true-lag med): [(5588, 4118, 4487), (6088, 4343, 4489), (6088, 4535, 4494), (6088, 4549, 4487), (5883, 4469, 4492), (5917, 4510, 4492), (5917, 4451, 4489), (5917, 4451, 4490), (6081, 4475, 4491), (5884, 4514, 4490)]
+  D end 5714 vs true lag med 4490 -> |err| 1224.0354609929054 ms; D pinned steady 0%; R-b blocks 1
+  tx groups: 379 seen, frags/group median 1 (1-frag 100%, >=3-frag 0%); no multi-frag groups
+  ratio pairs n=106 (consec 30%): counted/dub median 0.762 (true world fed/dub 0.728); pause-corrected/dub (K=0.40) median 0.634; pause ms/pair median 1514; floor median 1.35 (steady 1.35); ratio display 1.32x (true 1.37x)
+  ratio display check: tracker ratio() 0.755 vs true fed/dub 0.728; tx-ok ratio measurements 92 (rf meas 92 / skipped 0)
+
+DIAG24-bootstrap P2-A102:
+  seed: loop=5779.0 err=1205.4609929078015 ms; corrected=4138.0 err=-430.51773049645453 ms (mode Sa2, group first/last/closed/startEst=(4341, 4992, True, 3241.0)); true lag med 4490 ms
+  cluster mode switches (unintentional, >1500 ms jumps of the established ref): 0 
+  B-c: trials 0, adopted switches 0; log []
+  first tx-anchor decisions (now, seq, dlag, best_res, lat_tx, outcome):
+    t=7547 seq=1 dlag=5779 best_res=None lat_tx=None cons/agree
+    t=10593 seq=2 dlag=4138 best_res=20.0 lat_tx=4118.0 ok
+    t=13747 seq=3 dlag=4138 best_res=396.0 lat_tx=3742.0 ok
+    t=16764 seq=4 dlag=4138 best_res=490.0 lat_tx=4628.0 ok
+    t=19965 seq=5 dlag=4138 best_res=248.0 lat_tx=3890.0 ok
+    t=22822 seq=6 dlag=4138 best_res=15.0 lat_tx=4153.0 ok
+    t=24978 seq=7 dlag=4118 best_res=315.0 lat_tx=4433.0 ok
+    t=27614 seq=8 dlag=4118 best_res=603.0 lat_tx=4721.0 cons/agree
+    t=30704 seq=9 dlag=4118 best_res=162.0 lat_tx=3956.0 ok
+    t=33380 seq=10 dlag=4118 best_res=240.0 lat_tx=3878.0 ok
+    t=36158 seq=11 dlag=4118 best_res=161.0 lat_tx=4279.0 ok
+    t=39138 seq=12 dlag=4118 best_res=577.0 lat_tx=4695.0 ok
+
+GATE23 P2-A102:
+  end-p90 TRUE steady < 1000 ms                  PASS
+  sync max < 1000 ms (full session)              FAIL
+  sync p90 < 1000 ms                             PASS
+  sync max < 1000 ms (steady, t>60 s)            FAIL
+  D pinned 0% steady (t>60 s)                    PASS
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60 s >= 40 (min window)                FAIL
+  dropped audio steady < 5%                      FAIL
+  line-start steady median < 1200 ms             PASS
+  |D end - true lag| <= 1000 ms (anti-ratchet)   FAIL
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    PASS
+  end-p90/|D-lag| vs REPRO                       PENDING (no REPRO yet)
+  GATE23: FAIL (strict) / FAIL (ex-cold-start sync max)
+
+GATE24-bootstrap P2-A102:
+  |seed - true lag| <= 600 ms (first seed)       PASS (|seed err| -430.51773049645453 ms)
+  cluster mode switches after established = 0    PASS (unintentional 0, B-c adopted 0)
+  GATE24: FAIL (gate23 strict=False)
+
+DIAG25-seed/referee P2-A102:
+  (no NewTracker25 instance captured)
+
+GATE25 P2-A102:
+  end-p90 TRUE steady < 1000 ms                        PASS
+  sync max < 1000 ms (full session)                    FAIL
+  sync p90 < 1000 ms                                   PASS
+  sync max < 1000 ms (steady, t>60 s)                  FAIL
+  D pinned 0% steady (t>60 s)                          PASS
+  pairs > 0 in EVERY 60 s window                       PASS
+  samples/60 s >= 40 (min window)                      FAIL
+  dropped audio steady < 5%                            FAIL
+  line-start steady median < 1200 ms                   PASS
+  |D end - true lag| <= 1000 ms ABSOLUTE (main bar)    FAIL
+  |seed - true lag| <= 600 ms (first seed)             PASS
+  cluster mode switches after established = 0          PASS
+  |D end - true lag| <= REPRO (reported only)          n/a (|D-lag| 1224.0354609929054 vs REPRO None)
+  GATE25: FAIL (strict=False excold=False)
+
+DIAG26 P2-A102:
+  true lag med 4490; D end 5714 (signed err 1224); last sample 4108; hold end 763.0
+  end-burst TRUE t>60s: p90 403.8064246974682 / max 845.9862327931914 / median -43.53149770767777 (n=150); first-chunk median -302.9904046730371; within-burst growth median 206.5915727990796 / p90 767.793074676476
+  slice-play t>60s: p90 2189.8431372556806 / max 3025.0784313713084 (n=814); sync t>60s: max 1087.0 / p90 718.7647058838629 (n=149)
+  stretch: mean 1.35, frac>=1.49 0.00, ratio-floor median 1.35; valve fires 2, dropped 1000 ms total, max/60s 1000 ms, last/60s 0 ms
+  pairs/60s [15, 21, 12, 20, 17, 13, 17, 2, 4, 5] (mean 12.6); samples/60s [154, 179, 105, 172, 153, 145, 158, 5, 102, 106] (mean 127.9); drop steady 24.9%; dropped slices 4; Sb trials 0 adopts 0; seedErr -430.51773049645453
+  end-burst median by minute [262, -92, -92, -271, 127, -116, 125, 8, -94, 307] (rising = backlog accumulating faster than the drain); total dub 661016 ms; drain check dense-minute: net -3.88 s/min (claim at 1.5x/1.47: +1.76 s/min)
+
+SUM38 P2-A102          TRUEend p90    405 (t60    404) KOTend p90   1754 med    903 | TRUEslc p90    507 KOTslc p90   1504 med    506 | sync max   1087 p90    719 med    267 (t60 p90    719) firstSync   8.2s | pairs mean 12.6 min 2 first60 15 | valve 2/1000 ms stale 132863 ms/1351 chk drop 24.9% | D-endErr 1224.0354609929054 Dpin 0.0 | HUDmed 1.02 p90 1.02 @300s 1.02 idle 10%
+      end-vs-length: <5s n=149 trueMed -39 kotMed 820 | 5-15s n=17 trueMed 2 kotMed 2108 | >15s n=0 trueMed - kotMed -
+
+##### P2-A102-B32: 25992 vad events, 24 VAD turns (194 lines), 6707 dub chunks, 379 tx-in fragments #####
+=== P2-A102-B32 ===
+D changes: 22   D range: 5000..6877 ms (max 6877)   D last 60 s: [6367.0, 6367.0, 6367.0, 5927.0, 5927.0, 5927.0, 5927.0, 5927.0, 5927.0, 5927.0, 5757.0, 5757.0]
+last sample: 4.1 s   samples/60s: 106   queue: 9   deferred: 0   dropped: 4/128   empty: 6
+turn pairs: total 126, last 60 s: 5   bursts: 169   hold saturated (hold=0): 0
+tc: recv 0 (no-marker 0, anchor-back 0, consist 0, ok 0, fallback 0)
+burst: recv 166 (no-marker 124, anchor-back 0, consist 17, ok 25, fallback 4)
+marker splitting: splits 0
+marker diagnostics: markers now 0, newest marker age None ms, split attempts 0, splits 0, stall resets 0
+BOUNDARY-sample err vs TRUE sample of the same turn: signed median -52 ms, p10 -495, p90 +196 | |err| median 190 ms, p90 529 ms, n=132
+slice-sample err vs true lag: median -22 ms, p10 -496, p90 +586, n=1175
+BURST SYNC ERROR, TRUE render (n=164): signed median +65 ms, p10 -643, p90 +371 | |err| median 176 ms, p90 713 ms, n=164
+LINE-START SYNC ERROR, ACTUAL hold (n=186): signed median +68 ms, p10 -566, p90 +379 | |err| median 181 ms, p90 713 ms, n=186
+LINE-START ACTUAL, steady regimes only (n=145): signed median +67 ms, p10 -713, p90 +388 | |err| median 176 ms, p90 768 ms, n=145
+LINE-START FRESH-HOLD (n=37): signed median -81 ms, p10 -1270, p90 +2707 | |err| median 570 ms, p90 2707 ms, n=37
+SLICE-PLAY SYNC ERROR (n=938): signed median +1362 ms, p10 +195, p90 +2564 | |err| median 1362 ms, p90 2564 ms, n=938
+SLICE-PLAY, steady regimes only (n=710): signed median +1375 ms, p10 +195, p90 +2608 | |err| median 1375 ms, p90 2608 ms, n=710
+MEASURED pipeline (what the tracker eats): median 1035 ms, p90 1136 ms, max 1377 ms, n=164
+TRUE pipeline (render - due): median 1346 ms, p90 1404 ms, max 1418 ms
+backlog ahead at burst write: median 682 ms, p90 682 ms, max 682 ms
+DROPPED audio (hold queue, >500 ms overdue): 127549 ms of 661016 ms (19.3%)
+DROPPED audio, steady regimes only (excl. the 30 s continuous stretch 180-300 s): 97629 ms of 413076 ms (23.6%)
+mid-burst pipeline samples (every 20th chunk): median 1347 ms, p90 1406 ms, n=267
+DECOMP (steady, first slice of each played chunk): pipeline median 1336 ms, hold median 501 ms, sample median 4472 ms (true lag median 4505 ms), D median 5991 ms, lag_est median 4475 ms, implied slice-play median 215 ms
+STRETCH actually used at chunk feeds: {1.0077220077220077: 1, 1.0092449922958397: 1, 1.0115384615384615: 1, 1.0114942528735633: 1, 1.0122230710466005: 1, 1.1: 63, 1.2: 18, 1.35: 6396, 1.0: 57, 1.25: 32, 1.1452991452991454: 1, 1.1495726495726495: 1, 1.1538461538461537: 3, 1.0201312154696132: 1, 1.2961792799412197: 7, 1.2978492712406684: 19, 1.3010258748778105: 16}
+LOOP lateness (busy_until - due) at feed: median 650 ms, p90 717 ms, max 780 ms, n=6619
+ratio (speech/dub): tracker 0.755 vs true 0.709   (per-turn sums: counted 78340 / dub 103878)
+burst-successor ratio measurements: 14
+slice D-check: rejected 26 samples, D-based re-anchors 0
+stretch speed distribution: {1.35: 159, 1.141025641025641: 1, 1.25: 1, 1.2961792799412197: 1, 1.3010258748778105: 1, 1.3419027064676539: 1}
+pipeline EMA now: 1000 ms   dynamic margin now: 1800 ms
+
+VOICE CONTINUITY (v1.0.20): lines with >= 1 dub burst: 168/194 (87%)   longest unexplained inter-burst gap: 10560.411764709512 ms (over 152 gaps)
+VOICE CONTINUITY (render-level): lines with >= 1 rendered chunk: 186/194 (96%)   longest unexplained inter-render gap: 3303.176470588194 ms (over 5219 gaps)
+VAD/feed: turns started 24   tracker-fed speech 518880 ms   gate-rejected frames 1031
+sent to Live: 518880 ms / true speech 489024 ms (106%)   total dub 661016 ms
+stall: episodes 1   reset invocations (old-style count) 2   burst D-check bypass streak now 0
+ratio display (dub/speech): 1.32x (true 1.41x)
+
+SYNC ERROR max/p90 (21d): burst-start |err| max 2368.999999995809 ms, p90 712.6666666688398 ms (n=164); slice-play steady |err| max 3980.901960784404 ms, p90 2608.352941168414 ms (n=710); per-burst END lateness |err| max 3980.901960784404 ms, p90 3091.7647058821167 ms (n=151 bursts)
+D-based selection: 18 picks (21a)   split attempts: Kotlin-count 20 vs fixed-count 0 (== splits 0) (21c)
+TRANSCRIPTION ANCHOR (21b): sentences seen 379   ok 107 / no-mk 11 / cons 54 / agree 14   asrLag EMA 796 ms (calibrated from 1 short turns)
+VAD/feed: turns started 24 (5 in last 60 s)   tracker-fed speech 518880 ms (40800 ms in last 60 s)   gate rejects: start-path 43 + in-turn 1031
+FIRST 60 s (restart gate): pairs 15, first sync error at 8229.0 ms, D pinned (>=7.9 s) 0% of the session
+
+KOTLIN-REPORTED vs TRUE (22, §2): 164 bursts with slice records; TRUE end lateness (chunk-level, last chunk) median 265 / p90(|.|) 588.7192323740019 / max 1220.785148101886 ms (steady-window p90(|.|) 638.9265748853031 ms); KOTLIN-FULL (same last slice, 1.0x + anchor) median 1202 / p90(|.|) 2176.5098039170844 / max 7822.392156862596; KOTLIN-AT-PLAY (partial burst, what the HUD shows) median 825 / p90(|.|) 1356.862745098144 / max 7449.392156862596; TRUE err of the last pairing entry's audio (chunk-referenced, same D) median 267 / p90(|.|) 629.8748435544258 ms
+  bias per burst (kotlin - true), decomposed on the last pairing entry (p90 = p90 of |value|, sim convention): TOTAL median 1009 / p90 2129 / max 7622 / min -187 ms = PURE 1.0x bias median 923 / p90 441045 / max 459742 / min -5993 + ANCHOR error median 394 / p90 440151 / max 7415 / min -459128 ms (pure bias is 25% / p90 12489% of the burst's dub offset); anchor error over all slices median 268 / p90 439783 ms; AT-PLAY minus FULL median 376 ms = the partial-burst effect; slice-level |err| p90 TRUE 617.0542344597634 ms (steady 662.585314977041 ms, n=5196 chunks)
+PER-WINDOW (60 s): pairs [15, 21, 12, 20, 17, 13, 17, 2, 4, 5]; samples [154, 179, 105, 172, 153, 145, 158, 5, 102, 106]; tx ok [15, 19, 10, 20, 14, 13, 16, 0, 0, 0]; tx no-mk [0, 0, 2, 0, 0, 3, 1, 2, 0, 3]
+TX NO-MK REASONS (22, §3/§4): {'b-residual': 11} (a-no-group = no closed group in window; b-residual = merged-group start seconds off; c-refallback = audioAt null + marker >2500 ms)
+TX GROUPS: seen 379, open at end 1
+LAG / 12 s (22, §2): true lag median 4490 / p90 4552.751773049647 / max 4589.5390070922 ms; per-minute true-lag medians [4487, 4489, 4494, 4487, 4492, 4492, 4489, 4490, 4491, 4490]; chunks with true lag >12 s: 0, >20 s: 0; last feed sample (incl. D-check rejects) 4108 ms at 599566.0 ms, D end 5757 ms (gap -1649 ms); D 60 s 6088.0 / 300 s 5991.0 / max 6877; dropped samples LARGE (>20 s) 128, SMALL (deferred) 0, dropped slices 4; ratio display 1.32x
+STRETCH (22): ratio measurements burst-successor 14, tx-ok 92; floor median 1.35 (first 60 s 1.35, steady 1.35); mean speed used 1.35 (0% of chunks at 1.5x); corrected endLag of last burst 1336 ms (kotlin-reported 1389 ms); valve fires 5, valve-dropped 2500 ms over 25 chunks; chase accepts 0 (runs []), chase rejects seen 0, D-reanchors 0
+  valve cut lines [160, 162, 164, 166, 168] (dropped ms per line {160: 500, 162: 500, 164: 500, 166: 500, 168: 500})
+
+GATE22 P2-A102-B32:
+  lines with dub >= 90% (render-level)           PASS
+  max unexplained inter-render gap <= 3000 ms    FAIL
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60s >= 40 (min over windows)           FAIL
+  D max <= 8000                                  PASS
+  D pinned 0% of session                         PASS
+  combined burst unpaired fraction < 0.70        PASS
+  slice-play steady |err| median < 500 (TRUE chunk) PASS
+  slice-play steady |err| p90 < 1000 (TRUE chunk) PASS
+  per-burst END lateness p90 (TRUE chunk) < 1000 PASS
+  sync err (burst-start) max < 1000              FAIL
+  sync err (burst-start) p90 < 1000              PASS
+  line-start steady |err| median < 1200          PASS
+  dropped audio steady < 5%                      FAIL
+  pairs in first 60 s > 0                        PASS
+  sync measurable in first 60 s (not '--')       PASS
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    PASS
+  GATE22: FAIL
+
+device-signature check P2-A102-B32 (09:21 film B dense: D 5.1 s, LAST SAMPLE 12.0 s, samples/60s 25, pairs/60s 0, pairs first60 4, D pinned 0%, burst 91: 17/66/8/2, turns60 4, fed60 57940, gate 57/60 s, ratio 1.42x, end-late p90 2098 (n=15), slice-play p90 2032, sync max/p90 1750/1714, dropped LARGE 171, stall 3):
+  bursts 169 over 194 lines; burst ok/no-mk/cons/fb 25/124/17/4; samples/60s 106, pairs/60s 5, pairs first 60 s 15
+  D last 5757 ms, D max 6877 ms, D pinned 0%, last sample (accepted) 4.1 s, last feed sample (incl. rejects) 4108 ms, D gap -1649 ms
+  true lag median 4490 / p90 4552.751773049647 / max 4589.5390070922 ms; >12 s: 0 chunks, >20 s: 0 chunks; dropped LARGE 128, SMALL 0, slices 4; stall episodes 1
+  turns/60s 5, fed/60s 40800 ms, gate rejects/60s ~107, ratio display 1.32x; TRUE end-late p90 588.7192323740019 ms, KOTLIN-AT-PLAY end-late p90 1356.862745098144 ms
+
+DIAG23 P2-A102-B32:
+  tx lat_tx err vs TRUE lag (ok, n=107): median -49 (signed) / p90|.| 442 / max 506 ms; frac >+600 ms 0.00; frac <-600 ms 0.04
+  tx lat_tx err (R-b blocked, n=1): median 142 (signed) / p90|.| 142 ms
+  boundary-sample err vs TRUE lag (tx, n=107): median -49 (signed) / p10 -433 / p90 237 / max 506; frac |err|>1500 0.00
+  boundary-sample err vs TRUE lag (vad, n=25): median 15 (signed) / p10 -1445 / p90 35 / max 1236; frac |err|>1500 0.08
+  per-minute (D med / refLag med / true-lag med): [(5588, 4118, 4487), (6088, 4343, 4489), (6088, 4535, 4494), (6088, 4549, 4487), (5991, 4469, 4492), (5991, 4510, 4492), (5909, 4451, 4489), (5909, 4451, 4490), (6127, 4475, 4491), (5927, 4514, 4490)]
+  D end 5757 vs true lag med 4490 -> |err| 1267.0354609929054 ms; D pinned steady 0%; R-b blocks 1
+  tx groups: 379 seen, frags/group median 1 (1-frag 100%, >=3-frag 0%); no multi-frag groups
+  ratio pairs n=106 (consec 30%): counted/dub median 0.762 (true world fed/dub 0.728); pause-corrected/dub (K=0.40) median 0.634; pause ms/pair median 1514; floor median 1.35 (steady 1.35); ratio display 1.32x (true 1.37x)
+  ratio display check: tracker ratio() 0.755 vs true fed/dub 0.728; tx-ok ratio measurements 92 (rf meas 92 / skipped 0)
+
+DIAG24-bootstrap P2-A102-B32:
+  seed: loop=5779.0 err=1205.4609929078015 ms; corrected=4138.0 err=-430.51773049645453 ms (mode Sa2, group first/last/closed/startEst=(4341, 4992, True, 3241.0)); true lag med 4490 ms
+  cluster mode switches (unintentional, >1500 ms jumps of the established ref): 0 
+  B-c: trials 0, adopted switches 0; log []
+  first tx-anchor decisions (now, seq, dlag, best_res, lat_tx, outcome):
+    t=7547 seq=1 dlag=5779 best_res=None lat_tx=None cons/agree
+    t=10593 seq=2 dlag=4138 best_res=20.0 lat_tx=4118.0 ok
+    t=13747 seq=3 dlag=4138 best_res=396.0 lat_tx=3742.0 ok
+    t=16764 seq=4 dlag=4138 best_res=490.0 lat_tx=4628.0 ok
+    t=19965 seq=5 dlag=4138 best_res=248.0 lat_tx=3890.0 ok
+    t=22822 seq=6 dlag=4138 best_res=15.0 lat_tx=4153.0 ok
+    t=24978 seq=7 dlag=4118 best_res=315.0 lat_tx=4433.0 ok
+    t=27614 seq=8 dlag=4118 best_res=603.0 lat_tx=4721.0 cons/agree
+    t=30704 seq=9 dlag=4118 best_res=162.0 lat_tx=3956.0 ok
+    t=33380 seq=10 dlag=4118 best_res=240.0 lat_tx=3878.0 ok
+    t=36158 seq=11 dlag=4118 best_res=161.0 lat_tx=4279.0 ok
+    t=39138 seq=12 dlag=4118 best_res=577.0 lat_tx=4695.0 ok
+
+GATE23 P2-A102-B32:
+  end-p90 TRUE steady < 1000 ms                  PASS
+  sync max < 1000 ms (full session)              FAIL
+  sync p90 < 1000 ms                             PASS
+  sync max < 1000 ms (steady, t>60 s)            FAIL
+  D pinned 0% steady (t>60 s)                    PASS
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60 s >= 40 (min window)                FAIL
+  dropped audio steady < 5%                      FAIL
+  line-start steady median < 1200 ms             PASS
+  |D end - true lag| <= 1000 ms (anti-ratchet)   FAIL
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    PASS
+  end-p90/|D-lag| vs REPRO                       PENDING (no REPRO yet)
+  GATE23: FAIL (strict) / FAIL (ex-cold-start sync max)
+
+GATE24-bootstrap P2-A102-B32:
+  |seed - true lag| <= 600 ms (first seed)       PASS (|seed err| -430.51773049645453 ms)
+  cluster mode switches after established = 0    PASS (unintentional 0, B-c adopted 0)
+  GATE24: FAIL (gate23 strict=False)
+
+DIAG25-seed/referee P2-A102-B32:
+  (no NewTracker25 instance captured)
+
+GATE25 P2-A102-B32:
+  end-p90 TRUE steady < 1000 ms                        PASS
+  sync max < 1000 ms (full session)                    FAIL
+  sync p90 < 1000 ms                                   PASS
+  sync max < 1000 ms (steady, t>60 s)                  FAIL
+  D pinned 0% steady (t>60 s)                          PASS
+  pairs > 0 in EVERY 60 s window                       PASS
+  samples/60 s >= 40 (min window)                      FAIL
+  dropped audio steady < 5%                            FAIL
+  line-start steady median < 1200 ms                   PASS
+  |D end - true lag| <= 1000 ms ABSOLUTE (main bar)    FAIL
+  |seed - true lag| <= 600 ms (first seed)             PASS
+  cluster mode switches after established = 0          PASS
+  |D end - true lag| <= REPRO (reported only)          n/a (|D-lag| 1267.0354609929054 vs REPRO None)
+  GATE25: FAIL (strict=False excold=False)
+
+DIAG26 P2-A102-B32:
+  true lag med 4490; D end 5757 (signed err 1267); last sample 4108; hold end 742.0
+  end-burst TRUE t>60s: p90 517.270755110425 / max 906.5740508964518 / median 245.99332498561125 (n=148); first-chunk median -1.0100125196622685; within-burst growth median 216.52065081322507 / p90 767.7930746766506
+  slice-play t>60s: p90 2506.5294117627345 / max 3297.039215685276 (n=829); sync t>60s: max 2368.999999995809 / p90 712.6666666688398 (n=147)
+  stretch: mean 1.34, frac>=1.49 0.00, ratio-floor median 1.35; valve fires 5, dropped 2500 ms total, max/60s 2500 ms, last/60s 0 ms
+  pairs/60s [15, 21, 12, 20, 17, 13, 17, 2, 4, 5] (mean 12.6); samples/60s [154, 179, 105, 172, 153, 145, 158, 5, 102, 106] (mean 127.9); drop steady 23.6%; dropped slices 4; Sb trials 0 adopts 0; seedErr -430.51773049645453
+  end-burst median by minute [652, 223, 163, 4, 425, 227, 399, 242, 227, 553] (rising = backlog accumulating faster than the drain); total dub 661016 ms; drain check dense-minute: net -4.02 s/min (claim at 1.5x/1.47: +1.76 s/min)
+
+SUM38 P2-A102-B32      TRUEend p90    589 (t60    517) KOTend p90   2177 med   1202 | TRUEslc p90    617 KOTslc p90   1709 med    768 | sync max   2369 p90    713 med    176 (t60 p90    713) firstSync   8.2s | pairs mean 12.6 min 2 first60 15 | valve 5/2500 ms stale 127549 ms/1278 chk drop 23.6% | D-endErr 1267.0354609929054 Dpin 0.0 | HUDmed 1.02 p90 1.02 @300s 1.02 idle 9%
+      end-vs-length: <5s n=147 trueMed 248 kotMed 1130 | 5-15s n=17 trueMed 324 kotMed 2423 | >15s n=0 trueMed - kotMed -
+
+##### P2-G141: 25992 vad events, 24 VAD turns (194 lines), 6707 dub chunks, 379 tx-in fragments #####
+=== P2-G141 ===
+D changes: 34   D range: 4547..6021 ms (max 6021)   D last 60 s: [6021.0, 6021.0, 6021.0, 5837.0, 5837.0, 5837.0, 5682.0, 5490.0, 5362.0, 5193.0, 5041.0, 4866.0]
+last sample: 4.2 s   samples/60s: 111   queue: 9   deferred: 0   dropped: 3/127   empty: 4
+turn pairs: total 38, last 60 s: 5   bursts: 50   hold saturated (hold=0): 0
+tc: recv 0 (no-marker 0, anchor-back 0, consist 0, ok 0, fallback 0)
+burst: recv 47 (no-marker 24, anchor-back 0, consist 6, ok 17, fallback 1)
+marker splitting: splits 0
+marker diagnostics: markers now 0, newest marker age None ms, split attempts 0, splits 0, stall resets 0
+BOUNDARY-sample err vs TRUE sample of the same turn: signed median -40 ms, p10 -620, p90 +102 | |err| median 180 ms, p90 695 ms, n=41
+slice-sample err vs true lag: median +710 ms, p10 -503, p90 +2413, n=1177
+BURST SYNC ERROR, TRUE render (n=44): signed median -299 ms, p10 -641, p90 +371 | |err| median 349 ms, p90 757 ms, n=44
+LINE-START SYNC ERROR, ACTUAL hold (n=186): signed median -293 ms, p10 -642, p90 +377 | |err| median 356 ms, p90 692 ms, n=186
+LINE-START ACTUAL, steady regimes only (n=145): signed median -191 ms, p10 -659, p90 +390 | |err| median 352 ms, p90 746 ms, n=145
+LINE-START FRESH-HOLD (n=38): signed median -65 ms, p10 -1173, p90 +2345 | |err| median 540 ms, p90 2345 ms, n=38
+SLICE-PLAY SYNC ERROR (n=1169): signed median +1056 ms, p10 -72, p90 +2287 | |err| median 1056 ms, p90 2287 ms, n=1169
+SLICE-PLAY, steady regimes only (n=882): signed median +1105 ms, p10 -56, p90 +2350 | |err| median 1105 ms, p90 2350 ms, n=882
+MEASURED pipeline (what the tracker eats): median 52 ms, p90 121 ms, max 186 ms, n=44
+TRUE pipeline (render - due): median 120 ms, p90 175 ms, max 304 ms
+backlog ahead at burst write: median 0 ms, p90 94 ms, max 180 ms
+DROPPED audio (hold queue, >500 ms overdue): 3000 ms of 661016 ms (0.5%)
+DROPPED audio, steady regimes only (excl. the 30 s continuous stretch 180-300 s): 2500 ms of 508305 ms (0.5%)
+mid-burst pipeline samples (every 20th chunk): median 123 ms, p90 173 ms, n=330
+DECOMP (steady, first slice of each played chunk): pipeline median 117 ms, hold median 800 ms, sample median 4783 ms (true lag median 4564 ms), D median 5547 ms, lag_est median 4469 ms, implied slice-play median 104 ms
+STRETCH actually used at chunk feeds: {1.0077220077220077: 1, 1.0092449922958397: 1, 1.01076095311299: 1, 1.1: 628, 1.35: 1865, 1.0: 92, 1.25: 2017, 1.2: 1856, 1.140811965811966: 1, 1.1415599810336652: 1, 1.1452991452991454: 1, 1.1495726495726495: 1, 1.1518771331058022: 4, 1.152228763666947: 1, 1.0808432371250707: 1, 1.1329719963866305: 1, 1.164136622390892: 1, 1.3311117413499718: 141}
+LOOP lateness (busy_until - due) at feed: median 0 ms, p90 0 ms, max 2 ms, n=6614
+ratio (speech/dub): tracker 0.740 vs true 0.709   (per-turn sums: counted 59160 / dub 80249)
+burst-successor ratio measurements: 7
+slice D-check: rejected 385 samples, D-based re-anchors 7
+stretch speed distribution: {1.35: 35, 1.25: 4, 1.141025641025641: 1, 1.1: 1, 1.3311117413499718: 3}
+pipeline EMA now: 122.0 ms   dynamic margin now: 922 ms
+
+VOICE CONTINUITY (v1.0.20): lines with >= 1 dub burst: 50/194 (26%)   longest unexplained inter-burst gap: 54484.88888888889 ms (over 38 gaps)
+VOICE CONTINUITY (render-level): lines with >= 1 rendered chunk: 186/194 (96%)   longest unexplained inter-render gap: 4099.748620961385 ms (over 6562 gaps)
+VAD/feed: turns started 24   tracker-fed speech 518880 ms   gate-rejected frames 1031
+sent to Live: 518880 ms / true speech 489024 ms (106%)   total dub 661016 ms
+stall: episodes 1   reset invocations (old-style count) 2   burst D-check bypass streak now 0
+ratio display (dub/speech): 1.35x (true 1.41x)
+
+SYNC ERROR max/p90 (21d): burst-start |err| max 1570.617809298681 ms, p90 757.0 ms (n=44); slice-play steady |err| max 3704.0370370370365 ms, p90 2349.840031520929 ms (n=882); per-burst END lateness |err| max 3211.8400315208783 ms, p90 2613.592592592584 ms (n=42 bursts)
+D-based selection: 13 picks (21a)   split attempts: Kotlin-count 20 vs fixed-count 0 (== splits 0) (21c)
+TRANSCRIPTION ANCHOR (21b): sentences seen 379   ok 24 / no-mk 2 / cons 20 / agree 9   asrLag EMA 796 ms (calibrated from 1 short turns)
+VAD/feed: turns started 24 (5 in last 60 s)   tracker-fed speech 518880 ms (40800 ms in last 60 s)   gate rejects: start-path 43 + in-turn 1031
+FIRST 60 s (restart gate): pairs 2, first sync error at 8229.0 ms, D pinned (>=7.9 s) 0% of the session
+
+KOTLIN-REPORTED vs TRUE (22, §2): 44 bursts with slice records; TRUE end lateness (chunk-level, last chunk) median 256 / p90(|.|) 701.4286840031855 / max 1018.4594168636722 ms (steady-window p90(|.|) 755.3104806934134 ms); KOTLIN-FULL (same last slice, 1.0x + anchor) median 3152 / p90(|.|) 10675.286052009498 / max 16391.496453900705; KOTLIN-AT-PLAY (partial burst, what the HUD shows) median 517 / p90(|.|) 1828.8581560283783 / max 7010.93617021275; TRUE err of the last pairing entry's audio (chunk-referenced, same D) median 282 / p90(|.|) 645.3924349881709 ms
+  bias per burst (kotlin - true), decomposed on the last pairing entry (p90 = p90 of |value|, sim convention): TOTAL median 3160 / p90 10829 / max 15399 / min 378 ms = PURE 1.0x bias median 5292 / p90 442083 / max 460284 / min -7193 + ANCHOR error median 1177 / p90 440695 / max 12875 / min -458504 ms (pure bias is 25% / p90 6056% of the burst's dub offset); anchor error over all slices median 1276 / p90 438131 ms; AT-PLAY minus FULL median 1713 ms = the partial-burst effect; slice-level |err| p90 TRUE 701.4286840031855 ms (steady 726.7234042553464 ms, n=5754 chunks)
+PER-WINDOW (60 s): pairs [2, 2, 6, 3, 4, 5, 7, 2, 2, 5]; samples [106, 57, 66, 100, 92, 99, 95, 6, 100, 110]; tx ok [2, 1, 6, 3, 2, 5, 5, 0, 0, 0]; tx no-mk [0, 0, 0, 0, 0, 0, 1, 1, 0, 0]
+TX NO-MK REASONS (22, §3/§4): {'b-residual': 2} (a-no-group = no closed group in window; b-residual = merged-group start seconds off; c-refallback = audioAt null + marker >2500 ms)
+TX GROUPS: seen 379, open at end 1
+LAG / 12 s (22, §2): true lag median 4565 / p90 4585.539007092128 / max 4618.744680851058 ms; per-minute true-lag medians [4567, 4563, 4566, 4565, 4565, 4564, 4566, 4565, 4565, 4565]; chunks with true lag >12 s: 0, >20 s: 0; last feed sample (incl. D-check rejects) 4189 ms at 599547.8156028369 ms, D end 4866 ms (gap -677 ms); D 60 s 5297.0 / 300 s 5776.0 / max 6021; dropped samples LARGE (>20 s) 127, SMALL (deferred) 0, dropped slices 3; ratio display 1.35x
+STRETCH (22): ratio measurements burst-successor 7, tx-ok 20; floor median 1.00 (first 60 s 1.00, steady 1.00); mean speed used 1.25 (0% of chunks at 1.5x); corrected endLag of last burst 738 ms (kotlin-reported 1082 ms); valve fires 6, valve-dropped 3000 ms over 30 chunks; chase accepts 0 (runs []), chase rejects seen 0, D-reanchors 7
+  valve cut lines [87, 127, 129, 160, 163, 178] (dropped ms per line {87: 500, 127: 500, 129: 500, 160: 500, 163: 500, 178: 500})
+
+GATE22 P2-G141:
+  lines with dub >= 90% (render-level)           PASS
+  max unexplained inter-render gap <= 3000 ms    FAIL
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60s >= 40 (min over windows)           FAIL
+  D max <= 8000                                  PASS
+  D pinned 0% of session                         PASS
+  combined burst unpaired fraction < 0.70        PASS
+  slice-play steady |err| median < 500 (TRUE chunk) PASS
+  slice-play steady |err| p90 < 1000 (TRUE chunk) PASS
+  per-burst END lateness p90 (TRUE chunk) < 1000 PASS
+  sync err (burst-start) max < 1000              FAIL
+  sync err (burst-start) p90 < 1000              PASS
+  line-start steady |err| median < 1200          PASS
+  dropped audio steady < 5%                      PASS
+  pairs in first 60 s > 0                        PASS
+  sync measurable in first 60 s (not '--')       PASS
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    PASS
+  GATE22: FAIL
+
+device-signature check P2-G141 (09:21 film B dense: D 5.1 s, LAST SAMPLE 12.0 s, samples/60s 25, pairs/60s 0, pairs first60 4, D pinned 0%, burst 91: 17/66/8/2, turns60 4, fed60 57940, gate 57/60 s, ratio 1.42x, end-late p90 2098 (n=15), slice-play p90 2032, sync max/p90 1750/1714, dropped LARGE 171, stall 3):
+  bursts 50 over 194 lines; burst ok/no-mk/cons/fb 17/24/6/1; samples/60s 111, pairs/60s 5, pairs first 60 s 2
+  D last 4866 ms, D max 6021 ms, D pinned 0%, last sample (accepted) 4.2 s, last feed sample (incl. rejects) 4189 ms, D gap -677 ms
+  true lag median 4565 / p90 4585.539007092128 / max 4618.744680851058 ms; >12 s: 0 chunks, >20 s: 0 chunks; dropped LARGE 127, SMALL 0, slices 3; stall episodes 1
+  turns/60s 5, fed/60s 40800 ms, gate rejects/60s ~107, ratio display 1.35x; TRUE end-late p90 701.4286840031855 ms, KOTLIN-AT-PLAY end-late p90 1828.8581560283783 ms
+
+DIAG23 P2-G141:
+  tx lat_tx err vs TRUE lag (ok, n=24): median -31 (signed) / p90|.| 427 / max 329 ms; frac >+600 ms 0.00; frac <-600 ms 0.04
+  tx lat_tx err (R-b blocked, n=2): median 506 (signed) / p90|.| 506 ms
+  boundary-sample err vs TRUE lag (tx, n=24): median -31 (signed) / p10 -427 / p90 137 / max 329; frac |err|>1500 0.00
+  boundary-sample err vs TRUE lag (vad, n=17): median 15 (signed) / p10 -1445 / p90 327 / max 1236; frac |err|>1500 0.06
+  per-minute (D med / refLag med / true-lag med): [(5000, 4279, 4567), (5297, 4277, 4563), (5547, 4316, 4566), (5631, 4316, 4565), (5798, 4337, 4565), (5776, 4384, 4564), (5744, 4384, 4566), (5925, 4451, 4565), (5771, 4548, 4565), (5837, 4469, 4565)]
+  D end 4866 vs true lag med 4565 -> |err| 301.46099290779966 ms; D pinned steady 0%; R-b blocks 2
+  tx groups: 379 seen, frags/group median 1 (1-frag 100%, >=3-frag 0%); no multi-frag groups
+  ratio pairs n=23 (consec 13%): counted/dub median 0.756 (true world fed/dub 0.728); pause-corrected/dub (K=0.40) median 0.639; pause ms/pair median 5909; floor median 1.00 (steady 1.00); ratio display 1.35x (true 1.37x)
+  ratio display check: tracker ratio() 0.740 vs true fed/dub 0.728; tx-ok ratio measurements 20 (rf meas 20 / skipped 0)
+
+DIAG24-bootstrap P2-G141:
+  seed: loop=5779.0 err=1205.4609929078015 ms; corrected=4138.0 err=-447.5390070921985 ms (mode Sa2, group first/last/closed/startEst=(4341, 4992, True, 3241.0)); true lag med 4565 ms
+  cluster mode switches (unintentional, >1500 ms jumps of the established ref): 0 
+  B-c: trials 0, adopted switches 0; log []
+  first tx-anchor decisions (now, seq, dlag, best_res, lat_tx, outcome):
+    t=7547 seq=1 dlag=5779 best_res=None lat_tx=None cons/agree
+    t=22706 seq=2 dlag=4138 best_res=15.0 lat_tx=4153.0 ok
+    t=36165 seq=3 dlag=4138 best_res=141.0 lat_tx=4279.0 ok
+    t=90787 seq=4 dlag=4138 best_res=139.0 lat_tx=4277.0 cons/agree
+    t=108919 seq=5 dlag=4138 best_res=246.0 lat_tx=4384.0 ok
+    t=137579 seq=6 dlag=4138 best_res=178.0 lat_tx=4316.0 ok
+    t=145886 seq=7 dlag=4316 best_res=733.0 lat_tx=5049.0 cons/agree
+    t=156967 seq=8 dlag=4316 best_res=430.0 lat_tx=3886.0 ok
+    t=159718 seq=9 dlag=4316 best_res=348.0 lat_tx=4664.0 ok
+    t=162551 seq=10 dlag=4316 best_res=232.0 lat_tx=4548.0 ok
+    t=175181 seq=11 dlag=4316 best_res=270.0 lat_tx=4586.0 ok
+    t=177876 seq=12 dlag=4316 best_res=7.0 lat_tx=4309.0 ok
+
+GATE23 P2-G141:
+  end-p90 TRUE steady < 1000 ms                  PASS
+  sync max < 1000 ms (full session)              FAIL
+  sync p90 < 1000 ms                             PASS
+  sync max < 1000 ms (steady, t>60 s)            FAIL
+  D pinned 0% steady (t>60 s)                    PASS
+  pairs > 0 in EVERY 60 s window                 PASS
+  samples/60 s >= 40 (min window)                FAIL
+  dropped audio steady < 5%                      PASS
+  line-start steady median < 1200 ms             PASS
+  |D end - true lag| <= 1000 ms (anti-ratchet)   PASS
+  D tracks last sample (gap < 3000 ms)           PASS
+  no true lag ever > 20000 ms                    PASS
+  end-p90/|D-lag| vs REPRO                       PENDING (no REPRO yet)
+  GATE23: FAIL (strict) / FAIL (ex-cold-start sync max)
+
+GATE24-bootstrap P2-G141:
+  |seed - true lag| <= 600 ms (first seed)       PASS (|seed err| -447.5390070921985 ms)
+  cluster mode switches after established = 0    PASS (unintentional 0, B-c adopted 0)
+  GATE24: FAIL (gate23 strict=False)
+
+DIAG25-seed/referee P2-G141:
+  (no NewTracker25 instance captured)
+
+GATE25 P2-G141:
+  end-p90 TRUE steady < 1000 ms                        PASS
+  sync max < 1000 ms (full session)                    FAIL
+  sync p90 < 1000 ms                                   PASS
+  sync max < 1000 ms (steady, t>60 s)                  FAIL
+  D pinned 0% steady (t>60 s)                          PASS
+  pairs > 0 in EVERY 60 s window                       PASS
+  samples/60 s >= 40 (min window)                      FAIL
+  dropped audio steady < 5%                            PASS
+  line-start steady median < 1200 ms                   PASS
+  |D end - true lag| <= 1000 ms ABSOLUTE (main bar)    PASS
+  |seed - true lag| <= 600 ms (first seed)             PASS
+  cluster mode switches after established = 0          PASS
+  |D end - true lag| <= REPRO (reported only)          n/a (|D-lag| 301.46099290779966 vs REPRO None)
+  GATE25: FAIL (strict=False excold=False)
+
+DIAG26 P2-G141:
+  true lag med 4565; D end 4866 (signed err 301); last sample 4189; hold end 869.0
+  end-burst TRUE t>60s: p90 638.8463356973953 / max 784.358550039411 / median -230.56107170996256 (n=42); first-chunk median -369.4609929078142; within-burst growth median 134.89992119785165 / p90 302.06855791964335
+  slice-play t>60s: p90 2125.222222222248 / max 3117.740740740788 (n=1034); sync t>60s: max 1570.617809298681 / p90 657.0 (n=41)
+  stretch: mean 1.25, frac>=1.49 0.00, ratio-floor median 1.0; valve fires 6, dropped 3000 ms total, max/60s 1000 ms, last/60s 500 ms
+  pairs/60s [2, 2, 6, 3, 4, 5, 7, 2, 2, 5] (mean 3.8); samples/60s [106, 57, 66, 100, 92, 99, 95, 6, 100, 110] (mean 83.1); drop steady 0.5%; dropped slices 3; Sb trials 0 adopts 0; seedErr -447.5390070921985
+  end-burst median by minute [1018, 257, -42, -244, -252, -438, -552, -224, -71, 118] (rising = backlog accumulating faster than the drain); total dub 661016 ms; drain check dense-minute: net -9.73 s/min (claim at 1.5x/1.47: +1.76 s/min)
+
+SUM38 P2-G141          TRUEend p90    701 (t60    639) KOTend p90  10675 med   3152 | TRUEslc p90    701 KOTslc p90  10382 med   3206 | sync max   1571 p90    757 med    349 (t60 p90    657) firstSync   8.2s | pairs mean 3.8 min 2 first60 2 | valve 6/3000 ms stale 3000 ms/0 chk drop 0.5% | D-endErr 301.46099290779966 Dpin 0.0 | HUDmed 1.30 p90 1.35 @300s 1.30 idle 12%
+      end-vs-length: <5s n=17 trueMed -213 kotMed 828 | 5-15s n=14 trueMed -224 kotMed 3152 | >15s n=13 trueMed -243 kotMed 6762
+
+TOTAL runtime 13.9 s

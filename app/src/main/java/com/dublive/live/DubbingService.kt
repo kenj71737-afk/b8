@@ -299,9 +299,14 @@ class DubbingService : Service() {
      * needs it after onSpeechEnd); [currentUtteranceStartMs] is
      * cleared at onSpeechEnd so a burst arriving after the utterance
      * ended cannot sample against a stale start.
+     * v1.0.29 — [lastUtteranceEndMs]: the matching utterance END
+     * wall (set at onSpeechEnd, same moment as noteTxSource's
+     * end), so a TTS read can report its END lateness
+     * (cuối-burst) against (utterance end + D).
      */
     @Volatile private var currentUtteranceStartMs = 0L
     @Volatile private var lastUtteranceStartMs = 0L
+    @Volatile private var lastUtteranceEndMs = 0L
     /** When the first source audio of the session was sent to Live
      * (ALDA FIX32 first-audio seed). 0 = none yet. */
     @Volatile private var firstAudioSentAtMs = 0L
@@ -946,9 +951,31 @@ class DubbingService : Service() {
                 // v1.0.9 — the tracker no longer pairs on voice-play
                 // starts (it samples at burst-start ARRIVAL in
                 // onAudioChunk, and the hold is applied by the voice
-                // queue itself). Both callbacks are unused now.
+                // queue itself). onSpeechStarted stays unused.
                 onSpeechStarted = {},
-                onTtsStarted = {},
+                // v1.0.29 — TTS read markers finally feed the
+                // tracker (before this they were a no-op `{}`, so
+                // Groq mode showed 0 delay samples and D froze at
+                // its seed even while sentences were being read).
+                // onStart = this turn's burst play start,
+                // onDone = its end; the tracker turns them into
+                // the play-anchored sync samples (lệch / lát-phát
+                // / cuối-burst) and the arrival latency into the
+                // EMA sample that moves D.
+                onTtsReadStart = { uttStart, _, playWall, arrivalLatency ->
+                    try {
+                        tracker?.noteTtsReadStart(uttStart, arrivalLatency, playWall)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "tracker ttsReadStart failed", e)
+                    }
+                },
+                onTtsReadDone = { uttStart, uttEnd, endWall ->
+                    try {
+                        tracker?.noteTtsReadDone(uttStart, uttEnd, endWall)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "tracker ttsReadDone failed", e)
+                    }
+                },
                 // v1.0.27 — khi TTS init xong mà không có giọng
                 // tiếng Việt thì báo rõ trên dòng trạng thái (không
                 // im lặng đọc sai tiếng như trước); khi có giọng
@@ -1080,6 +1107,7 @@ class DubbingService : Service() {
         reconnectPending = false
         currentUtteranceStartMs = 0L
         lastUtteranceStartMs = 0L
+        lastUtteranceEndMs = 0L
         firstAudioSentAtMs = 0L
         // v1.0.18 — a stale true flag would let the new session's
         // first turnComplete through with no audio at all (the
@@ -1442,6 +1470,16 @@ class DubbingService : Service() {
                                 0L
                             }
                             val lagMs = (nowMs - targetMs).coerceAtLeast(0L)
+                            // v1.0.29 — same turn context as the Groq
+                            // path: the text arrived now, so the
+                            // arrival latency is (now − utterance
+                            // start); the read reports its start/end
+                            // lateness against (utterance start/end
+                            // + D) at onStart/onDone.
+                            val liveArrivalLatencyMs =
+                                (nowMs - lastUtteranceStartMs).coerceAtLeast(0L)
+                            val liveUttStart = lastUtteranceStartMs
+                            val liveUttEnd = lastUtteranceEndMs
                             // v1.0.27 — record the translation outcome
                             // for the "Dịch: …" diag line; a success
                             // clears the sticky error.
@@ -1450,7 +1488,10 @@ class DubbingService : Service() {
                             lastTranslateError = null
                             val run = Runnable {
                                 try {
-                                    voicePlayer?.speakText(text, lagMs)
+                                    voicePlayer?.speakText(
+                                        text, lagMs, liveUttStart, liveUttEnd,
+                                        liveArrivalLatencyMs
+                                    )
                                     lastReadAtMs = System.currentTimeMillis()
                                 } catch (e: Exception) {
                                     Log.w(TAG, "speakText failed", e)
@@ -2090,7 +2131,12 @@ class DubbingService : Service() {
                     // The Groq path captures this utterance's start
                     // now: by the time the transcription returns, a
                     // new sentence may already have started.
+                    // v1.0.29 — capture the END wall too (same
+                    // moment as noteTxSource's end): the TTS read
+                    // reports its END lateness against it.
                     val uttStart = lastUtteranceStartMs
+                    val uttEnd = System.currentTimeMillis()
+                    lastUtteranceEndMs = uttEnd
                     currentUtteranceStartMs = 0L
                     setStatus(if (useGroqOnly) "Đang dịch bằng Groq…" else "Đang dịch…")
                     if (liveConnected) {
@@ -2143,6 +2189,15 @@ class DubbingService : Service() {
                                     // speed). showSubtitle takes the
                                     // same wait, so the two start
                                     // together.
+                                    // v1.0.29 — the translation ARRIVAL
+                                    // latency (ready − utterance start)
+                                    // travels with the sentence: the
+                                    // tracker feeds it to the EMA at
+                                    // the read's onStart, so D moves
+                                    // in Groq mode too.
+                                    val readyMs = System.currentTimeMillis()
+                                    val arrivalLatencyMs = (readyMs - uttStart)
+                                        .coerceAtLeast(0L)
                                     val targetMs = uttStart +
                                         (tracker?.currentDelayMs ?: 0L)
                                     val nowMs = System.currentTimeMillis()
@@ -2155,7 +2210,9 @@ class DubbingService : Service() {
                                     showSubtitle(text, waitMs)
                                     val run = Runnable {
                                         try {
-                                            voicePlayer?.speakText(text, lagMs)
+                                            voicePlayer?.speakText(
+                                                text, lagMs, uttStart, uttEnd, arrivalLatencyMs
+                                            )
                                             lastReadAtMs = System.currentTimeMillis()
                                         } catch (e: Exception) {
                                             Log.w(TAG, "speakText failed", e)

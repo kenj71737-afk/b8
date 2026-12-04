@@ -22,6 +22,13 @@
     <string name="settings_whole_sentence">Dịch nguyên câu hoàn chỉnh (chờ hết câu)</string>
     <string name="settings_voice">Giọng đọc tiếng Việt</string>
     <string name="settings_voice_note">Model dịch trực tiếp giữ giọng gốc của nhân vật; chọn giọng ở đây chỉ có tác dụng ở chế độ dự phòng Groq/TTS.</string>
+    <string name="settings_tts_voice">Giọng máy đọc bản dịch (Google TTS)</string>
+    <string name="settings_tts_voice_hint">Giọng tiếng Việt của máy dùng để đọc bản dịch. “Tự động” = giọng chất lượng cao nhất (ưu tiên giọng mạng/neural, hay hơn giọng chung “vi-VN-language”). Đổi giọng có tác dụng khi bắt đầu lồng tiếng lần sau; tốc độ và cao độ dưới đây có tác dụng ngay cả khi đang lồng tiếng.</string>
+    <string name="settings_tts_voice_auto">Tự động (giọng hay nhất)</string>
+    <string name="settings_tts_voice_loading">Đang liệt kê giọng trên máy…</string>
+    <string name="settings_tts_voice_none">Không liệt kê được giọng trên máy này — giữ Tự động.</string>
+    <string name="settings_tts_rate">Tốc độ đọc giọng máy (0,50× – 2,00×)</string>
+    <string name="settings_tts_pitch">Cao độ giọng máy (0,50 – 2,00)</string>
     <string name="settings_max_delay">Trễ hình tối đa (giây)</string>
     <string name="settings_base_delay">Trễ hình cơ bản (giây) — trễ ban đầu khi bắt đầu lồng tiếng</string>
     <string name="delay_minus">Trễ −1s</string>

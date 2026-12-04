@@ -21,6 +21,7 @@ import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToInt
 
 /**
  * Settings: Gemini keys (typed by the user, stored only on the device),
@@ -28,6 +29,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * voice, max video delay, and a key test button.
  * The ElevenLabs field is present but disabled: no account / no Visa yet,
  * it is only a placeholder for a future version.
+ * v1.0.29 — device-voice (Google TTS) picker + read rate/pitch:
+ * the picker lists the phone's Vietnamese Google voices (best
+ * first); the choice applies at the next session start, while
+ * rate/pitch apply at every read.
  */
 class SettingsActivity : AppCompatActivity() {
 
@@ -52,6 +57,15 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var spectralGateCheck: CheckBox
     /** v1.0.26 — force Groq, Gemini only for TTS reading. */
     private lateinit var forceGroqCheck: CheckBox
+    /** v1.0.29 — device-voice (Google TTS) picker + rate/pitch.
+     * [ttsVoiceNames] parallels the spinner rows: the Voice name
+     * per row ("" = automatic best voice). */
+    private lateinit var ttsVoiceSpinner: Spinner
+    private lateinit var ttsRateSeek: SeekBar
+    private lateinit var ttsRateLabel: TextView
+    private lateinit var ttsPitchSeek: SeekBar
+    private lateinit var ttsPitchLabel: TextView
+    private var ttsVoiceNames = listOf<String>()
     private lateinit var testKeyResult: TextView
 
     private val http = OkHttpClient.Builder()
@@ -80,6 +94,11 @@ class SettingsActivity : AppCompatActivity() {
         vadThresholdLabel = findViewById(R.id.vadThresholdLabel)
         spectralGateCheck = findViewById(R.id.spectralGateCheck)
         forceGroqCheck = findViewById(R.id.forceGroqCheck)
+        ttsVoiceSpinner = findViewById(R.id.ttsVoiceSpinner)
+        ttsRateSeek = findViewById(R.id.ttsRateSeek)
+        ttsRateLabel = findViewById(R.id.ttsRateLabel)
+        ttsPitchSeek = findViewById(R.id.ttsPitchSeek)
+        ttsPitchLabel = findViewById(R.id.ttsPitchLabel)
         testKeyResult = findViewById(R.id.testKeyResult)
 
         val prefs = Prefs.prefs(this)
@@ -208,9 +227,87 @@ class SettingsActivity : AppCompatActivity() {
         // effect, like the keys).
         forceGroqCheck.isChecked = Prefs.forceGroqEnabled(this)
 
+        // v1.0.29 — device-voice picker: "Tự động" first, then the
+        // phone's Vietnamese Google voices (best first). The list
+        // comes from a throwaway TTS instance (init is async, up
+        // to 5 s), so it loads on a background thread; until then
+        // the spinner shows "Đang liệt kê…". The choice is saved
+        // below and applies at the next session start (the TTS is
+        // created per session).
+        ttsVoiceSpinner.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_item,
+            listOf(getString(R.string.settings_tts_voice_loading))
+        ).apply { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        ttsVoiceNames = listOf("")
+        Thread {
+            val voices = VoicePlayer.listGoogleVietnameseVoices(this@SettingsActivity)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val labels = mutableListOf<String>()
+                val names = mutableListOf<String>()
+                if (voices.isEmpty()) {
+                    labels.add(getString(R.string.settings_tts_voice_none))
+                    names.add("")
+                } else {
+                    labels.add(getString(R.string.settings_tts_voice_auto))
+                    names.add("")
+                    for (v in voices) {
+                        labels.add(VoicePlayer.voiceDisplayName(v))
+                        names.add(v.name)
+                    }
+                }
+                ttsVoiceNames = names
+                ttsVoiceSpinner.adapter = ArrayAdapter(
+                    this@SettingsActivity, android.R.layout.simple_spinner_item, labels
+                ).apply { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+                val saved = Prefs.ttsVoiceName(this@SettingsActivity)
+                ttsVoiceSpinner.setSelection(
+                    if (saved.isNotEmpty()) names.indexOf(saved).coerceAtLeast(0) else 0
+                )
+            }
+        }.start()
+
+        // v1.0.29 — read rate / pitch (SeekBar 0..30 -> 0.50..2.00,
+        // step 0.05, default 1.00). Applied at every read, so they
+        // take effect mid-session too (the service re-reads Prefs
+        // per sentence); the rate multiplies the lag catch-up.
+        ttsRateSeek.progress = progressFromRate(Prefs.ttsRate(this))
+        ttsRateLabel.text = fmtRate(Prefs.ttsRate(this))
+        ttsRateSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seek: SeekBar?, progress: Int, fromUser: Boolean) {
+                ttsRateLabel.text = fmtRate(rateFromProgress(progress))
+            }
+
+            override fun onStartTrackingTouch(seek: SeekBar?) {}
+            override fun onStopTrackingTouch(seek: SeekBar?) {}
+        })
+        ttsPitchSeek.progress = progressFromRate(Prefs.ttsPitch(this))
+        ttsPitchLabel.text = fmtPitch(Prefs.ttsPitch(this))
+        ttsPitchSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seek: SeekBar?, progress: Int, fromUser: Boolean) {
+                ttsPitchLabel.text = fmtPitch(rateFromProgress(progress))
+            }
+
+            override fun onStartTrackingTouch(seek: SeekBar?) {}
+            override fun onStopTrackingTouch(seek: SeekBar?) {}
+        })
+
         findViewById<Button>(R.id.testKeyButton).setOnClickListener { testKey() }
         findViewById<Button>(R.id.saveButton).setOnClickListener { save() }
     }
+
+    /** v1.0.29 — SeekBar progress 0..30 <-> rate/pitch 0.50..2.00. */
+    private fun rateFromProgress(progress: Int): Float =
+        (0.5f + progress.coerceIn(0, 30) * 0.05f).coerceIn(0.5f, 2.0f)
+
+    private fun progressFromRate(rate: Float): Int =
+        ((rate - 0.5f) / 0.05f).roundToInt().coerceIn(0, 30)
+
+    private fun fmtRate(rate: Float): String =
+        "%.2f×".format(rate).replace('.', ',')
+
+    private fun fmtPitch(pitch: Float): String =
+        "%.2f".format(pitch).replace('.', ',')
 
     private fun save() {
         val langLabel = sourceLangSpinner.selectedItem as String
@@ -229,6 +326,14 @@ class SettingsActivity : AppCompatActivity() {
             .putInt(Prefs.KEY_VAD_THRESHOLD, (vadThresholdSeek.progress + 250).coerceIn(250, 900))
             .putBoolean(Prefs.KEY_SPECTRAL_GATE, spectralGateCheck.isChecked)
             .putBoolean(Prefs.KEY_FORCE_GROQ, forceGroqCheck.isChecked)
+            // v1.0.29 — device voice ("" = automatic best voice),
+            // read rate and pitch.
+            .putString(
+                Prefs.KEY_TTS_VOICE_NAME,
+                ttsVoiceNames.getOrNull(ttsVoiceSpinner.selectedItemPosition).orEmpty()
+            )
+            .putFloat(Prefs.KEY_TTS_RATE, rateFromProgress(ttsRateSeek.progress))
+            .putFloat(Prefs.KEY_TTS_PITCH, rateFromProgress(ttsPitchSeek.progress))
             .apply()
         Toast.makeText(this, R.string.settings_saved, Toast.LENGTH_SHORT).show()
         finish()

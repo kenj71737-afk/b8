@@ -52,6 +52,27 @@
             android:text="@string/settings_voice_note" android:textSize="12sp" />
 
         <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="@string/settings_tts_voice" />
+        <Spinner android:id="@+id/ttsVoiceSpinner" android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="@string/settings_tts_voice_hint" android:textSize="12sp" />
+
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="@string/settings_tts_rate" />
+        <SeekBar android:id="@+id/ttsRateSeek" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:max="30" android:progress="10" />
+        <TextView android:id="@+id/ttsRateLabel" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:text="1,00×" />
+
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="@string/settings_tts_pitch" />
+        <SeekBar android:id="@+id/ttsPitchSeek" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:max="30" android:progress="10" />
+        <TextView android:id="@+id/ttsPitchLabel" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:text="1,00" />
+
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:text="@string/settings_max_delay" />
         <SeekBar android:id="@+id/maxDelaySeek" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:max="17" android:progress="17" />

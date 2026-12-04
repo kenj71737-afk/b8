@@ -15,6 +15,8 @@ import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import android.util.Log
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
 /**
@@ -86,13 +88,32 @@ import kotlin.math.roundToInt
  * poll). If getTimestamp is unavailable (some OEM builds), the
  * fallback is due + queued audio + 30 ms hardware estimate, flagged
  * estimated=true so the diagnostics do not present it as measured.
- * TTS turns are not measured (no AudioTrack PCM for them) — the
- * tracker keeps its last pipeline value for those turns.
+ * v1.0.29 — TTS turns ARE measured now: [onTtsReadStart] fires at
+ * the UtteranceProgressListener.onStart (burst play start) and
+ * [onTtsReadDone] at onDone (burst end); the tracker turns those
+ * into the play-anchored sync samples (lệch / lát-phát /
+ * cuối-burst) and the translation-arrival latency into the EMA
+ * sample that moves D. Before v1.0.29 the TTS path reported
+ * nothing and D froze at its seed in Groq mode.
  */
 class VoicePlayer(
     context: Context,
     private val onSpeechStarted: () -> Unit,
-    private val onTtsStarted: () -> Unit = {},
+    /**
+     * v1.0.29 — TTS read markers for the tracker (were a no-op
+     * `onTtsStarted = {}` before, which is exactly why the
+     * diagnostics showed 0 delay samples in Groq mode):
+     * [onTtsReadStart] fires when a TTS utterance starts
+     * sounding (utterance start wall, utterance end wall, play
+     * wall, translation-arrival latency ms); [onTtsReadDone]
+     * fires when it finishes (utterance start/end walls, end
+     * wall). The service forwards them to the tracker's
+     * noteTtsReadStart/noteTtsReadDone. A 0 utterance start
+     * means "unknown turn" — the service then skips the
+     * tracker report but the sentence still reads.
+     */
+    private val onTtsReadStart: (Long, Long, Long, Long) -> Unit = { _, _, _, _ -> },
+    private val onTtsReadDone: (Long, Long, Long) -> Unit = { _, _, _ -> },
     /** v1.0.11 — output stream for this session (see class doc). */
     initialUsage: Int = AudioAttributes.USAGE_VOICE_COMMUNICATION,
     /**
@@ -185,6 +206,104 @@ class VoicePlayer(
          */
         fun dubUsage(context: Context): Int =
             AudioAttributes.USAGE_VOICE_COMMUNICATION
+
+        /**
+         * v1.0.29 — the Google TTS engine package, or null. Moved
+         * here from the instance method so Settings can reuse the
+         * same detection (the voice picker enumerates voices from
+         * a throwaway Google-engine instance). Same two checks as
+         * v1.0.28: PackageManager first (works now that the
+         * manifest declares <queries>), then the engines list
+         * from a throwaway instance (getEngines is an INSTANCE
+         * method — there is no static one).
+         */
+        fun findGoogleEnginePackage(context: Context): String? {
+            @Suppress("DEPRECATION")
+            try {
+                context.packageManager.getPackageInfo(GOOGLE_TTS_ENGINE, 0)
+                    ?.let { return GOOGLE_TTS_ENGINE }
+            } catch (_: Exception) {
+                // fall through to the engines probe
+            }
+            try {
+                val probe = TextToSpeech(context.applicationContext, null)
+                try {
+                    if (probe.engines?.any { it.name == GOOGLE_TTS_ENGINE } == true) {
+                        return GOOGLE_TTS_ENGINE
+                    }
+                } finally {
+                    try { probe.shutdown() } catch (_: Exception) { }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "getEngines probe failed", e)
+            }
+            return null
+        }
+
+        /**
+         * v1.0.29 — list the Vietnamese voices of the Google TTS
+         * engine for the Settings voice picker. Runs on a
+         * background thread (TTS init is async): creates a
+         * throwaway Google-engine instance, waits at most 5 s
+         * for init, returns the vi voices sorted best-first
+         * (same order as [pickBestVietnameseVoice]), and shuts
+         * the instance down. Empty list when Google TTS is
+         * missing or init times out — the picker then shows
+         * only "Tự động".
+         */
+        fun listGoogleVietnameseVoices(context: Context): List<Voice> {
+            val engine = findGoogleEnginePackage(context) ?: return emptyList()
+            val latch = CountDownLatch(1)
+            var tts: TextToSpeech? = null
+            try {
+                tts = TextToSpeech(context.applicationContext, { latch.countDown() }, engine)
+                if (!latch.await(5L, TimeUnit.SECONDS)) return emptyList()
+                val t = tts ?: return emptyList()
+                return pickBestVietnameseVoiceOrder(
+                    t.voices?.filter { it.locale.language == "vi" } ?: emptyList()
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "listGoogleVietnameseVoices failed", e)
+                return emptyList()
+            } finally {
+                try { tts?.shutdown() } catch (_: Exception) { }
+            }
+        }
+
+        /** v1.0.29 — one line per voice in the Settings picker:
+         * the engine's voice name plus whether it needs network
+         * and its quality band, so the user can tell the neural
+         * voices apart from the generic "vi-VN-language". */
+        fun voiceDisplayName(v: Voice): String {
+            val net = if (v.isNetworkConnectionRequired()) "cần mạng" else "offline"
+            val q = when {
+                v.quality >= 500 -> "chất lượng rất cao"
+                v.quality >= 400 -> "chất lượng cao"
+                v.quality >= 300 -> "chất lượng thường"
+                else -> "chất lượng thấp"
+            }
+            return "${v.name} ($net, $q)"
+        }
+
+        /**
+         * v1.0.29 — best-first order for Vietnamese voices.
+         * The generic "vi-VN-language" is a local voice of
+         * NORMAL quality; the neural/network voices of the
+         * Google engine are HIGH/VERY_HIGH quality and sound
+         * clearly better (user 19:32: "giọng không hay lắm" on
+         * the generic voice), and the app is online during
+         * dubbing anyway (Groq/Gemini need the network), so
+         * quality now outranks offline-ness: Google name first,
+         * then quality descending, then offline first only as a
+         * tiebreak. v1.0.27/28 had offline before quality and
+         * therefore always landed on the generic voice.
+         */
+        fun pickBestVietnameseVoiceOrder(viVoices: List<Voice>): List<Voice> =
+            viVoices.sortedWith(
+                compareByDescending<Voice> { it.name.contains("google", ignoreCase = true) }
+                    .thenByDescending { it.quality }
+                    .thenBy { it.isNetworkConnectionRequired() }
+            )
     }
 
     private val appContext = context.applicationContext
@@ -415,7 +534,30 @@ class VoicePlayer(
     @Volatile var ttsVoiceStatus: String = "đang khởi tạo…"
         private set
     private val ttsPendingLock = Any()
-    private val ttsPending = ArrayDeque<Pair<String, Long>>()
+    /** v1.0.29 — a sentence that arrived before TTS finished
+     * init, with the turn context the tracker needs
+     * (utterance start/end walls + the translation arrival
+     * latency). Read when init completes, never dropped
+     * silently. */
+    private data class PendingTts(
+        val text: String,
+        val lagMs: Long,
+        val utteranceStartMs: Long,
+        val utteranceEndMs: Long,
+        val arrivalLatencyMs: Long
+    )
+    private val ttsPending = ArrayDeque<PendingTts>()
+    /** v1.0.29 — utteranceId -> turn context for the
+     * UtteranceProgressListener: onStart/onDone fire per
+     * utterance (QUEUE_ADD plays them in order), so the
+     * tracker report for each read carries its own turn.
+     * Entries are removed on onDone/onError. */
+    private data class TtsTurn(
+        val utteranceStartMs: Long,
+        val utteranceEndMs: Long,
+        val arrivalLatencyMs: Long
+    )
+    private val ttsTurnByUtterance = mutableMapOf<String, TtsTurn>()
     private var ttsEngineTriedFallback = false
     // v1.0.28 — true while the TTS actually runs on the Google
     // engine; false only on the labelled default-engine retry
@@ -440,50 +582,11 @@ class VoicePlayer(
     }
 
     /** v1.0.28 — find the Google TTS engine WITHOUT relying on
-     * PackageManager visibility. v1.0.27 checked it with
-     * getPackageInfo("com.google.android.tts", 0), but from
-     * Android 11 on (this app targets SDK 34) that call throws
-     * NameNotFoundException for any package NOT listed in the
-     * manifest <queries> — and the manifest had no <queries>
-     * at all. So on the user's phone (Android 16) it ALWAYS
-     * returned false, the "pin Google" never ran, and the app
-     * silently used the default engine: HUD showed "mặc định"
-     * and the voice read Vietnamese text in the wrong language
-     * — exactly the 19:02 screenshot. The fix is the <queries>
-     * entry in AndroidManifest.xml, which makes getPackageInfo
-     * see the package again — that is the primary check below.
-     * TextToSpeech.getEngines() is only a second opinion, and
-     * it is an INSTANCE method (there is no static getEngines
-     * — build 1 failed on exactly that), so it is queried from
-     * a throwaway default-engine instance that is shut down
-     * immediately. Returns the package name, or null when
-     * Google TTS is not visible/installed. */
-    private fun findGoogleEnginePackage(): String? {
-        // (1) Primary: PackageManager — works now that the
-        // manifest declares <queries> for this package.
-        @Suppress("DEPRECATION")
-        try {
-            appContext.packageManager.getPackageInfo(GOOGLE_TTS_ENGINE, 0)
-                ?.let { return GOOGLE_TTS_ENGINE }
-        } catch (_: Exception) {
-            // fall through to the engines probe
-        }
-        // (2) Second opinion: list the installed TTS engines
-        // from a throwaway instance (shut down right away).
-        try {
-            val probe = TextToSpeech(appContext, null)
-            try {
-                if (probe.engines?.any { it.name == GOOGLE_TTS_ENGINE } == true) {
-                    return GOOGLE_TTS_ENGINE
-                }
-            } finally {
-                try { probe.shutdown() } catch (_: Exception) { }
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "getEngines probe failed", e)
-        }
-        return null
-    }
+     * PackageManager visibility. (v1.0.29: the detection moved
+     * to the companion so Settings can reuse it; this delegates
+     * to it.) */
+    private fun findGoogleEnginePackage(): String? =
+        findGoogleEnginePackage(appContext)
 
     /** v1.0.28 — create the TextToSpeech with the Google engine
      * (mandatory; see init). The ONLY fallback to the default
@@ -553,13 +656,22 @@ class VoicePlayer(
             Log.w(TAG, "tts.voices failed", e)
             emptyList()
         }
-        // Google voice first, then a local (offline) voice, then
-        // the highest-quality one.
-        val chosen = viVoices.sortedWith(
-            compareByDescending<Voice> { it.name.contains("google", ignoreCase = true) }
-                .thenBy { it.isNetworkConnectionRequired() }
-                .thenByDescending { it.quality }
-        ).firstOrNull()
+        // v1.0.29 — the voice the user picked in Settings wins
+        // when it is still installed; otherwise the best-first
+        // order (Google name, then quality DESC, then offline
+        // as tiebreak — see pickBestVietnameseVoiceOrder). The
+        // old v1.0.27/28 order put offline before quality and
+        // always landed on the generic "vi-VN-language"
+        // (NORMAL quality); the neural/network voices are
+        // HIGH/VERY_HIGH quality and sound clearly better
+        // (user 19:32: "giọng không hay lắm").
+        val savedName = Prefs.ttsVoiceName(appContext)
+        val chosen = if (savedName.isNotEmpty()) {
+            viVoices.firstOrNull { it.name == savedName }
+                ?: pickBestVietnameseVoiceOrder(viVoices).firstOrNull()
+        } else {
+            pickBestVietnameseVoiceOrder(viVoices).firstOrNull()
+        }
         val langResult = try {
             t.setLanguage(Locale("vi", "VN"))
         } catch (e: Exception) {
@@ -595,16 +707,55 @@ class VoicePlayer(
         Log.i(TAG, "Giọng máy: $ttsVoiceStatus")
         t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
-                lastDubAudioAtMs = System.currentTimeMillis()
-                // v1.0.8 — a TTS read started: its own
-                // callback (one sample per read for the
-                // tracker). No flag guard: onStart fires
-                // once per utterance.
-                try { onTtsStarted() } catch (_: Exception) { }
+                val nowMs = System.currentTimeMillis()
+                lastDubAudioAtMs = nowMs
+                // v1.0.29 — a TTS read started: report the burst
+                // play start to the tracker (utterance walls +
+                // arrival latency travel with the utteranceId).
+                // No flag guard: onStart fires once per utterance.
+                val turn = synchronized(ttsTurnByUtterance) {
+                    ttsTurnByUtterance[utteranceId]
+                }
+                if (turn != null && turn.utteranceStartMs > 0L) {
+                    try {
+                        onTtsReadStart(
+                            turn.utteranceStartMs, turn.utteranceEndMs,
+                            nowMs, turn.arrivalLatencyMs
+                        )
+                    } catch (e: Exception) {
+                        Log.w(TAG, "onTtsReadStart failed", e)
+                    }
+                }
             }
 
-            override fun onDone(utteranceId: String?) {}
-            override fun onError(utteranceId: String?) {}
+            override fun onDone(utteranceId: String?) {
+                // v1.0.29 — the read finished: report the burst
+                // end so the tracker records the end lateness
+                // (cuối-burst). The entry is removed here.
+                val turn = synchronized(ttsTurnByUtterance) {
+                    ttsTurnByUtterance.remove(utteranceId)
+                }
+                if (turn != null && turn.utteranceStartMs > 0L && turn.utteranceEndMs > 0L) {
+                    try {
+                        onTtsReadDone(
+                            turn.utteranceStartMs, turn.utteranceEndMs,
+                            System.currentTimeMillis()
+                        )
+                    } catch (e: Exception) {
+                        Log.w(TAG, "onTtsReadDone failed", e)
+                    }
+                }
+            }
+
+            override fun onError(utteranceId: String?) {
+                // v1.0.29 — drop the turn's context (no read, no
+                // tracker report) and log it: a silent onError
+                // used to hide a dead voice completely.
+                synchronized(ttsTurnByUtterance) {
+                    ttsTurnByUtterance.remove(utteranceId)
+                }
+                Log.w(TAG, "TTS utterance error: $utteranceId")
+            }
         })
         try { onTtsVoiceReady(langOk, ttsVoiceStatus) } catch (_: Exception) { }
         if (langOk) flushPendingTts()
@@ -627,9 +778,9 @@ class VoicePlayer(
             ttsPending.clear()
             list
         }
-        for ((text, lag) in pending) {
+        for (p in pending) {
             try {
-                speakWithAndroidTts(text, lag)
+                speakWithAndroidTts(p.text, p.lagMs, p.utteranceStartMs, p.utteranceEndMs, p.arrivalLatencyMs)
             } catch (e: Exception) {
                 Log.w(TAG, "flush pending TTS failed", e)
             }
@@ -1300,19 +1451,37 @@ class VoicePlayer(
      * this. If TTS has not finished init yet, the sentence is
      * QUEUED and spoken when init completes instead of being
      * dropped silently as before. Never throws.
+     *
+     * v1.0.29 — the turn context travels with the sentence:
+     * [utteranceStartMs]/[utteranceEndMs] are the source
+     * sentence's walls and [arrivalLatencyMs] is the
+     * translation pipeline (translation ready − utterance
+     * start, measured by the service at onTranslated). The
+     * UtteranceProgressListener reports them to the tracker at
+     * onStart/onDone, so the TTS turns finally feed the delay
+     * measurement. 0 means "unknown turn" (old callers): the
+     * sentence still reads, only the tracker report is skipped.
      */
-    fun speakText(text: String, lagMs: Long) {
+    fun speakText(
+        text: String,
+        lagMs: Long,
+        utteranceStartMs: Long = 0L,
+        utteranceEndMs: Long = 0L,
+        arrivalLatencyMs: Long = 0L
+    ) {
         val clean = text.trim()
         if (clean.isEmpty()) return
         if (!ttsReady) {
             synchronized(ttsPendingLock) {
                 if (ttsPending.size >= 3) ttsPending.removeFirst()
-                ttsPending.addLast(clean to lagMs)
+                ttsPending.addLast(
+                    PendingTts(clean, lagMs, utteranceStartMs, utteranceEndMs, arrivalLatencyMs)
+                )
             }
             Log.i(TAG, "TTS not ready yet, queuing sentence (${clean.take(40)})")
             return
         }
-        speakWithAndroidTts(clean, lagMs)
+        speakWithAndroidTts(clean, lagMs, utteranceStartMs, utteranceEndMs, arrivalLatencyMs)
     }
 
     /** v1.0.27 — the device-voice read path. Catch-up rate from
@@ -1327,13 +1496,26 @@ class VoicePlayer(
      * volume of the stream the voice is actually on is 0, the
      * voice is mute with no error anywhere — raise it to 50%
      * (same mechanism as applyStreamVolume, FLAG_SHOW_UI so the
-     * user sees it). */
-    private fun speakWithAndroidTts(text: String, lagMs: Long) {
+     * user sees it).
+     *
+     * v1.0.29 — the user's rate/pitch from Settings multiply the
+     * lag catch-up (base = user rate; lag > 2 s ×1.2, > 4 s
+     * ×1.35, clamped 0.5–2.0×) and the pitch is applied as-is,
+     * so a nicer voice does not lose its catch-up. */
+    private fun speakWithAndroidTts(
+        text: String,
+        lagMs: Long,
+        utteranceStartMs: Long = 0L,
+        utteranceEndMs: Long = 0L,
+        arrivalLatencyMs: Long = 0L
+    ) {
         val t = tts ?: return
         if (!ttsReady) {
             synchronized(ttsPendingLock) {
                 if (ttsPending.size >= 3) ttsPending.removeFirst()
-                ttsPending.addLast(text to lagMs)
+                ttsPending.addLast(
+                    PendingTts(text, lagMs, utteranceStartMs, utteranceEndMs, arrivalLatencyMs)
+                )
             }
             return
         }
@@ -1350,12 +1532,14 @@ class VoicePlayer(
             } catch (e: Exception) {
                 Log.w(TAG, "TTS stream volume check failed", e)
             }
-            val rate = when {
+            val userRate = Prefs.ttsRate(appContext)
+            val catchUp = when {
                 lagMs > 4000 -> 1.35f
                 lagMs > 2000 -> 1.2f
                 else -> 1.0f
             }
-            t.setSpeechRate(rate)
+            t.setSpeechRate((userRate * catchUp).coerceIn(0.5f, 2.0f))
+            t.setPitch(Prefs.ttsPitch(appContext))
             t.setAudioAttributes(
                 AudioAttributes.Builder()
                     // v1.0.11 — same output as the Live track: the
@@ -1372,7 +1556,16 @@ class VoicePlayer(
                 // system call-stream volume, not from scaling the voice.
                 putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
             }
-            t.speak(text, TextToSpeech.QUEUE_ADD, params, "dublive-${System.currentTimeMillis()}")
+            // v1.0.29 — remember this utterance's turn so the
+            // progress listener can report it to the tracker.
+            val utteranceId = "dublive-${System.currentTimeMillis()}"
+            if (utteranceStartMs > 0L) {
+                synchronized(ttsTurnByUtterance) {
+                    ttsTurnByUtterance[utteranceId] =
+                        TtsTurn(utteranceStartMs, utteranceEndMs, arrivalLatencyMs)
+                }
+            }
+            t.speak(text, TextToSpeech.QUEUE_ADD, params, utteranceId)
         } catch (e: Exception) {
             Log.w(TAG, "TTS speak failed", e)
         }
@@ -1384,6 +1577,7 @@ class VoicePlayer(
 
     fun stop() {
         synchronized(ttsPendingLock) { ttsPending.clear() }
+        synchronized(ttsTurnByUtterance) { ttsTurnByUtterance.clear() }
         releaseTrack()
         holdQueue.clear()
         try { tts?.stop() } catch (_: Exception) { }

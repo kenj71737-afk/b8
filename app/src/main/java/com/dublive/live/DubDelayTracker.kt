@@ -984,6 +984,10 @@ class DubDelayTracker(
      * slice sample (positive = the voice drifts later than the
      * picture as the sentence goes on — the 1.3x dub stretching). */
     private var playDriftMs: Long? = null
+    /** v1.0.29 — this TTS turn's start sync error, kept so
+     * [noteTtsReadDone] can compute the in-turn drift
+     * (end − start) for the play-anchored diagnostics. */
+    private var ttsTurnStartErr: Long? = null
     /** Video-time records for the frame check (item 6): the video's
      * currentTime at the marker wall / at the burst play wall,
      * already corrected to the event wall by the service — plus
@@ -1913,6 +1917,120 @@ class DubDelayTracker(
         // v1.0.19 — steer the time-stretch speed from the fresh
         // sync error / backlog.
         stretchUpdate(playWallMs)
+    }
+
+    /**
+     * v1.0.29 — TTS (device-voice) turns finally feed the
+     * tracker. Root cause of the 19:32 "0 mẫu" screenshot:
+     * in Groq mode (and in Live text-only turns) no dub audio
+     * ever arrives, so [onDubAudioArrival] never runs — no
+     * slice pairing, no [feedSample], no [flushWindowIfDue] —
+     * and the TTS path reported nothing at all (the service
+     * wired `onTtsStarted = {}`). The sentences were audible
+     * but invisible to the delay measurement, so D sat frozen
+     * at its 5,0 s seed while the voice was reading.
+     *
+     * The turn's context travels with the utterance (the
+     * service passes utterance start/end + the translation
+     * arrival latency through VoicePlayer.speakText; the
+     * UtteranceProgressListener fires these two calls):
+     *
+     * - START: the play-anchored sync error is
+     *   (read start − utterance start) − D — the exact
+     *   analogue of onBurstPlayed's (play − marker) − D,
+     *   with the utterance start as the marker. It goes to
+     *   [syncErrs] ("lệch") and to [slicePlayErrs] as this
+     *   turn's first slice ("lát-phát"). The EMA sample is
+     *   NOT the play start: a play-anchored sample must never
+     *   feed the EMA (see the class doc) — the play start
+     *   already contains D by construction (the read is
+     *   scheduled at utterance start + D), so feeding it
+     *   would ratchet D upward by the margin every window.
+     *   The EMA sample is the TRANSLATION ARRIVAL latency
+     *   ([arrivalLatencyMs] = translation ready − utterance
+     *   start, measured by the service at onTranslated):
+     *   D = EMA(arrival) + margin, exactly like the Live
+     *   path's arrival samples. It is fed as a BOUNDARY
+     *   sample (one per turn, like a turnComplete): it must
+     *   not go through the slice D-check, which assumes
+     *   500 ms slices clustering at D − margin within
+     *   1500 ms — a single per-turn pipeline step would trip
+     *   the 6-streak re-anchor on a legitimate slow
+     *   translation. [flushWindowIfDue] is called here too:
+     *   it otherwise only runs from onDubAudioArrival, so
+     *   without this call the fed samples would sit in the
+     *   window forever and D would still never move.
+     * - DONE (see [noteTtsReadDone]): the end lateness is
+     *   (read end − utterance end) − D — the voice lateness
+     *   at the END of the sentence. It goes to
+     *   [endLatenessErrs] ("cuối-burst") and to
+     *   [slicePlayErrs] as this turn's last slice.
+     *
+     * Both keep the tracker's standing rules: the ±60 s
+     * garbage guard on every error, MIN/MAX_SAMPLE_MS on the
+     * EMA sample (a too-fresh or stale arrival is skipped,
+     * like pairDubSlices defers/drops), the 4 s window median
+     * → EMA → D with the 500 ms deadband and the +250 ms per
+     * window upward cap. The Live audio path is untouched.
+     */
+    @Synchronized
+    fun noteTtsReadStart(utteranceStartMs: Long, arrivalLatencyMs: Long, readStartWallMs: Long) {
+        if (utteranceStartMs <= 0L) return
+        val startErr = readStartWallMs - (utteranceStartMs + delayMs)
+        if (kotlin.math.abs(startErr) <= SYNC_GARBAGE_MS) {
+            lastSyncErrorMs = startErr
+            syncErrs.addLast(startErr)
+            while (syncErrs.size > MAX_SYNC_ERR_HISTORY) syncErrs.removeFirst()
+            if (firstSyncAtMs == null) firstSyncAtMs = readStartWallMs
+            slicePlayErrs.addLast(startErr)
+            while (slicePlayErrs.size > MAX_SLICE_PLAY_HISTORY) slicePlayErrs.removeFirst()
+            ttsTurnStartErr = startErr
+        } else {
+            Log.w(TAG, "garbage TTS start sync error dropped: uttStart=%d readStart=%d D=%d err=%d"
+                .format(utteranceStartMs, readStartWallMs, delayMs, startErr))
+            ttsTurnStartErr = null
+        }
+        // v1.0.29 — the arrival-latency sample feeds the EMA
+        // (boundary: one per turn, no slice D-check — see the
+        // doc above). MIN/MAX guard mirrors pairDubSlices: a
+        // too-fresh (<500 ms) or stale (>20 s) arrival is
+        // skipped, never fed.
+        if (arrivalLatencyMs in MIN_SAMPLE_MS..MAX_SAMPLE_MS) {
+            feedSample(arrivalLatencyMs, readStartWallMs, boundary = true)
+        } else {
+            Log.w(TAG, "TTS arrival sample skipped (out of range): %d ms (utteranceStart=%d)"
+                .format(arrivalLatencyMs, utteranceStartMs))
+        }
+        flushWindowIfDue(readStartWallMs)
+    }
+
+    /**
+     * v1.0.29 — the TTS turn's read finished: record the END
+     * lateness, (read end − utterance end) − D, into
+     * [endLatenessErrs] ("cuối-burst") and [slicePlayErrs]
+     * (this turn's last slice, "lát-phát"). The in-turn drift
+     * (end − start) lands in [playDriftMs], like
+     * onBurstPlayed's. Same ±60 s garbage guard as the start.
+     * No EMA feed here — the arrival sample already fed it at
+     * the start (one sample per turn).
+     */
+    @Synchronized
+    fun noteTtsReadDone(utteranceStartMs: Long, utteranceEndMs: Long, readEndWallMs: Long) {
+        if (utteranceStartMs <= 0L || utteranceEndMs <= 0L) return
+        val endErr = readEndWallMs - (utteranceEndMs + delayMs)
+        if (kotlin.math.abs(endErr) > SYNC_GARBAGE_MS) {
+            Log.w(TAG, "garbage TTS end sync error dropped: uttEnd=%d readEnd=%d D=%d err=%d"
+                .format(utteranceEndMs, readEndWallMs, delayMs, endErr))
+            ttsTurnStartErr = null
+            return
+        }
+        endLatenessErrs.addLast(endErr)
+        while (endLatenessErrs.size > MAX_SYNC_ERR_HISTORY) endLatenessErrs.removeFirst()
+        slicePlayErrs.addLast(endErr)
+        while (slicePlayErrs.size > MAX_SLICE_PLAY_HISTORY) slicePlayErrs.removeFirst()
+        lastPlaySliceSampleMs = readEndWallMs - utteranceEndMs
+        playDriftMs = ttsTurnStartErr?.let { endErr - it }
+        ttsTurnStartErr = null
     }
 
     /** v1.0.19 — current time-stretch target speed (1.0 = no
@@ -4049,6 +4167,7 @@ class DubDelayTracker(
         syncErrs.clear()
         slicePlayErrs.clear()
         endLatenessErrs.clear()
+        ttsTurnStartErr = null
         dHistory.clear()
         turnPairTimesAll.clear()
         sessionStartMs = 0L

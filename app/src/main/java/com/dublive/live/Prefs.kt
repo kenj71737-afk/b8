@@ -156,6 +156,27 @@ object Prefs {
     fun forceGroqEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_FORCE_GROQ, false)
 
+    /** v1.0.29 — device-voice (TextToSpeech) choice: the Voice
+     * name picked in Settings (empty = automatic: the best
+     * quality Google Vietnamese voice, network/neural first).
+     * Applies at the next session start (the TTS is created
+     * per session). Rate/pitch apply at every read, so they
+     * take effect mid-session too. Rate 0.5–2.0× (default
+     * 1.0×) multiplies the lag catch-up; pitch 0.5–2.0
+     * (default 1.0). */
+    const val KEY_TTS_VOICE_NAME = "tts_voice_name"
+    const val KEY_TTS_RATE = "tts_rate"
+    const val KEY_TTS_PITCH = "tts_pitch"
+
+    fun ttsVoiceName(context: Context): String =
+        prefs(context).getString(KEY_TTS_VOICE_NAME, "").orEmpty().trim()
+
+    fun ttsRate(context: Context): Float =
+        prefs(context).getFloat(KEY_TTS_RATE, 1.0f).coerceIn(0.5f, 2.0f)
+
+    fun ttsPitch(context: Context): Float =
+        prefs(context).getFloat(KEY_TTS_PITCH, 1.0f).coerceIn(0.5f, 2.0f)
+
     /** True once the "pick whole screen, not a single app" tip was shown. */
     fun shareTipShown(context: Context): Boolean =
         prefs(context).getBoolean(KEY_SHARE_TIP_SHOWN, false)

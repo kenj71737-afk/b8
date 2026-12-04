@@ -385,6 +385,23 @@ class VoicePlayer(
      * [ttsVoiceStatus] is the one-line diagnosis shown on the
      * HUD/status: "engine / voice / setLanguage=result", or a
      * plain-language error when no Vietnamese voice exists.
+     *
+     * v1.0.28 — the "pin Google" above NEVER RAN on the user's
+     * phone: useGoogleEngine() used getPackageInfo(), which on
+     * Android 11+ (targetSdk 34) throws NameNotFoundException
+     * for any package not listed in <queries>, and the manifest
+     * had no <queries> — so it always returned false, the app
+     * used the default engine, HUD showed "mặc định / vi /
+     * LANG_AVAILABLE" and the voice still read Vietnamese text
+     * in the wrong language (user 19:04: "Không mặc định nên
+     * nó đọc chữ gì đâu. chọn google đi"). Fixed by detecting
+     * Google TTS with TextToSpeech.getEngines() (a system-service
+     * query, NOT filtered by package visibility) plus a
+     * <queries> entry in the manifest as backup; Google is now
+     * mandatory — no Google engine means a plain HUD error,
+     * never a silent default-engine fallback (the only fallback
+     * left is a Google init failure, loudly labelled on the
+     * HUD with the real default engine package).
      */
     @Volatile var ttsEngineName: String = "?"
         private set
@@ -395,27 +412,72 @@ class VoicePlayer(
     private val ttsPendingLock = Any()
     private val ttsPending = ArrayDeque<Pair<String, Long>>()
     private var ttsEngineTriedFallback = false
+    // v1.0.28 — true while the TTS actually runs on the Google
+    // engine; false only on the labelled default-engine retry
+    // after a Google init failure.
+    private var ttsUsingGoogle = false
 
     init {
-        createTts(useGoogleEngine())
-    }
-
-    /** v1.0.27 — true when Google TTS is installed on the phone. */
-    @Suppress("DEPRECATION")
-    private fun useGoogleEngine(): Boolean {
-        return try {
-            appContext.packageManager.getPackageInfo(GOOGLE_TTS_ENGINE, 0) != null
-        } catch (_: Exception) {
-            false
+        // v1.0.28 — Google engine is mandatory for reading:
+        // the system default engine reads Vietnamese text in
+        // the wrong language on this phone (user: "Không mặc
+        // định nên nó đọc chữ gì đâu. chọn google đi").
+        // If Google TTS is not visible, say so plainly instead
+        // of silently falling back to the default engine.
+        if (findGoogleEnginePackage() != null) {
+            createTts(useGoogle = true)
+        } else {
+            ttsReady = false
+            ttsVoiceStatus = "CHƯA CÓ giọng Google: không thấy engine Google TTS (com.google.android.tts) — mở Cài đặt hệ thống > Chuyển văn bản thành lời nói để bật/cài Google TTS; app không dùng engine mặc định để tránh đọc sai tiếng"
+            Log.w(TAG, "Giọng máy: $ttsVoiceStatus")
+            try { onTtsVoiceReady(false, ttsVoiceStatus) } catch (_: Exception) { }
         }
     }
 
-    /** v1.0.27 — create the TextToSpeech with the given engine
-     * (Google when installed, else the system default). If the
-     * Google engine fails to init, retry once with the default
-     * engine instead of going silent. */
+    /** v1.0.28 — find the Google TTS engine WITHOUT relying on
+     * PackageManager visibility. v1.0.27 checked it with
+     * getPackageInfo("com.google.android.tts", 0), but from
+     * Android 11 on (this app targets SDK 34) that call throws
+     * NameNotFoundException for any package NOT listed in the
+     * manifest <queries> — and the manifest had no <queries>
+     * at all. So on the user's phone (Android 16) it ALWAYS
+     * returned false, the "pin Google" never ran, and the app
+     * silently used the default engine: HUD showed "mặc định"
+     * and the voice read Vietnamese text in the wrong language
+     * — exactly the 19:02 screenshot. TextToSpeech.getEngines()
+     * is a system-service query and is NOT filtered by package
+     * visibility, so it is the primary check; getPackageInfo
+     * (now backed by the <queries> entry in AndroidManifest.xml)
+     * is only a second opinion. Returns the package name, or
+     * null when Google TTS is not visible/installed. */
+    private fun findGoogleEnginePackage(): String? {
+        try {
+            val engines = TextToSpeech.getEngines()
+            if (engines != null && engines.any { it.name == GOOGLE_TTS_ENGINE }) {
+                return GOOGLE_TTS_ENGINE
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "getEngines failed", e)
+        }
+        @Suppress("DEPRECATION")
+        return try {
+            appContext.packageManager.getPackageInfo(GOOGLE_TTS_ENGINE, 0)
+                ?.let { GOOGLE_TTS_ENGINE }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** v1.0.28 — create the TextToSpeech with the Google engine
+     * (mandatory; see init). The ONLY fallback to the default
+     * engine is when the Google engine itself fails to init or
+     * to be created — and that is labelled loudly on the HUD
+     * ("mặc định (DỰ PHÒNG — Google lỗi khởi tạo) <package>")
+     * so the user can see it, never silently. */
     private fun createTts(useGoogle: Boolean) {
-        ttsEngineName = if (useGoogle) "Google" else "mặc định"
+        ttsUsingGoogle = useGoogle
+        ttsEngineName = if (useGoogle) "Google $GOOGLE_TTS_ENGINE"
+            else "mặc định (DỰ PHÒNG — Google lỗi khởi tạo)"
         val listener = TextToSpeech.OnInitListener { status ->
             try {
                 if (status != TextToSpeech.SUCCESS) {
@@ -498,6 +560,16 @@ class VoicePlayer(
             ttsVoiceName = chosen.name
         }
         ttsReady = langOk
+        // v1.0.28 — on the labelled default-engine retry, show
+        // the ACTUAL default engine package on the HUD
+        // (getDefaultEngine, API 26+, minSdk is 26) so the user
+        // can see exactly which engine is reading.
+        if (!ttsUsingGoogle) {
+            val defPkg = try { t.defaultEngine } catch (_: Exception) { null }
+            if (defPkg != null) {
+                ttsEngineName = "mặc định (DỰ PHÒNG — Google lỗi khởi tạo) $defPkg"
+            }
+        }
         ttsVoiceStatus = if (langOk) {
             "$ttsEngineName / ${chosen?.name ?: "giọng vi mặc định của engine"} / setLanguage=${langResultName(langResult)}"
         } else {

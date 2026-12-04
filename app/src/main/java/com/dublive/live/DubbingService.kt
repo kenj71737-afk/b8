@@ -318,6 +318,23 @@ class DubbingService : Service() {
     private var modelIndex = 0
     private var rotateAtMs = 0L
     private var lastOutputAtMs = 0L
+    /** v1.0.27 — last TEXT-translation outcome, for the "Dịch: …"
+     * diag line. User's 18:23 photo: VAD hears speech (23 s/60 s)
+     * but tx ok 0 and the Live-errors dialog is empty — nothing
+     * told the user whether translation failed or reading failed.
+     * Groq errors were only a transient Toast + a status line
+     * that the next utterance's "Đang dịch bằng Groq…" overwrote,
+     * and they never reach liveErrorHistory (Live errors only).
+     * These fields make the last outcome STICKY in diagnostics
+     * (refreshed every second): last translated sentence + when,
+     * when it was last read aloud, and the last translation error
+     * + how many times it happened. Cleared on the next success. */
+    @Volatile private var lastTranslatedText: String? = null
+    @Volatile private var lastTranslatedAtMs: Long = 0L
+    @Volatile private var lastReadAtMs: Long = 0L
+    @Volatile private var lastTranslateError: String? = null
+    @Volatile private var lastTranslateErrorAtMs: Long = 0L
+    @Volatile private var translateErrorCount: Int = 0
     private var startedAtMs = 0L
     private var lastLiveAttemptAtMs = 0L
     private var reconnects = 0
@@ -431,7 +448,7 @@ class DubbingService : Service() {
                 lastDiagAtMs = now
                 try {
                     tracker?.let { tr ->
-                        broadcast(TYPE_DIAG, message = tr.diagnostics(now) + vadDiagPart(now))
+                        broadcast(TYPE_DIAG, message = tr.diagnostics(now) + vadDiagPart(now) + voiceDiagPart() + translateDiagPart())
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "diagnostics broadcast failed", e)
@@ -570,7 +587,7 @@ class DubbingService : Service() {
                         recordLiveError("Im lặng 60s, đã hết $MAX_RECONNECTS lần nối lại — chuyển Groq")
                         switchToGroq("Gemini Live im lặng quá lâu, chuyển sang dự phòng Groq")
                     }
-                } else if (lastOutputAtMs == 0L && !liveConnected &&
+                } else if (lastOutputAtMs == 0L &&
                     now - lastLiveAttemptAtMs > NO_OUTPUT_LIMIT_MS
                 ) {
                     // v1.0.2: the old watchdog only ran after output had
@@ -578,6 +595,23 @@ class DubbingService : Service() {
                     // connected — dead model, bad key — sat silent forever.
                     // v1.0.3: advance through the (model, key) order; when
                     // every combination is exhausted, fall back to Groq.
+                    // v1.0.27 — the `!liveConnected` guard that used to
+                    // sit in this condition is GONE on purpose: it left
+                    // a hole exactly the size of the user's 18:23 photo
+                    // (VAD hears speech, tx ok 0, NO Live errors, D
+                    // frozen at the 5.0 s seed). A Live socket can
+                    // CONNECT fine (liveConnected=true, so branch 1
+                    // needs lastOutputAtMs > 0 and branch 2 needed
+                    // !liveConnected — neither fires) while the model
+                    // never outputs anything: no reconnect, no Groq
+                    // fallback, no recorded error, forever. A healthy
+                    // connected Live can never trip this branch — any
+                    // real output sets lastOutputAtMs > 0 — so the
+                    // only new behaviour is for the connected-but-
+                    // silent state, which now advances/reconnects
+                    // after 25 s and falls back to Groq when the
+                    // combinations run out, exactly like the
+                    // never-connected case.
                     if (reconnects < MAX_RECONNECTS && advanceAttempt()) {
                         reconnects++
                         Log.w(TAG, "Live never connected/output in 25s, retrying ($reconnects/$MAX_RECONNECTS) with ${GeminiLiveClient.shortModelName(currentLiveModel())} key ${keyIndex + 1}")
@@ -878,11 +912,12 @@ class DubbingService : Service() {
         }
 
         // v1.0.26 — in forced-Groq mode the session runs on Groq alone,
-        // so a Gemini key is NOT required to start: Gemini is only used
-        // to READ the translation (Gemini TTS in VoicePlayer, which
-        // falls back to Android TTS when no Gemini key is present).
-        // Without this, forcing Groq with no Gemini key would stop the
-        // service here with "need_key_first".
+        // so a Gemini key is NOT required to start. v1.0.27 — reading
+        // is the device voice now, so the Gemini key is not needed
+        // for reading either; it only matters for Gemini Live (toggle
+        // off) and for the Gemini-text translation fallback inside
+        // GroqFallback. Without this gate, forcing Groq with no Gemini
+        // key would stop the service here with "need_key_first".
         val forceGroq = Prefs.forceGroqEnabled(this)
         val keys = Prefs.geminiKeys(this)
         if (keys.isEmpty() && !forceGroq) {
@@ -914,6 +949,17 @@ class DubbingService : Service() {
                 // queue itself). Both callbacks are unused now.
                 onSpeechStarted = {},
                 onTtsStarted = {},
+                // v1.0.27 — khi TTS init xong mà không có giọng
+                // tiếng Việt thì báo rõ trên dòng trạng thái (không
+                // im lặng đọc sai tiếng như trước); khi có giọng
+                // thì chỉ log — dòng "Giọng máy: …" vẫn hiện mỗi
+                // giây trong diagnostics (voiceDiagPart).
+                onTtsVoiceReady = { ready, status ->
+                    Log.i(TAG, "Giọng máy: $status")
+                    if (!ready) {
+                        setStatus("Giọng máy: $status")
+                    }
+                },
                 // v1.0.11 — MEDIA in the tap modes (no capture runs,
                 // so it cannot echo), call stream in capture/mic.
                 initialUsage = if (tapMode) {
@@ -1117,12 +1163,10 @@ class DubbingService : Service() {
             if (Prefs.groqKey(this).isNotEmpty()) {
                 // switchToGroq already set the error status when the
                 // Groq key is missing — do not overwrite it here.
-                if (Prefs.geminiKeys(this).isEmpty()) {
-                    setStatus("Đang dùng Groq (ép theo Cài đặt) — chưa có key Gemini nên giọng đọc dùng giọng máy")
-                    Log.w(TAG, "Force Groq without Gemini key: Gemini TTS unavailable, Android TTS fallback")
-                } else {
-                    setStatus("Đang dùng Groq (ép theo Cài đặt)")
-                }
+                // v1.0.27 — reading is the device voice in every
+                // mode now, so there is no "no Gemini key, voice
+                // falls back" branch any more.
+                setStatus("Đang dùng Groq (ép theo Cài đặt)")
             }
         } else {
             try {
@@ -1398,9 +1442,16 @@ class DubbingService : Service() {
                                 0L
                             }
                             val lagMs = (nowMs - targetMs).coerceAtLeast(0L)
+                            // v1.0.27 — record the translation outcome
+                            // for the "Dịch: …" diag line; a success
+                            // clears the sticky error.
+                            lastTranslatedText = text
+                            lastTranslatedAtMs = System.currentTimeMillis()
+                            lastTranslateError = null
                             val run = Runnable {
                                 try {
                                     voicePlayer?.speakText(text, lagMs)
+                                    lastReadAtMs = System.currentTimeMillis()
                                 } catch (e: Exception) {
                                     Log.w(TAG, "speakText failed", e)
                                 }
@@ -2077,6 +2128,12 @@ class DubbingService : Service() {
                             groqClient.transcribeAndTranslate(pcm, object : GroqFallback.Listener {
                                 override fun onTranslated(text: String) {
                                     lastOutputAtMs = System.currentTimeMillis()
+                                    // v1.0.27 — record for the "Dịch: …"
+                                    // diag line; a success clears the
+                                    // sticky error.
+                                    lastTranslatedText = text
+                                    lastTranslatedAtMs = System.currentTimeMillis()
+                                    lastTranslateError = null
                                     setStatus("Đang dùng dự phòng Groq")
                                     // v1.0.9 — same hold as the Live
                                     // voice: subtitle + TTS start at
@@ -2099,6 +2156,7 @@ class DubbingService : Service() {
                                     val run = Runnable {
                                         try {
                                             voicePlayer?.speakText(text, lagMs)
+                                            lastReadAtMs = System.currentTimeMillis()
                                         } catch (e: Exception) {
                                             Log.w(TAG, "speakText failed", e)
                                         }
@@ -2108,6 +2166,16 @@ class DubbingService : Service() {
                                 }
 
                                 override fun onError(message: String) {
+                                    // v1.0.27 — sticky in diagnostics:
+                                    // the status line below is overwritten
+                                    // by the next utterance's "Đang dịch…",
+                                    // and Groq errors never reach the
+                                    // Live-errors dialog, so without this
+                                    // a failing Groq looks exactly like
+                                    // the 18:23 photo (tx ok 0, no errors).
+                                    lastTranslateError = message
+                                    lastTranslateErrorAtMs = System.currentTimeMillis()
+                                    translateErrorCount++
                                     setStatus("Lỗi Groq: $message")
                                     broadcast(TYPE_ERROR, message = message)
                                 }
@@ -2118,6 +2186,9 @@ class DubbingService : Service() {
                             })
                         } catch (e: Exception) {
                             Log.w(TAG, "Groq fallback call failed", e)
+                            lastTranslateError = e.message
+                            lastTranslateErrorAtMs = System.currentTimeMillis()
+                            translateErrorCount++
                             setStatus("Lỗi Groq: ${e.message}")
                             broadcast(TYPE_ERROR, message = "Lỗi Groq: ${e.message}")
                         }
@@ -2853,6 +2924,56 @@ class DubbingService : Service() {
             )
             (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
                 .createNotificationChannel(channel)
+        }
+    }
+
+    /**
+     * v1.0.27 — dòng chẩn đoán giọng máy, hiện mỗi giây cùng
+     * diagnostics: engine + voice tiếng Việt đã chọn +
+     * kết quả setLanguage, hoặc lỗi rõ khi không có giọng vi
+     * ("CHƯA CÓ giọng tiếng Việt … — mở Cài đặt hệ thống …").
+     * Đọc live từ VoicePlayer nên khi TTS init xong muộn thì
+     * dòng tự hiện đúng, không cần đợi phiên sau.
+     */
+    private fun voiceDiagPart(): String {
+        val vp = voicePlayer ?: return ""
+        return "\nGiọng máy: ${vp.ttsVoiceStatus}"
+    }
+
+    /**
+     * v1.0.27 — "Dịch: …" line, next to "Giọng máy: …", so the
+     * user can tell "no translation came out" apart from
+     * "translated but not read". States, in priority order:
+     *  - LỖI + message + when + how many times: the last
+     *    translation failed (wrong Groq key, out of turns, …)
+     *    and nothing has succeeded since. Sticky — it survives
+     *    the per-utterance status overwrite.
+     *  - OK + when + last sentence + when it was read aloud
+     *    ("chưa đọc" when speakText was never reached).
+     *  - Live audio OK: Live is speaking through audio (no
+     *    text turn), so there is no text sentence to show.
+     *  - chưa có câu nào: VAD may be hearing speech, but no
+     *    translation output has arrived yet.
+     */
+    private fun translateDiagPart(): String {
+        val now = System.currentTimeMillis()
+        val err = lastTranslateError
+        val errAgeS = if (lastTranslateErrorAtMs > 0L) (now - lastTranslateErrorAtMs) / 1000L else -1L
+        val okAgeS = if (lastTranslatedAtMs > 0L) (now - lastTranslatedAtMs) / 1000L else -1L
+        val readAgeS = if (lastReadAtMs > 0L) (now - lastReadAtMs) / 1000L else -1L
+        return when {
+            err != null && (okAgeS < 0L || lastTranslateErrorAtMs > lastTranslatedAtMs) -> {
+                val short = if (err.length > 100) err.substring(0, 100) + "…" else err
+                "\nDịch: LỖI $short (lần cuối ${errAgeS}s trước, $translateErrorCount lần)"
+            }
+            lastTranslatedAtMs > 0L -> {
+                val read = if (readAgeS >= 0L) "đọc ${readAgeS}s trước" else "chưa đọc"
+                "\nDịch: OK ${okAgeS}s trước — \"${lastTranslatedText?.take(40).orEmpty()}\" / $read"
+            }
+            lastOutputAtMs > 0L && now - lastOutputAtMs < 60_000L -> {
+                "\nDịch: Live audio OK (${(now - lastOutputAtMs) / 1000L}s trước) — không qua đường text"
+            }
+            else -> "\nDịch: chưa có câu nào (VAD nghe được nhưng chưa có output dịch)"
         }
     }
 

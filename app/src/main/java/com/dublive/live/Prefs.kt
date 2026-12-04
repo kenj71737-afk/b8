@@ -147,11 +147,12 @@ object Prefs {
         prefs(context).getBoolean(KEY_SPECTRAL_GATE, true)
 
     /** v1.0.26 — force Groq (Settings, default OFF): skip Gemini Live
-     * entirely, translate with Groq; Gemini is only used to READ the
-     * translated text (Gemini TTS). Without this the user had to type a
-     * WRONG Gemini key to force the Groq fallback — which also broke
-     * Gemini TTS, so the voice fell back to the phone's Android TTS and
-     * read in the wrong language. */
+     * entirely, translate with Groq. v1.0.27 — reading is the
+     * device voice in every mode, so no Gemini key is needed to
+     * read; the key only matters for Gemini Live (toggle off) and
+     * for the Gemini-text translation fallback. Without this the
+     * user had to type a WRONG Gemini key to force the Groq
+     * fallback. */
     fun forceGroqEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_FORCE_GROQ, false)
 

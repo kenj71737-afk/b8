@@ -1,6 +1,7 @@
 package com.dublive.live
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -9,38 +10,34 @@ import android.media.AudioTrack
 import android.media.PlaybackParams
 import android.media.audiofx.LoudnessEnhancer
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import android.util.Base64
+import android.speech.tts.Voice
 import android.util.Log
-import java.io.IOException
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
-import okhttp3.Call
-import okhttp3.Callback
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.Response
-import org.json.JSONArray
-import org.json.JSONObject
 
 /**
  * Plays the dubbed Vietnamese voice.
  *
- * Three sources:
+ * Two sources:
  *  - Gemini Live audio (24 kHz PCM) played through AudioTrack.
- *  - Gemini TTS (v1.0.25): translated text read by Gemini
- *    (gemini-2.5-flash-preview-tts, voice Kore) — the phone has
- *    no Vietnamese system TTS voice, so this is the read path
- *    for text-only turns; its PCM plays through the AudioTrack.
- *  - TextToSpeech fallback (Vietnamese) when Gemini TTS is
- *    unavailable — the last resort, unchanged behaviour.
- *    Reading speeds up to catch up: lag > 2 s -> 1.2x, lag > 4 s -> 1.35x.
+ *  - Android TextToSpeech (Vietnamese) for text-only turns
+ *    (Groq fallback / Live text-only). v1.0.27 — this is the
+ *    PRIMARY read path again: Gemini TTS (v1.0.25/26) is REMOVED
+ *    from the read path — it ran before Android TTS even when the
+ *    Gemini key was WRONG (the user entered a wrong key on purpose
+ *    to force Groq), so every sentence paid several failed 401
+ *    round trips before falling back to the device voice. The
+ *    device voice is fixed here instead: the engine is pinned to
+ *    Google TTS when installed, a Vietnamese voice is SELECTED
+ *    explicitly with setVoice() (setLanguage() alone does not
+ *    guarantee speak() uses a Vietnamese voice — the engine can
+ *    fall back to its default voice, Chinese on OriginOS, and
+ *    read Vietnamese text as "tiếng gì đâu" with no error), and
+ *    the chosen engine/voice/setLanguage result is reported on
+ *    [ttsVoiceStatus] for the HUD. Reading speeds up to catch
+ *    up: lag > 2 s -> 1.2x, lag > 4 s -> 1.35x.
  *
  * OUTPUT STREAM (v1.0.11 — selectable, was always the call stream):
  *  - USAGE_VOICE_COMMUNICATION (default): the system-capture mode.
@@ -129,21 +126,25 @@ class VoicePlayer(
      */
     private val onPipelineSample: (Long, Long) -> Unit = { _, _ -> },
     private val onWriteLate: (Long) -> Unit = { _ -> },
-    private val onTrackLevel: (Long, Long) -> Unit = { _, _ -> }
+    private val onTrackLevel: (Long, Long) -> Unit = { _, _ -> },
+    /**
+     * v1.0.27 — fired once when the Android TTS init finishes
+     * (ready = a Vietnamese voice was selected, status = the
+     * "Giọng máy: …" line). The service shows the line on the
+     * status row when ready == false, so a missing Vietnamese
+     * voice is visible instead of reading in the wrong language
+     * silently.
+     */
+    private val onTtsVoiceReady: (Boolean, String) -> Unit = { _, _ -> }
 ) {
     companion object {
         private const val TAG = "DubLive-Voice"
 
-        /** v1.0.25 — Gemini TTS models in try order + voice.
-         * Verified 04/12 with the user's Gemini key: 2.5-flash
-         * TTS takes ~3.9 s for a ~19-word sentence (4.3 s of
-         * audio); 3.1-flash TTS is the backup (~5.8 s). */
-        private val GEMINI_TTS_MODELS = listOf(
-            "gemini-2.5-flash-preview-tts",
-            "gemini-3.1-flash-tts-preview"
-        )
-        private const val GEMINI_TTS_VOICE = "Kore"
-        private const val GEMINI_TTS_MAX_CHARS = 200
+        /** v1.0.27 — Google TTS engine package: pinned when
+         * installed, so the app uses the same engine the user
+         * tested in the system TTS settings (the Settings sample
+         * reads Vietnamese fine on this phone). */
+        private const val GOOGLE_TTS_ENGINE = "com.google.android.tts"
 
         /**
          * v1.0.11 — the dub slider drives the SYSTEM volume of the
@@ -351,71 +352,198 @@ class VoicePlayer(
         private set
 
     private var tts: TextToSpeech? = null
-    private var ttsReady = false
+    @Volatile private var ttsReady = false
 
-    // ---- v1.0.25 — Gemini TTS: đọc văn bản dịch ----
+    // ---- v1.0.27 — Android TTS: explicit Vietnamese voice ----
     /**
-     * The user's phone (iQOO / OriginOS) has NO Vietnamese system
-     * TTS voice — [TextToSpeech] init logs "Vietnamese TTS voice
-     * missing on this device" and the Groq-fallback / Live-text-only
-     * paths go silent. Gemini TTS (generateContent, response
-     * modality AUDIO) reads the translated text instead: it returns
-     * 24 kHz mono 16-bit PCM, which plays through the same
-     * AudioTrack / hold queue as the Live voice. The call is async
-     * (OkHttp enqueue) and never blocks the service thread; any
-     * failure falls back to Android TTS.
+     * v1.0.27 — root cause of the Groq-mode "đọc tiếng gì đâu"
+     * (verified by reading this file, not by guessing):
+     *  (a) init only called setLanguage(Locale("vi","VN")) once
+     *      and merely logged on LANG_MISSING_DATA / NOT_SUPPORTED
+     *      — it never selected a Voice with setVoice(), never
+     *      checked that setLanguage actually returned AVAILABLE,
+     *      and never told the user. speak() then reads Vietnamese
+     *      text with the engine's default voice (Chinese on this
+     *      OriginOS phone) and no error is raised anywhere.
+     *  (b) TextToSpeech was created with NO engine — the ROM's
+     *      default engine need not be the Google engine the user
+     *      tested in system Settings (where the Vietnamese sample
+     *      DOES read correctly).
+     *  (c) speakWithAndroidTts returned silently when TTS had not
+     *      finished init yet (async) — sentences arriving early
+     *      were dropped without a sound.
+     *  (d) speakText tried Gemini TTS FIRST even with a WRONG
+     *      Gemini key (the user's deliberate trick to force Groq),
+     *      paying several failed 401 round trips before the
+     *      device voice got its turn.
+     * Fixes: pin the Google engine when installed; enumerate
+     * tts.voices and setVoice() one Vietnamese voice explicitly
+     * (Google voice first); ttsReady only when setLanguage
+     * returns AVAILABLE / COUNTRY_AVAILABLE; sentences arriving
+     * before init completes are QUEUED and spoken after init;
+     * Gemini TTS is gone from the read path entirely.
+     * [ttsVoiceStatus] is the one-line diagnosis shown on the
+     * HUD/status: "engine / voice / setLanguage=result", or a
+     * plain-language error when no Vietnamese voice exists.
      */
-    private val geminiTtsHttp = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .build()
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private val geminiTtsLock = Any()
-    private val geminiTtsInflight = mutableListOf<Call>()
-    /** Bumped in [stop]: callbacks from an old session drop their
-     * audio instead of playing it after a restart. */
-    @Volatile private var geminiTtsGeneration = 0
-    /** Wall time the last enqueued Gemini-TTS block ends: the next
-     * block is due exactly there, so consecutive sentences play
-     * back-to-back instead of piling up at "now" (the hold queue
-     * drops blocks >700 ms overdue). Guarded by [geminiTtsLock]. */
-    private var lastGeminiTtsDueMs = 0L
+    @Volatile var ttsEngineName: String = "?"
+        private set
+    @Volatile var ttsVoiceName: String? = null
+        private set
+    @Volatile var ttsVoiceStatus: String = "đang khởi tạo…"
+        private set
+    private val ttsPendingLock = Any()
+    private val ttsPending = ArrayDeque<Pair<String, Long>>()
+    private var ttsEngineTriedFallback = false
 
     init {
-        // TextToSpeech can fail on some OEM builds — never let it kill the service.
-        tts = try {
-            TextToSpeech(context.applicationContext) { status ->
-                try {
-                    ttsReady = status == TextToSpeech.SUCCESS
-                    if (ttsReady) {
-                        val result = tts?.setLanguage(Locale("vi", "VN"))
-                        if (result == TextToSpeech.LANG_MISSING_DATA ||
-                            result == TextToSpeech.LANG_NOT_SUPPORTED
-                        ) {
-                            Log.w(TAG, "Vietnamese TTS voice missing on this device")
-                        }
-                        tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                            override fun onStart(utteranceId: String?) {
-                                lastDubAudioAtMs = System.currentTimeMillis()
-                                // v1.0.8 — a TTS read started: its own
-                                // callback (one sample per read for the
-                                // tracker). No flag guard: onStart fires
-                                // once per utterance.
-                                try { onTtsStarted() } catch (_: Exception) { }
-                            }
+        createTts(useGoogleEngine())
+    }
 
-                            override fun onDone(utteranceId: String?) {}
-                            override fun onError(utteranceId: String?) {}
-                        })
+    /** v1.0.27 — true when Google TTS is installed on the phone. */
+    @Suppress("DEPRECATION")
+    private fun useGoogleEngine(): Boolean {
+        return try {
+            appContext.packageManager.getPackageInfo(GOOGLE_TTS_ENGINE, 0) != null
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** v1.0.27 — create the TextToSpeech with the given engine
+     * (Google when installed, else the system default). If the
+     * Google engine fails to init, retry once with the default
+     * engine instead of going silent. */
+    private fun createTts(useGoogle: Boolean) {
+        ttsEngineName = if (useGoogle) "Google" else "mặc định"
+        val listener = TextToSpeech.OnInitListener { status ->
+            try {
+                if (status != TextToSpeech.SUCCESS) {
+                    if (useGoogle && !ttsEngineTriedFallback) {
+                        ttsEngineTriedFallback = true
+                        Log.w(TAG, "Google TTS init failed (status=$status), retrying with default engine")
+                        try { tts?.shutdown() } catch (_: Exception) { }
+                        tts = null
+                        createTts(false)
+                        return@OnInitListener
                     }
-                } catch (e: Exception) {
-                    Log.w(TAG, "TTS init callback failed", e)
                     ttsReady = false
+                    ttsVoiceStatus = "CHƯA CÓ giọng tiếng Việt: TTS lỗi khởi tạo (status=$status)"
+                    Log.w(TAG, "Giọng máy: $ttsVoiceStatus")
+                    try { onTtsVoiceReady(false, ttsVoiceStatus) } catch (_: Exception) { }
+                    return@OnInitListener
                 }
+                finishTtsInit()
+            } catch (e: Exception) {
+                Log.w(TAG, "TTS init callback failed", e)
+                ttsReady = false
+                ttsVoiceStatus = "CHƯA CÓ giọng tiếng Việt: TTS lỗi khởi tạo (${e.message})"
+                try { onTtsVoiceReady(false, ttsVoiceStatus) } catch (_: Exception) { }
             }
+        }
+        val created: TextToSpeech? = try {
+            if (useGoogle) TextToSpeech(appContext, listener, GOOGLE_TTS_ENGINE)
+            else TextToSpeech(appContext, listener)
         } catch (e: Exception) {
             Log.w(TAG, "TextToSpeech creation failed", e)
+            if (useGoogle && !ttsEngineTriedFallback) {
+                ttsEngineTriedFallback = true
+                createTts(false)
+                return
+            }
+            ttsVoiceStatus = "CHƯA CÓ giọng tiếng Việt: không tạo được TTS (${e.message})"
+            try { onTtsVoiceReady(false, ttsVoiceStatus) } catch (_: Exception) { }
             null
+        }
+        tts = created
+    }
+
+    /** v1.0.27 — TTS init succeeded: pick one Vietnamese voice
+     * explicitly and prove setLanguage() really worked. Called
+     * on the TTS init callback thread. */
+    private fun finishTtsInit() {
+        val t = tts ?: run {
+            ttsReady = false
+            ttsVoiceStatus = "CHƯA CÓ giọng tiếng Việt: TTS null sau init"
+            try { onTtsVoiceReady(false, ttsVoiceStatus) } catch (_: Exception) { }
+            return
+        }
+        val viVoices = try {
+            t.voices?.filter { it.locale.language == "vi" } ?: emptyList()
+        } catch (e: Exception) {
+            Log.w(TAG, "tts.voices failed", e)
+            emptyList()
+        }
+        // Google voice first, then a local (offline) voice, then
+        // the highest-quality one.
+        val chosen = viVoices.sortedWith(
+            compareByDescending<Voice> { it.name.contains("google", ignoreCase = true) }
+                .thenBy { it.requiresNetworkConnection }
+                .thenByDescending { it.quality }
+        ).firstOrNull()
+        val langResult = try {
+            t.setLanguage(Locale("vi", "VN"))
+        } catch (e: Exception) {
+            Log.w(TAG, "setLanguage failed", e)
+            TextToSpeech.LANG_NOT_SUPPORTED
+        }
+        val langOk = langResult == TextToSpeech.LANG_AVAILABLE ||
+            langResult == TextToSpeech.LANG_COUNTRY_AVAILABLE
+        if (chosen != null) {
+            try {
+                t.setVoice(chosen)
+            } catch (e: Exception) {
+                Log.w(TAG, "setVoice failed", e)
+            }
+            ttsVoiceName = chosen.name
+        }
+        ttsReady = langOk
+        ttsVoiceStatus = if (langOk) {
+            "$ttsEngineName / ${chosen?.name ?: "giọng vi mặc định của engine"} / setLanguage=${langResultName(langResult)}"
+        } else {
+            "CHƯA CÓ giọng tiếng Việt (setLanguage=${langResultName(langResult)}) — mở Cài đặt hệ thống > Chuyển văn bản thành lời nói > Cài đặt giọng nói để tải giọng Tiếng Việt"
+        }
+        Log.i(TAG, "Giọng máy: $ttsVoiceStatus")
+        t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {
+                lastDubAudioAtMs = System.currentTimeMillis()
+                // v1.0.8 — a TTS read started: its own
+                // callback (one sample per read for the
+                // tracker). No flag guard: onStart fires
+                // once per utterance.
+                try { onTtsStarted() } catch (_: Exception) { }
+            }
+
+            override fun onDone(utteranceId: String?) {}
+            override fun onError(utteranceId: String?) {}
+        })
+        try { onTtsVoiceReady(langOk, ttsVoiceStatus) } catch (_: Exception) { }
+        if (langOk) flushPendingTts()
+    }
+
+    private fun langResultName(code: Int): String = when (code) {
+        TextToSpeech.LANG_AVAILABLE -> "LANG_AVAILABLE"
+        TextToSpeech.LANG_COUNTRY_AVAILABLE -> "LANG_COUNTRY_AVAILABLE"
+        TextToSpeech.LANG_COUNTRY_VAR_AVAILABLE -> "LANG_COUNTRY_VAR_AVAILABLE"
+        TextToSpeech.LANG_MISSING_DATA -> "LANG_MISSING_DATA"
+        TextToSpeech.LANG_NOT_SUPPORTED -> "LANG_NOT_SUPPORTED"
+        else -> "code=$code"
+    }
+
+    /** v1.0.27 — speak the sentences that arrived while TTS was
+     * still initialising (previously dropped silently). */
+    private fun flushPendingTts() {
+        val pending = synchronized(ttsPendingLock) {
+            val list = ttsPending.toList()
+            ttsPending.clear()
+            list
+        }
+        for ((text, lag) in pending) {
+            try {
+                speakWithAndroidTts(text, lag)
+            } catch (e: Exception) {
+                Log.w(TAG, "flush pending TTS failed", e)
+            }
         }
     }
 
@@ -1075,201 +1203,71 @@ class VoicePlayer(
     }
 
     /**
-     * v1.0.25 — read translated text, Gemini TTS first, Android TTS
-     * as the last resort. The service already waited until
-     * (utterance start + D) before calling this, so Gemini audio
-     * plays the moment its PCM arrives (scheduled back-to-back
-     * with any earlier TTS audio still queued). Catch-up speed
-     * comes from the track's time-stretch (driven by the
-     * tracker), not from a per-call rate — [lagMs] is only used
-     * by the Android fallback. Never throws.
+     * v1.0.27 — read translated text with the DEVICE voice
+     * (Android TextToSpeech). Gemini TTS is GONE from this path
+     * (deleted below): it ran first even with a WRONG Gemini key,
+     * and the user does not want Gemini to read. The service
+     * already waited until (utterance start + D) before calling
+     * this. If TTS has not finished init yet, the sentence is
+     * QUEUED and spoken when init completes instead of being
+     * dropped silently as before. Never throws.
      */
     fun speakText(text: String, lagMs: Long) {
         val clean = text.trim()
         if (clean.isEmpty()) return
-        val keys = try {
-            Prefs.geminiKeys(appContext)
-        } catch (e: Exception) {
-            Log.w(TAG, "Gemini TTS: cannot read keys, using Android TTS", e)
-            emptyList<String>()
-        }
-        if (keys.isEmpty()) {
-            speakWithAndroidTts(clean, lagMs)
-            return
-        }
-        fetchGeminiTts(splitForGeminiTts(clean), 0, 0, 0, keys, geminiTtsGeneration, lagMs, false)
-    }
-
-    /**
-     * v1.0.25 — one Gemini TTS attempt for one text chunk: model
-     * [modelIndex] with key [keyIndex]. On failure advance to the
-     * next key, then the next model; when every combination is
-     * exhausted, fall back to Android TTS for the text that has
-     * not been read yet (only when no Gemini audio played for
-     * this call — otherwise the rest is dropped to avoid two
-     * voices talking over each other). Runs on OkHttp threads.
-     */
-    private fun fetchGeminiTts(
-        chunks: List<String>,
-        chunkIndex: Int,
-        modelIndex: Int,
-        keyIndex: Int,
-        keys: List<String>,
-        generation: Int,
-        lagMs: Long,
-        geminiPlayed: Boolean
-    ) {
-        if (generation != geminiTtsGeneration || chunkIndex >= chunks.size) return
-        if (modelIndex >= GEMINI_TTS_MODELS.size) {
-            if (!geminiPlayed) {
-                val rest = chunks.subList(chunkIndex, chunks.size).joinToString(" ")
-                mainHandler.post { speakWithAndroidTts(rest, lagMs) }
-            } else {
-                Log.w(TAG, "Gemini TTS failed for chunk $chunkIndex, dropping the rest (Gemini audio already playing)")
+        if (!ttsReady) {
+            synchronized(ttsPendingLock) {
+                if (ttsPending.size >= 3) ttsPending.removeFirst()
+                ttsPending.addLast(clean to lagMs)
             }
+            Log.i(TAG, "TTS not ready yet, queuing sentence (${clean.take(40)})")
             return
         }
-        if (keyIndex >= keys.size) {
-            fetchGeminiTts(chunks, chunkIndex, modelIndex + 1, 0, keys, generation, lagMs, geminiPlayed)
-            return
-        }
-        val model = GEMINI_TTS_MODELS[modelIndex]
-        val key = keys[keyIndex]
-        val body = try {
-            JSONObject().apply {
-                put("contents", JSONArray().put(
-                    JSONObject().put("parts", JSONArray().put(
-                        JSONObject().put("text", chunks[chunkIndex])
-                    ))
-                ))
-                put("generationConfig", JSONObject().apply {
-                    put("responseModalities", JSONArray().put("AUDIO"))
-                    put("speechConfig", JSONObject().put("voiceConfig",
-                        JSONObject().put("prebuiltVoiceConfig",
-                            JSONObject().put("voiceName", GEMINI_TTS_VOICE))))
-                })
-            }.toString()
-        } catch (e: Exception) {
-            Log.w(TAG, "Gemini TTS request build failed", e)
-            fetchGeminiTts(chunks, chunkIndex, modelIndex, keyIndex + 1, keys, generation, lagMs, geminiPlayed)
-            return
-        }
-        val req = try {
-            Request.Builder()
-                .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$key")
-                .post(body.toRequestBody("application/json".toMediaType()))
-                .build()
-        } catch (e: Exception) {
-            Log.w(TAG, "Gemini TTS request build failed", e)
-            fetchGeminiTts(chunks, chunkIndex, modelIndex, keyIndex + 1, keys, generation, lagMs, geminiPlayed)
-            return
-        }
-        val call = geminiTtsHttp.newCall(req)
-        synchronized(geminiTtsLock) { geminiTtsInflight.add(call) }
-        call.enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) {
-                synchronized(geminiTtsLock) { geminiTtsInflight.remove(call) }
-                if (generation != geminiTtsGeneration) return
-                Log.w(TAG, "Gemini TTS $model key#${keyIndex + 1} network failed: ${e.message}")
-                fetchGeminiTts(chunks, chunkIndex, modelIndex, keyIndex + 1, keys, generation, lagMs, geminiPlayed)
-            }
-
-            override fun onResponse(call: Call, response: Response) {
-                synchronized(geminiTtsLock) { geminiTtsInflight.remove(call) }
-                if (generation != geminiTtsGeneration) return
-                response.use {
-                    if (!it.isSuccessful) {
-                        Log.w(TAG, "Gemini TTS $model key#${keyIndex + 1} HTTP ${it.code}")
-                        fetchGeminiTts(chunks, chunkIndex, modelIndex, keyIndex + 1, keys, generation, lagMs, geminiPlayed)
-                        return
-                    }
-                    val pcm = try {
-                        parseGeminiTtsAudio(it.body?.string().orEmpty())
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Gemini TTS $model response unreadable", e)
-                        null
-                    }
-                    if (pcm == null || pcm.isEmpty()) {
-                        Log.w(TAG, "Gemini TTS $model returned no audio")
-                        fetchGeminiTts(chunks, chunkIndex, modelIndex, keyIndex + 1, keys, generation, lagMs, geminiPlayed)
-                        return
-                    }
-                    enqueueGeminiTtsAudio(pcm)
-                    fetchGeminiTts(chunks, chunkIndex + 1, 0, 0, keys, generation, lagMs, true)
-                }
-            }
-        })
+        speakWithAndroidTts(clean, lagMs)
     }
 
-    /** v1.0.25 — extract the base64 PCM from a Gemini TTS
-     * generateContent response, or null when there is no audio. */
-    private fun parseGeminiTtsAudio(body: String): ByteArray? {
-        if (body.isEmpty()) return null
-        val parts = JSONObject(body)
-            .getJSONArray("candidates").getJSONObject(0)
-            .getJSONObject("content").getJSONArray("parts")
-        for (i in 0 until parts.length()) {
-            val part = parts.getJSONObject(i)
-            if (!part.has("inlineData")) continue
-            val b64 = part.getJSONObject("inlineData").optString("data")
-            if (b64.isNotEmpty()) return Base64.decode(b64, Base64.DEFAULT)
-        }
-        return null
-    }
-
-    /** v1.0.25 — queue Gemini TTS PCM behind the hold queue: due
-     * exactly when the previous TTS audio ends (or now when the
-     * queue is empty), so sentences play back-to-back. The
-     * player loop then plays it through the same AudioTrack as
-     * Live audio, with the same stretch and ducking. */
-    private fun enqueueGeminiTtsAudio(pcm: ByteArray) {
-        if (!running || pcm.isEmpty()) return
-        val nowMs = System.currentTimeMillis()
-        val durMs = (pcm.size / 2L * 1000L) / 24000L
-        synchronized(geminiTtsLock) {
-            val dueMs = maxOf(nowMs, lastGeminiTtsDueMs)
-            holdQueue.add(nowMs, pcm, dueMs - nowMs)
-            lastGeminiTtsDueMs = dueMs + durMs
-        }
-    }
-
-    /** v1.0.25 — split long text into <=200-char chunks at
-     * sentence boundaries, so one slow TTS call never blocks
-     * the rest of a long turn (the first chunk plays after
-     * ~4 s while later chunks are still generating). */
-    private fun splitForGeminiTts(text: String): List<String> {
-        if (text.length <= GEMINI_TTS_MAX_CHARS) return listOf(text)
-        val sentences = text.split(Regex("(?<=[.!?…。！？])\\s+"))
-            .map { it.trim() }.filter { it.isNotEmpty() }
-        if (sentences.size <= 1) return text.chunked(GEMINI_TTS_MAX_CHARS)
-        val out = mutableListOf<String>()
-        val cur = StringBuilder()
-        for (s in sentences) {
-            if (cur.isNotEmpty() && cur.length + 1 + s.length > GEMINI_TTS_MAX_CHARS) {
-                out.add(cur.toString())
-                cur.clear()
-            }
-            if (cur.isNotEmpty()) cur.append(' ')
-            cur.append(s)
-        }
-        if (cur.isNotEmpty()) out.add(cur.toString())
-        return out.ifEmpty { listOf(text) }
-    }
-
-    /** v1.0.25 — the pre-1.0.25 read path, now the last-resort
-     * fallback when Gemini TTS is unavailable. Unchanged
-     * behaviour: catch-up rate from lagMs, max volume. */
+    /** v1.0.27 — the device-voice read path. Catch-up rate from
+     * lagMs, max volume. The output stream is deliberately NOT
+     * changed: [outputUsage] is USAGE_VOICE_COMMUNICATION in
+     * system-capture mode because the capture only matches
+     * MEDIA/GAME — putting the TTS voice on MEDIA there would
+     * let AudioPlaybackCapture re-capture it into an echo loop
+     * (see the class doc). In tap modes the usage is already
+     * USAGE_MEDIA, so this is the same loud stream the system
+     * Settings sample plays on. What IS fixed here: if the
+     * volume of the stream the voice is actually on is 0, the
+     * voice is mute with no error anywhere — raise it to 50%
+     * (same mechanism as applyStreamVolume, FLAG_SHOW_UI so the
+     * user sees it). */
     private fun speakWithAndroidTts(text: String, lagMs: Long) {
-        val tts = tts ?: return
-        if (!ttsReady) return
+        val t = tts ?: return
+        if (!ttsReady) {
+            synchronized(ttsPendingLock) {
+                if (ttsPending.size >= 3) ttsPending.removeFirst()
+                ttsPending.addLast(text to lagMs)
+            }
+            return
+        }
         try {
+            val stream = if (outputUsage == AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC
+            try {
+                val am = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                if (am.getStreamVolume(stream) == 0) {
+                    val half = (am.getStreamMaxVolume(stream) / 2).coerceAtLeast(1)
+                    am.setStreamVolume(stream, half, AudioManager.FLAG_SHOW_UI)
+                    Log.w(TAG, "TTS stream volume was 0, raised to $half (stream=$stream)")
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "TTS stream volume check failed", e)
+            }
             val rate = when {
                 lagMs > 4000 -> 1.35f
                 lagMs > 2000 -> 1.2f
                 else -> 1.0f
             }
-            tts.setSpeechRate(rate)
-            tts.setAudioAttributes(
+            t.setSpeechRate(rate)
+            t.setAudioAttributes(
                 AudioAttributes.Builder()
                     // v1.0.11 — same output as the Live track: the
                     // current session usage (media in tap modes,
@@ -1285,7 +1283,7 @@ class VoicePlayer(
                 // system call-stream volume, not from scaling the voice.
                 putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
             }
-            tts.speak(text, TextToSpeech.QUEUE_ADD, params, "dublive-${System.currentTimeMillis()}")
+            t.speak(text, TextToSpeech.QUEUE_ADD, params, "dublive-${System.currentTimeMillis()}")
         } catch (e: Exception) {
             Log.w(TAG, "TTS speak failed", e)
         }
@@ -1296,14 +1294,7 @@ class VoicePlayer(
     }
 
     fun stop() {
-        // v1.0.25 — cancel in-flight Gemini TTS and drop their
-        // late audio: a restart must never play a stale sentence.
-        geminiTtsGeneration++
-        synchronized(geminiTtsLock) {
-            geminiTtsInflight.forEach { try { it.cancel() } catch (_: Exception) { } }
-            geminiTtsInflight.clear()
-            lastGeminiTtsDueMs = 0L
-        }
+        synchronized(ttsPendingLock) { ttsPending.clear() }
         releaseTrack()
         holdQueue.clear()
         try { tts?.stop() } catch (_: Exception) { }

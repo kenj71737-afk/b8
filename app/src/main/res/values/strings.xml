@@ -15,8 +15,8 @@
     <string name="settings_gemini_key1">Key Gemini 1</string>
     <string name="settings_gemini_key2">Key Gemini 2 (xoay khi key 1 chết im lặng)</string>
     <string name="settings_groq_key">Key Groq (dự phòng Whisper, không bắt buộc)</string>
-    <string name="settings_force_groq">Ép dùng Groq (Gemini chỉ để đọc)</string>
-    <string name="settings_force_groq_hint">Bật: bỏ qua Gemini Live, dịch bằng Groq; Gemini chỉ dùng để đọc (TTS). Cần nhập key Gemini đúng để đọc bằng giọng Gemini, và key Groq đúng để dịch. Tắt: về như cũ — Gemini Live trước, Groq dự phòng.</string>
+    <string name="settings_force_groq">Ép dùng Groq (đọc bằng giọng máy)</string>
+    <string name="settings_force_groq_hint">Bật: bỏ qua Gemini Live, dịch bằng Groq; đọc bằng giọng tiếng Việt của máy. Không cần key Gemini để đọc nữa — key Gemini chỉ dùng khi tắt nút này (Gemini Live) hoặc làm dự phòng dịch. Cần key Groq đúng để dịch. Tắt: về như cũ — Gemini Live trước, Groq dự phòng.</string>
     <string name="settings_elevenlabs_key">Key ElevenLabs (sắp có — để trống lúc này)</string>
     <string name="settings_source_lang">Ngôn ngữ nguồn</string>
     <string name="settings_whole_sentence">Dịch nguyên câu hoàn chỉnh (chờ hết câu)</string>

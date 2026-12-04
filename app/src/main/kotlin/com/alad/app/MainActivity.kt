@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.alad.app.core.service.AudioDubbingForegroundService
+import com.alad.app.data.repository.DubbingSessionRepository
 import com.alad.app.data.repository.UserPreferencesRepository
 import com.alad.app.presentation.main.MainScreen
 import com.alad.app.presentation.main.MainViewModel
@@ -101,6 +102,14 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             permissionsToRequest.add(Manifest.permission.POST_NOTIFICATIONS)
         }
+        // FIX46: from Android 12 (API 31) the system hides Bluetooth
+        // devices from getDevices() unless the app holds
+        // BLUETOOTH_CONNECT — without it the dub cannot be pinned to
+        // wireless earphones in alarm mode and falls back to the phone
+        // speaker. Request it together with the audio permission.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            permissionsToRequest.add(Manifest.permission.BLUETOOTH_CONNECT)
+        }
 
         val missingPermissions = permissionsToRequest.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
@@ -109,7 +118,39 @@ class MainActivity : ComponentActivity() {
         if (missingPermissions.isEmpty()) {
             launchScreenCapture()
         } else {
+            if (missingPermissions.contains(Manifest.permission.BLUETOOTH_CONNECT)) {
+                Toast.makeText(
+                    this,
+                    "Cấp quyền Bluetooth để giọng lồng vào tai nghe không dây",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
             permissionLauncher.launch(missingPermissions.toTypedArray())
+        }
+    }
+
+    // FIX46: tracks whether BLUETOOTH_CONNECT was granted the last
+    // time the activity was visible. The user may grant it in
+    // Settings while dubbing — a permission change fires no
+    // audio-device callback, so the running tracks must be re-pinned
+    // explicitly when the grant appears.
+    private var bluetoothGrantedLastSeen = false
+
+    override fun onResume() {
+        super.onResume()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val granted = ContextCompat.checkSelfPermission(
+                this, Manifest.permission.BLUETOOTH_CONNECT
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted && !bluetoothGrantedLastSeen &&
+                DubbingSessionRepository.connectionStatus.value != "Disconnected"
+            ) {
+                val intent = Intent(this, AudioDubbingForegroundService::class.java).apply {
+                    action = AudioDubbingForegroundService.ACTION_REAPPLY_ROUTING
+                }
+                startService(intent)
+            }
+            bluetoothGrantedLastSeen = granted
         }
     }
 

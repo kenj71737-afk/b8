@@ -9,6 +9,14 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- FIX46: BLUETOOTH_CONNECT (runtime, API 31+) lets getDevices()
+         return Bluetooth A2DP devices, so HeadphoneRouter can pin the
+         alarm-stream tracks to wireless earphones. Without it the
+         Bluetooth devices are hidden and the dub falls back to the
+         phone speaker. Legacy permissions kept for API <= 30 only. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
 
     <application
         android:label="@string/app_name_full"

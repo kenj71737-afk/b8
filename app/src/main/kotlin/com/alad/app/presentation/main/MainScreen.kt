@@ -76,6 +76,8 @@ fun MainScreen(
     val wholeSentence by viewModel.wholeSentence.collectAsState()
     val spectralMusicFilter by viewModel.spectralMusicFilter.collectAsState()
     val catchUpSpeed by viewModel.catchUpSpeed.collectAsState()
+    // FIX46: headphone-routing warning (null = routing fine).
+    val routingWarning by viewModel.routingWarning.collectAsState()
 
     val dubbingVol by viewModel.dubbingVolume.collectAsState()
     val isDubbingMuted by viewModel.isDubbingMuted.collectAsState()
@@ -529,6 +531,18 @@ fun MainScreen(
                     statusText = statusText,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                // FIX46: headphone-routing warning — the dub /
+                // background could not be pinned to earphones
+                // (e.g. Bluetooth permission missing), so it is
+                // playing out of the phone speaker.
+                if (routingWarning != null) {
+                    Text(
+                        text = routingWarning!!,
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 12.sp
+                    )
+                }
 
                 // 2. Animated Audio Waveform
                 AnimatedWaveform(

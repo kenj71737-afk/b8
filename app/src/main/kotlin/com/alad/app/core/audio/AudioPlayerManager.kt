@@ -28,10 +28,34 @@ class AudioPlayerManager(private val context: Context) {
     // rebuild and whenever the output devices change.
     private var deviceCallback: android.media.AudioDeviceCallback? = null
 
-    /** FIX44: pin the current track to connected earphones, if any. */
+    /** FIX46: warning text shown under the status badge when the dub
+     *  cannot be pinned to earphones (null = routing is fine / no
+     *  earphones, speaker is expected). Set by the service. */
+    var onRoutingWarning: ((String?) -> Unit)? = null
+
+    /** FIX44: pin the current track to connected earphones, if any.
+     *  FIX46: the outcome is no longer ignored — a pin failure caused
+     *  by the missing BLUETOOTH_CONNECT permission (or by the ROM
+     *  overriding the pin) is reported to the UI instead of failing
+     *  silently while the dub plays out of the speaker. */
     private fun applyHeadphoneRouting() {
         val manager = audioManager ?: return
-        HeadphoneRouter.routeTrack(audioTrack, manager)
+        when (HeadphoneRouter.routeTrackDetailed(audioTrack, manager, context)) {
+            HeadphoneRouter.RoutingOutcome.PINNED,
+            HeadphoneRouter.RoutingOutcome.NO_EARPHONES -> onRoutingWarning?.invoke(null)
+            HeadphoneRouter.RoutingOutcome.NO_BLUETOOTH_PERMISSION ->
+                onRoutingWarning?.invoke("Chưa cấp quyền Bluetooth — giọng lồng đang ra loa ngoài")
+            HeadphoneRouter.RoutingOutcome.PIN_FAILED ->
+                onRoutingWarning?.invoke("Không ghim được giọng lồng sang tai nghe — đang ra loa ngoài")
+        }
+    }
+
+    /** FIX46: re-pin the running track, e.g. after the user grants
+     *  BLUETOOTH_CONNECT in Settings mid-session. A permission change
+     *  fires no audio-device callback, so this must be called
+     *  explicitly (the service exposes ACTION_REAPPLY_ROUTING). */
+    fun reapplyHeadphoneRouting() {
+        applyHeadphoneRouting()
     }
 
     private val playerScope = CoroutineScope(Dispatchers.IO + SupervisorJob())

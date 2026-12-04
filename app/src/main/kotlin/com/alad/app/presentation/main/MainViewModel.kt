@@ -24,6 +24,8 @@ class MainViewModel(private val repository: UserPreferencesRepository) : ViewMod
     val audioAmplitude: StateFlow<Float> = DubbingSessionRepository.audioAmplitude
     val catchUpSpeed: StateFlow<Float> = DubbingSessionRepository.catchUpSpeed
     val statusMessage: StateFlow<String> = DubbingSessionRepository.connectionStatus
+    // FIX46: headphone-routing warning (null = routing fine).
+    val routingWarning: StateFlow<String?> = DubbingSessionRepository.routingWarning
     val liveSubtitleText: StateFlow<String> = DubbingSessionRepository.liveSubtitleText
     val liveSourceSubtitleText: StateFlow<String> = DubbingSessionRepository.liveSourceSubtitleText
 

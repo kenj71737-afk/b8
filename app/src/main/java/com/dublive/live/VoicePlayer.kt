@@ -394,10 +394,15 @@ class VoicePlayer(
      * used the default engine, HUD showed "mặc định / vi /
      * LANG_AVAILABLE" and the voice still read Vietnamese text
      * in the wrong language (user 19:04: "Không mặc định nên
-     * nó đọc chữ gì đâu. chọn google đi"). Fixed by detecting
-     * Google TTS with TextToSpeech.getEngines() (a system-service
-     * query, NOT filtered by package visibility) plus a
-     * <queries> entry in the manifest as backup; Google is now
+     * nó đọc chữ gì đâu. chọn google đi"; 19:09: the phone is
+     * a Chinese-market iQOO Z9 Turbo, its default engine is a
+     * Chinese engine that reads Vietnamese as nonsense, while
+     * Google TTS IS installed and set as the system preferred
+     * engine). Fixed by adding the <queries> entry to the
+     * manifest (so getPackageInfo sees Google TTS again) plus
+     * a getEngines() probe from a throwaway TTS instance as a
+     * second opinion — getEngines() is an INSTANCE method, not
+     * static (build 1 failed on exactly that); Google is now
      * mandatory — no Google engine means a plain HUD error,
      * never a silent default-engine fallback (the only fallback
      * left is a Google init failure, loudly labelled on the
@@ -444,28 +449,40 @@ class VoicePlayer(
      * returned false, the "pin Google" never ran, and the app
      * silently used the default engine: HUD showed "mặc định"
      * and the voice read Vietnamese text in the wrong language
-     * — exactly the 19:02 screenshot. TextToSpeech.getEngines()
-     * is a system-service query and is NOT filtered by package
-     * visibility, so it is the primary check; getPackageInfo
-     * (now backed by the <queries> entry in AndroidManifest.xml)
-     * is only a second opinion. Returns the package name, or
-     * null when Google TTS is not visible/installed. */
+     * — exactly the 19:02 screenshot. The fix is the <queries>
+     * entry in AndroidManifest.xml, which makes getPackageInfo
+     * see the package again — that is the primary check below.
+     * TextToSpeech.getEngines() is only a second opinion, and
+     * it is an INSTANCE method (there is no static getEngines
+     * — build 1 failed on exactly that), so it is queried from
+     * a throwaway default-engine instance that is shut down
+     * immediately. Returns the package name, or null when
+     * Google TTS is not visible/installed. */
     private fun findGoogleEnginePackage(): String? {
+        // (1) Primary: PackageManager — works now that the
+        // manifest declares <queries> for this package.
+        @Suppress("DEPRECATION")
         try {
-            val engines = TextToSpeech.getEngines()
-            if (engines != null && engines.any { it.name == GOOGLE_TTS_ENGINE }) {
-                return GOOGLE_TTS_ENGINE
+            appContext.packageManager.getPackageInfo(GOOGLE_TTS_ENGINE, 0)
+                ?.let { return GOOGLE_TTS_ENGINE }
+        } catch (_: Exception) {
+            // fall through to the engines probe
+        }
+        // (2) Second opinion: list the installed TTS engines
+        // from a throwaway instance (shut down right away).
+        try {
+            val probe = TextToSpeech(appContext, null)
+            try {
+                if (probe.engines?.any { it.name == GOOGLE_TTS_ENGINE } == true) {
+                    return GOOGLE_TTS_ENGINE
+                }
+            } finally {
+                try { probe.shutdown() } catch (_: Exception) { }
             }
         } catch (e: Exception) {
-            Log.w(TAG, "getEngines failed", e)
+            Log.w(TAG, "getEngines probe failed", e)
         }
-        @Suppress("DEPRECATION")
-        return try {
-            appContext.packageManager.getPackageInfo(GOOGLE_TTS_ENGINE, 0)
-                ?.let { GOOGLE_TTS_ENGINE }
-        } catch (_: Exception) {
-            null
-        }
+        return null
     }
 
     /** v1.0.28 — create the TextToSpeech with the Google engine

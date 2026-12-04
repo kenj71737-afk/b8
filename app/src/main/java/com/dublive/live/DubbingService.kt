@@ -1126,20 +1126,28 @@ class DubbingService : Service() {
                 Prefs.baseDelayMs(this),
                 // v1.0.31 — user-settable stretch ceiling (Settings,
                 // default 1.35x, may be lowered to 1.20x).
-                stretchCap = Prefs.stretchCap(this)
-            ) { delayMs ->
-                // v1.0.9 — D moves: the delayed original audio follows
-                // at once (its queue reads the live delay every poll),
-                // and the canvas follows via the TYPE_HUD broadcast.
-                try {
-                    if (delayedBackgroundActive && delayEnabled) {
-                        backgroundPlayer?.setDelayMs(delayMs)
+                stretchCap = Prefs.stretchCap(this),
+                // v1.0.31 — onDelayChanged is passed as a named
+                // argument, NOT a trailing lambda: the trailing
+                // lambda only binds to the LAST parameter, and
+                // since stretchCap was added after onDelayChanged
+                // the trailing form no longer compiles ("too many
+                // arguments" — this exact mistake failed build
+                // attempt 2).
+                onDelayChanged = { delayMs ->
+                    // v1.0.9 — D moves: the delayed original audio follows
+                    // at once (its queue reads the live delay every poll),
+                    // and the canvas follows via the TYPE_HUD broadcast.
+                    try {
+                        if (delayedBackgroundActive && delayEnabled) {
+                            backgroundPlayer?.setDelayMs(delayMs)
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "bg setDelay failed", e)
                     }
-                } catch (e: Exception) {
-                    Log.w(TAG, "bg setDelay failed", e)
+                    broadcast(TYPE_HUD, delayMs = delayMs)
                 }
-                broadcast(TYPE_HUD, delayMs = delayMs)
-            }
+            )
         } catch (e: Exception) {
             Log.e(TAG, "DubDelayTracker failed", e)
             tracker = null

@@ -7,7 +7,9 @@
   (ROM ghi đè?)" + "…tiếng nền…" + diagnostics "Giọng lồng → Loa ngoài
   • Tiếng nền → Loa ngoài"). The FIX48 diagnosis was right; this build
   is the step the FIX44/FIX46 docs named: change the routing strategy
-  the ROM overrides, and assert the earphones as the active A2DP device.
+  the ROM overrides. (Pinning via a `BluetoothAdapter` device was
+  attempt 1 of this build and is DROPPED — see §0: `setActiveDevice`
+  is a hidden API, absent from the public SDK.)
 - NOT in this build: splitting the alarm/notification channel for
   separate speaker/earphone volumes (breaks FIX29 — the original can
   no longer be muted and the dub could be re-captured into an echo
@@ -26,18 +28,20 @@ routing *strategy* the ROM does not override.
 
 Direction (a) — pin via a `BluetoothAdapter` device (the FIX46 doc's
 named next step): `BluetoothA2dp.setActiveDevice(BluetoothDevice)`.
-Verified against AOSP `BluetoothA2dp.java` (current master): it is a
-public API since API 29 (= this app's minSdk) annotated
-`@RequiresPermission(BLUETOOTH_CONNECT)` (+ `@UnsupportedAppUsage`) —
-it does NOT need `BLUETOOTH_PRIVILEGED` (that is only for the
-connection-policy APIs). It sets the system-wide active A2DP device,
-which is what the media strategy routes to. BUT it is only a
-supporting layer: in the normal single-earphones case the system
-itself already activates a lone newly-connected A2DP device
-(`A2dpService.setActiveDevice` on connect), so on the user's phone it
-is usually a no-op — and it cannot fix a ROM that overrides the
-alarm strategy for every device. Verdict: implement, as the
-escalation / safety net for "connected but not active".
+Checked against AOSP `BluetoothA2dp.java` (current master): it is a
+`public` Java method annotated `@RequiresPermission(BLUETOOTH_CONNECT)`
+(+ `@UnsupportedAppUsage`) — it does NOT need `BLUETOOTH_PRIVILEGED`.
+BUT `@UnsupportedAppUsage` means exactly that the method is NOT in the
+public SDK: it is stripped from `android.jar`, so a normal app cannot
+call it (directly or through the Kotlin property syntax). PROOF: FIX49
+attempt 1 (commit `b9e5150e`, run 47381976525) failed to compile on
+exactly this — `Unresolved reference: setActiveDevice` /
+`getActiveDevice` in `HeadphoneRouter.kt`, both for release and debug.
+The same applies to `getActiveDevice()`. Reflection could reach these
+greylist methods, but that is not a public-API fix and can break on OS
+updates, so it is NOT used. Verdict: DROPPED, as the task foresaw for
+a direction a normal app cannot take. The usage switch below is the
+whole fix; there is no active-device assertion in this build.
 
 Direction (b) — change the usage so the strategy changes. Verified
 against AOSP `AudioPolicyManager.getStrategyForAttr` and
@@ -86,42 +90,34 @@ dub track (ALARM) DID reach the earphones, and the non-alarm
   (comment: the notification usage is deliberately NOT in the capture
   list, like the alarm usage before it).
 
-## 2. Supporting layer: A2dpActivator (BluetoothA2dp.setActiveDevice)
+## 2. Direction (a) is dropped — no active-device assertion in this build
 
-- New class `A2dpActivator` in `HeadphoneRouter.kt` (same package, no
-  new file). `activate()` gets the A2DP profile proxy
-  (`BluetoothAdapter.getProfileProxy`, async), finds the connected
-  A2DP device matching the earphones `HeadphoneRouter.findHeadphones`
-  sees (by MAC address, then by name, then the single connected
-  device), records the previous active device the first time, and
-  calls `setActiveDevice(target)`. Idempotent — already-active is a
-  no-op, logged as such. `close()` restores the previous active device
-  (only when there was one; when there was none the earphones stay
-  active — the user is wearing them) and releases the proxy. A
-  `closed` guard releases a proxy that connects after the session
-  stopped instead of activating it.
-- Wiring (service): created + activated once at session start in alarm
-  mode; re-asserted after `switchToAlarmStream()` (the dub track was
-  just rebuilt); closed in `stopDubbing()`. Needs no new permission:
-  `BLUETOOTH_CONNECT` only (FIX46), already declared + requested.
-- Files: `HeadphoneRouter.kt` (`A2dpActivator`),
-  `AudioDubbingForegroundService.kt` (field, start, switch, stop).
+- `BluetoothA2dp.setActiveDevice` / `getActiveDevice` are hidden
+  `@UnsupportedAppUsage` APIs, absent from the public SDK
+  (compileSdk 34). A normal app cannot call them; FIX49 attempt 1
+  proved it with a compile failure (run 47381976525, commit
+  `b9e5150e`). No reflection workaround is used.
+- Consequence: the "earphones connected but not the active device"
+  case has no app-side fix in this build. In practice the system
+  itself activates a lone newly-connected A2DP device
+  (`A2dpService.setActiveDevice` on connect), so this case is rare.
+  If the phone test shows the tracks landing on the speaker while the
+  earphones ARE the active device, the cause is the strategy, not the
+  active device — see §5.
 
-## 3. Escalation: the ROM-override diagnosis now answers back
+## 3. The ROM-override diagnosis stays (no escalation step in this build)
 
-- Both players expose `isRomOverrideSuspected` (true once the FIX48
-  diagnosis fired — pin PINNED but still on the speaker twice in a
-  row). The service watchdog, after the periodic re-pin, re-asserts
-  the earphones as the active A2DP device once per override episode
-  (resets when the override clears, so a later override escalates
-  again). The FIX48 diagnostics are unchanged: the red "ROM ghi đè?"
-  lines and the "Giọng lồng → … • Tiếng nền → …" line still report
-  the ground truth from `getRoutedDevice()` — after this fix they must
+- The FIX48 diagnostics are unchanged: the red "ROM ghi đè?" lines
+  and the "Giọng lồng → … • Tiếng nền → …" line still report the
+  ground truth from `getRoutedDevice()` — after this fix they must
   read "Tai nghe Bluetooth" and the red lines must disappear.
 - The override log lines now say USAGE_NOTIFICATION (was USAGE_ALARM).
+- There is no escalation step in this build (the planned active-device
+  re-assert was direction (a), dropped per §2). If the diagnosis fires
+  on the notification usage too, the next build's candidate is the
+  media-strategy route (§5).
 - Files: `AudioPlayerManager.kt`, `BackgroundAudioPlayer.kt`
-  (`isRomOverrideSuspected`), `AudioDubbingForegroundService.kt`
-  (watchdog escalation).
+  (log text + comments only).
 
 ## 4. Unchanged from FIX48
 

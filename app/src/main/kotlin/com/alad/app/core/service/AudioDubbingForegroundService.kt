@@ -18,7 +18,6 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.alad.app.core.audio.AudioCaptureManager
 import com.alad.app.core.audio.AudioPlayerManager
-import com.alad.app.core.audio.A2dpActivator
 import com.alad.app.core.audio.AudioUtils
 import com.alad.app.core.audio.AudioBurstDetector
 import com.alad.app.core.audio.BackgroundAudioPlayer
@@ -106,10 +105,6 @@ class AudioDubbingForegroundService : Service() {
     // FIX29: filtered-background player (notification stream since
     // FIX49; was the alarm stream), external-app mode only.
     private var backgroundAudioPlayer: BackgroundAudioPlayer? = null
-    // FIX49: asserts the Bluetooth earphones as the system-wide active
-    // A2DP device while an alarm-mode session runs (supporting layer
-    // for the notification-usage switch; restored on stop).
-    private var a2dpActivator: A2dpActivator? = null
     private var webSocketManager: ALADWebSocketManager? = null
     private var settingsObservationJob: Job? = null
     private var catchUpJob: Job? = null
@@ -458,23 +453,6 @@ class AudioDubbingForegroundService : Service() {
                             DubbingSessionRepository.setConnectionStatus("Đang lọc giọng gốc — tiếng nền + giọng dịch phát qua kênh thông báo")
                         }
                         Log.i(TAG, "Voice-filter mode on: background player started (notification stream)")
-                    }
-
-                    // FIX49: make the earphones the system-wide active
-                    // A2DP device while the session runs (supporting
-                    // layer — the primary fix is the notification
-                    // usage, which follows the media device; the media
-                    // device is the active A2DP device). Restored in
-                    // stopDubbing(). Usually a no-op: the system
-                    // activates a lone connected A2DP device itself.
-                    if (alarmMode) {
-                        val audioManager =
-                            getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-                        a2dpActivator = A2dpActivator(applicationContext, audioManager).also {
-                            it.activate { ok ->
-                                Log.i(TAG, "FIX49: A2DP active-device assert at session start: $ok")
-                            }
-                        }
                     }
                 }
 
@@ -934,10 +912,6 @@ class AudioDubbingForegroundService : Service() {
                 // 5-minute clock.
                 keyWatchdogJob?.cancel()
                 keyWatchdogJob = serviceScope.launch {
-                    // FIX49: whether the A2DP active-device escalation
-                    // has already fired this session (reset per session
-                    // — the job is recreated on every startDubbing).
-                    var a2dpEscalated = false
                     val rotationPolicy = RotationPolicy(
                         rotationIntervalMs = KEY_ROTATION_INTERVAL_MS,
                         forceRotationMs = FORCE_ROTATION_MS,
@@ -974,31 +948,6 @@ class AudioDubbingForegroundService : Service() {
                             it.tryRepinIfNeeded()
                             DubbingSessionRepository.setRoutedDeviceBackground(it.routedDeviceLabel())
                         }
-
-                        // FIX49: if either track is diagnosed as
-                        // ROM-overridden (pin PINNED but still on the
-                        // speaker twice in a row), re-assert the
-                        // earphones as the system-wide active A2DP
-                        // device once — the notification usage follows
-                        // the media device, and the media device is
-                        // the active A2DP device. Only in alarm mode
-                        // (the activator only exists then); resets
-                        // when the override clears, so a later
-                        // override escalates again.
-                        if (alarmMode) {
-                            val overrideSuspected =
-                                audioPlayerManager?.isRomOverrideSuspected == true ||
-                                    backgroundAudioPlayer?.isRomOverrideSuspected == true
-                            if (overrideSuspected && !a2dpEscalated) {
-                                a2dpEscalated = true
-                                Log.i(TAG, "FIX49: ROM-override suspected — re-asserting earphones as active A2DP device")
-                                a2dpActivator?.activate { ok ->
-                                    Log.i(TAG, "FIX49: A2DP re-assert result=$ok")
-                                }
-                            } else if (!overrideSuspected) {
-                                a2dpEscalated = false
-                            }
-                        }
                     }
                 }
 
@@ -1021,13 +970,6 @@ class AudioDubbingForegroundService : Service() {
                     // first (STREAM_MUSIC is about to be muted; the dub
                     // would go silent otherwise).
                     audioPlayerManager?.switchToAlarmStream()
-                    // FIX49: the dub track was just rebuilt — re-assert
-                    // the earphones as the active A2DP device
-                    // (idempotent; picks up earphones connected since
-                    // session start).
-                    a2dpActivator?.activate { ok ->
-                        Log.i(TAG, "FIX49: A2DP re-assert after alarm switch: $ok")
-                    }
                     // 2. Start the background player with the current
                     // picture delay (the delay-updater collector keeps it
                     // matched from here on).
@@ -1199,12 +1141,6 @@ class AudioDubbingForegroundService : Service() {
 
         audioPlayerManager?.stop()
         audioPlayerManager = null
-
-        // FIX49: hand the active A2DP device back to whatever it was
-        // before the session (when there was one) and release the
-        // profile proxy.
-        a2dpActivator?.close()
-        a2dpActivator = null
 
         webSocketManager?.disconnect()
         webSocketManager = null

@@ -129,12 +129,6 @@ class BackgroundAudioPlayer(private val context: Context) {
      *  an override. */
     private var overrideSuspectStreak = 0
 
-    /** FIX49: true once the ROM-override diagnosis has fired (pin
-     *  PINNED but the track is still on the speaker twice in a row).
-     *  The service reads this to escalate: re-assert the earphones
-     *  as the system-wide active A2DP device (A2dpActivator). */
-    val isRomOverrideSuspected: Boolean get() = overrideSuspectStreak >= 2
-
     /** FIX44: pin the current track to connected earphones, if any.
      *  FIX46: the outcome is no longer ignored — a pin failure caused
      *  by the missing BLUETOOTH_CONNECT permission (or by the ROM
@@ -171,9 +165,11 @@ class BackgroundAudioPlayer(private val context: Context) {
      * as a ROM override after 2 consecutive observations).
      * Returns true when a re-pin was actually attempted.
      * FIX49: the override diagnosis now concerns USAGE_NOTIFICATION
-     * (was USAGE_ALARM); the service answers it by re-asserting the
-     * earphones as the active A2DP device (A2dpActivator, read via
-     * [isRomOverrideSuspected]).
+     * (was USAGE_ALARM). If it fires on the notification usage too,
+     * the next build's candidate is the media-strategy route (see
+     * FIX49 doc §5) — pinning via BluetoothA2dp.setActiveDevice is
+     * NOT available: it is a hidden @UnsupportedAppUsage API, absent
+     * from the public SDK (FIX49 attempt 1 failed to compile on it).
      */
     fun tryRepinIfNeeded(): Boolean {
         val track = audioTrack ?: return false

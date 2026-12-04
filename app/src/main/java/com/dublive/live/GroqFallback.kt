@@ -242,7 +242,8 @@ class GroqFallback(
         sourceText: String,
         listener: Listener,
         modelIndex: Int,
-        groqErrors: MutableList<String>
+        groqErrors: MutableList<String>,
+        withThinking: Boolean = true
     ) {
         if (geminiKey.isEmpty()) {
             listener.onError(
@@ -267,6 +268,19 @@ class GroqFallback(
                     ))
                 }
             ))
+            // v1.0.30 — tắt thinking cho gemini-3.5-flash: đo thật trên key
+            // của user (04/12) mặc định thinking mất 4,14–7,06 s/câu
+            // (~488 thinking token), thinkingBudget 0 chỉ còn 1,17–1,71 s,
+            // dịch vẫn đúng. gemini-3.5-flash-lite KHÔNG chấp nhận
+            // thinkingConfig (trả 400 INVALID_ARGUMENT, đã kiểm chứng
+            // 04/12) nên chỉ gửi cho 3.5-flash; lite giữ nguyên như cũ.
+            if (model == "gemini-3.5-flash" && withThinking) {
+                put("generationConfig", JSONObject().apply {
+                    put("thinkingConfig", JSONObject().apply {
+                        put("thinkingBudget", 0)
+                    })
+                })
+            }
         }
         val req = Request.Builder()
             .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$geminiKey")
@@ -281,6 +295,15 @@ class GroqFallback(
             override fun onResponse(call: Call, response: Response) {
                 response.use {
                     if (!it.isSuccessful) {
+                        // v1.0.30 — an toàn: nếu model từ chối thinkingConfig
+                        // (HTTP 400), thử lại đúng model đó một lần không có
+                        // thinkingConfig rồi mới chuyển model tiếp theo.
+                        // Cấu hình mới không bao giờ được làm chết đường dịch.
+                        if (it.code == 400 && withThinking && model == "gemini-3.5-flash") {
+                            listener.onProgress("Dịch text $model từ chối thinkingConfig, thử lại không tắt thinking…")
+                            translateViaGemini(sourceText, listener, modelIndex, groqErrors, withThinking = false)
+                            return
+                        }
                         listener.onProgress("Dịch text $model HTTP ${it.code}, thử ${GEMINI_TEXT_MODELS.getOrNull(modelIndex + 1) ?: "hết model"}…")
                         translateViaGemini(sourceText, listener, modelIndex + 1, groqErrors)
                         return

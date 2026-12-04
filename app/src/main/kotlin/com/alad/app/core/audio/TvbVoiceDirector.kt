@@ -14,7 +14,8 @@ import java.util.UUID
  * Ordered Vietnamese voice director for Gemini speaker-tagged text.
  *
  * FIX17 NOTE: currently NOT used by [AudioDubbingForegroundService]. The
- * gemini-3.5-live-translate-preview model is speech-to-speech: it returns
+ * gemini-4-live-translate model (FIX45; was gemini-3.5-live-translate-preview)
+ * is speech-to-speech: it returns
  * translated audio directly (played by AudioPlayerManager) and never emits
  * [[TVB:...]] speaker markers — formatting requests are unsupported in
  * translation mode. This class is kept as a fallback for a future TEXT-mode

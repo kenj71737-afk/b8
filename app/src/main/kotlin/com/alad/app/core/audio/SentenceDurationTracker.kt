@@ -28,6 +28,16 @@ class SentenceDurationTracker(
     private var sentenceStartMs: Long = -1L
     private val pendingText = StringBuilder()
 
+    // FIX45: how many completed sentences were rejected (duration
+    // outside min..max) since the last drain. The service drains it
+    // into the HUD "mẫu bị bỏ" counter. AtomicInteger because the
+    // tracker is fed from the WebSocket reader thread and drained
+    // from the same thread — cheap and race-free either way.
+    private val droppedCount = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** Returns the rejected-sentence count since the last call, then resets it. */
+    fun takeDroppedCount(): Int = droppedCount.getAndSet(0)
+
     /**
      * Feed one source-transcription chunk. Returns the durations of all
      * sentences completed by this chunk (usually zero or one).
@@ -47,6 +57,7 @@ class SentenceDurationTracker(
             pendingText.append(rest)
             sentenceStartMs = if (rest.isNotBlank()) nowMs else -1L
             if (duration in minDurationMs..maxDurationMs) durations.add(duration)
+            else droppedCount.incrementAndGet()
         }
         return durations
     }
@@ -54,5 +65,6 @@ class SentenceDurationTracker(
     fun reset() {
         sentenceStartMs = -1L
         pendingText.clear()
+        droppedCount.set(0)
     }
 }

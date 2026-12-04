@@ -42,6 +42,17 @@ class SettingsViewModel(private val repository: UserPreferencesRepository) : Vie
     private val _showDualSubtitles = MutableStateFlow(true)
     val showDualSubtitles: StateFlow<Boolean> = _showDualSubtitles.asStateFlow()
 
+    // FIX45: delay margin / floor / ceiling (ms). Defaults are the old
+    // hard-coded values (2 s / 3 s / 20 s).
+    private val _delayMarginMs = MutableStateFlow(2000)
+    val delayMarginMs: StateFlow<Int> = _delayMarginMs.asStateFlow()
+
+    private val _delayMinMs = MutableStateFlow(3000)
+    val delayMinMs: StateFlow<Int> = _delayMinMs.asStateFlow()
+
+    private val _delayMaxMs = MutableStateFlow(20000)
+    val delayMaxMs: StateFlow<Int> = _delayMaxMs.asStateFlow()
+
     init {
         viewModelScope.launch(exceptionHandler) {
             try {
@@ -53,6 +64,9 @@ class SettingsViewModel(private val repository: UserPreferencesRepository) : Vie
                 _voicePersona.value = repository.voicePersonaFlow.first()
                 _dubbingMode.value = repository.dubbingModeFlow.first()
                 _showDualSubtitles.value = repository.showDualSubtitlesFlow.first()
+                _delayMarginMs.value = repository.delayMarginMsFlow.first()
+                _delayMinMs.value = repository.delayMinMsFlow.first()
+                _delayMaxMs.value = repository.delayMaxMsFlow.first()
             } catch (e: Exception) {
                 Log.e("SettingsViewModel", "Failed to load preferences", e)
             }
@@ -95,6 +109,29 @@ class SettingsViewModel(private val repository: UserPreferencesRepository) : Vie
         }
     }
 
+    // FIX45: saved immediately (like the toggles above) so the service
+    // collector applies them mid-session — no restart needed.
+    fun updateDelayMarginMs(valueMs: Int) {
+        _delayMarginMs.value = valueMs
+        viewModelScope.launch(exceptionHandler) {
+            repository.updateDelayMarginMs(valueMs)
+        }
+    }
+
+    fun updateDelayMinMs(valueMs: Int) {
+        _delayMinMs.value = valueMs
+        viewModelScope.launch(exceptionHandler) {
+            repository.updateDelayMinMs(valueMs)
+        }
+    }
+
+    fun updateDelayMaxMs(valueMs: Int) {
+        _delayMaxMs.value = valueMs
+        viewModelScope.launch(exceptionHandler) {
+            repository.updateDelayMaxMs(valueMs)
+        }
+    }
+
     fun saveSettings() {
         viewModelScope.launch(exceptionHandler) {
             try {
@@ -103,6 +140,9 @@ class SettingsViewModel(private val repository: UserPreferencesRepository) : Vie
                 repository.updateVoicePersona(_voicePersona.value)
                 repository.updateDubbingMode(_dubbingMode.value)
                 repository.updateShowDualSubtitles(_showDualSubtitles.value)
+                repository.updateDelayMarginMs(_delayMarginMs.value)
+                repository.updateDelayMinMs(_delayMinMs.value)
+                repository.updateDelayMaxMs(_delayMaxMs.value)
             } catch (e: Exception) {
                 Log.e("SettingsViewModel", "Failed to save preferences", e)
             }

@@ -64,7 +64,7 @@ class AudioDubbingForegroundService : Service() {
         // ~5 minutes — no error message, no socket close — so the FIX27
         // error-only failover never fires. The service now (a) rotates to
         // the other key every 5 minutes, (b) watches for a stall (no
-        // translated output for 60 s after output had been flowing) and
+        // translated output for 30 s after output had been flowing) and
         // switches keys, and (c) reconnects on any unexpected disconnect.
         // With a single key the same reconnects still run — a fresh
         // session revives the key — they just keep the current key.
@@ -72,10 +72,12 @@ class AudioDubbingForegroundService : Service() {
         // translated output for 3 s) so it never cuts a sentence mid-flow,
         // and the stall check requires speech to have been flowing — a
         // quiet scene is not a dead key.
+        // FIX45: stall timeout 60 s -> 30 s (the FIX34 "speech flowing"
+        // condition is unchanged).
         private const val KEY_ROTATION_INTERVAL_MS = 5 * 60 * 1000L
         private const val FORCE_ROTATION_MS = 6 * 60 * 1000L
         private const val ROTATION_QUIET_MS = 3000L
-        private const val STALL_TIMEOUT_MS = 60_000L
+        private const val STALL_TIMEOUT_MS = 30_000L
         // FIX39: translation overhead added to a source sentence's
         // duration to estimate the whole-sentence latency (the model
         // needs ~1-2 s after the sentence ends to translate it).
@@ -156,6 +158,9 @@ class AudioDubbingForegroundService : Service() {
     private fun startDubbing(resultCode: Int, data: Intent) {
         DubbingSessionRepository.setDubbingRunning(true)
         DubbingSessionRepository.setConnectionStatus("Initializing...")
+        // FIX45: the running model name is shown on the status line
+        // (MainScreen) so the user always sees which model is live.
+        DubbingSessionRepository.setLiveModelName(ALADWebSocketManager.MODEL_NAME)
         DubbingSessionRepository.clearSubtitle()
 
         val projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -238,6 +243,14 @@ class AudioDubbingForegroundService : Service() {
                 // FIX44: lọc nhạc nền bằng phổ tần số (port từ DubLive
                 // v1.0.8). Đọc một lần lúc bắt đầu phiên, như wholeSentence.
                 val spectralMusicFilter = repository.spectralMusicFilterFlow.first()
+                // FIX45: độ trễ tự động — margin / sàn / trần lấy từ
+                // Settings (mặc định 2 s / 3 s / 20 s, đúng các giá trị
+                // hard-code cũ). Áp cho EMA lúc mở phiên; collector số 8
+                // ở dưới áp tiếp các lần user đổi giữa chừng.
+                val delayMarginMs = repository.delayMarginMsFlow.first()
+                val delayMinMs = repository.delayMinMsFlow.first()
+                val delayMaxMs = repository.delayMaxMsFlow.first()
+                DubbingSessionRepository.setDelayBounds(delayMinMs, delayMaxMs)
                 // FIX19: live mirror of the external-app mode switch, so the
                 // voice hold can be dropped even if the user flips the switch
                 // mid-session (before the first translated audio arrives).
@@ -301,6 +314,13 @@ class AudioDubbingForegroundService : Service() {
                 val lastOutputAtMs = AtomicLong(SystemClock.elapsedRealtime())
                 val reconnectInFlight = AtomicBoolean(false)
                 val failedReconnects = AtomicInteger(0)
+                // FIX45: what the last failure actually was, so the
+                // give-up message after 5 reconnects names the real
+                // cause instead of always blaming the network. Set by
+                // the model/network callbacks below; cleared on
+                // "Gemini Ready".
+                val modelGone = AtomicBoolean(false)
+                val networkDown = AtomicBoolean(false)
 
                 // Reconnect with the CURRENT key (fresh prefs, new session).
                 // Single-flight: overlapping triggers (stall + disconnect
@@ -431,9 +451,12 @@ class AudioDubbingForegroundService : Service() {
                     // FIX27: a successful Live setup ends the error episode —
                     // a later quota error may flip to the other key again.
                     // FIX28: it also clears the auto-reconnect failure count.
+                    // FIX45: it also clears the recorded failure cause.
                     if (status == "Gemini Ready") {
                         geminiFailoverTried.set(false)
                         failedReconnects.set(0)
+                        modelGone.set(false)
+                        networkDown.set(false)
                     }
                     DubbingSessionRepository.setConnectionStatus(status)
                 }
@@ -456,25 +479,58 @@ class AudioDubbingForegroundService : Service() {
                     }
                 }
 
+                // FIX45: Gemini said the model itself is gone / not
+                // callable (404, NOT_FOUND). Record it and show it
+                // right away — the reconnect loop still runs (the
+                // failure may be transient), but the user is not left
+                // guessing why the dub keeps dropping.
+                webSocketManager?.onModelNotFound = {
+                    modelGone.set(true)
+                    DubbingSessionRepository.setConnectionStatus(
+                        "Model ${ALADWebSocketManager.MODEL_NAME} không còn tồn tại hoặc không gọi được — đang thử nối lại"
+                    )
+                }
+
+                // FIX45: the socket failed on the transport (DNS /
+                // connect) — the network really is down.
+                webSocketManager?.onNetworkError = {
+                    networkDown.set(true)
+                }
+
                 // FIX28: the socket dropped on its own (server closed the
                 // session, network hiccup...) — reconnect without making
                 // the user stop/start by hand, alternating keys so a dead
                 // key is not retried immediately. After 5 straight failures
                 // with no successful setup in between, stop trying and say
                 // so instead of looping forever on a dead network.
+                // FIX45: the wait before each retry is now a backoff
+                // (2 s -> 4 s -> 8 s, capped at 8 s) instead of a fixed
+                // 2 s, so a flapping network is not hammered; and the
+                // give-up message names the real cause (model gone /
+                // network down / unknown) instead of always blaming the
+                // network.
                 // NOTE: no `return@onDisconnected` here — a lambda assigned
                 // to a property has no implicit label (that broke the first
                 // FIX28 build), so this is plain if/else.
                 webSocketManager?.onDisconnected = {
                     if (DubbingSessionRepository.isDubbingRunning.value) {
                         if (failedReconnects.get() >= MAX_AUTO_RECONNECTS) {
-                            DubbingSessionRepository.setConnectionStatus(
-                                "Mất kết nối Gemini — kiểm tra mạng rồi bật lại"
-                            )
+                            val cause = when {
+                                modelGone.get() -> "Model ${ALADWebSocketManager.MODEL_NAME} không còn tồn tại hoặc không gọi được — kiểm tra tên model rồi bật lại"
+                                networkDown.get() -> "Mất mạng — kiểm tra mạng rồi bật lại"
+                                else -> "Mất kết nối Gemini — đã thử nối lại 5 lần, bật lại để thử tiếp"
+                            }
+                            DubbingSessionRepository.setConnectionStatus(cause)
                         } else {
-                            failedReconnects.incrementAndGet()
+                            val attempt = failedReconnects.incrementAndGet()
+                            // Backoff: 1st retry after 2 s, 2nd after 4 s,
+                            // 3rd and later after 8 s.
+                            val backoffMs = minOf(2000L shl (attempt - 1).coerceAtLeast(0), 8000L)
+                            DubbingSessionRepository.setConnectionStatus(
+                                "Mất kết nối — nối lại sau ${backoffMs / 1000}s (lần $attempt/$MAX_AUTO_RECONNECTS)"
+                            )
                             serviceScope.launch {
-                                delay(2000)
+                                delay(backoffMs)
                                 if (DubbingSessionRepository.isDubbingRunning.value) {
                                     rotateKeyAndReconnect("disconnect")
                                 }
@@ -506,7 +562,15 @@ class AudioDubbingForegroundService : Service() {
                 // FIX32/FIX33/FIX39: continuous auto-delay adaptation.
                 // (Moved up here so the source-text callback below can
                 // feed it too; see the FIX39 note there.)
-                val latencyEma = LatencyEma()
+                // FIX45: margin / floor / ceiling come from Settings
+                // (delayMarginMs / delayMinMs / delayMaxMs, read at
+                // session start above); the settings collector applies
+                // live changes while the session runs.
+                val latencyEma = LatencyEma(
+                    marginMs = delayMarginMs.toLong(),
+                    minDelayMs = delayMinMs.toLong(),
+                    maxDelayMs = delayMaxMs.toLong()
+                )
                 // FIX43: 500 ms burst gap (was the 1000 ms default). In phrase
                 // mode the latency sampler only runs at burst starts; rapid
                 // dialogue (Cantonese film, 24/11) has < 1 s pauses between
@@ -536,12 +600,23 @@ class AudioDubbingForegroundService : Service() {
                     // waits for the full sentence, then translates it).
                     if (wholeSentence && !activeExternalMode) {
                         val nowMs = SystemClock.elapsedRealtime()
+                        // FIX45: sentences the tracker rejects (outside
+                        // 1–20 s) are dropped delay samples — count them.
+                        repeat(sentenceDurationTracker.takeDroppedCount()) {
+                            DubbingSessionRepository.recordDelaySampleDropped()
+                        }
                         for (duration in sentenceDurationTracker.onText(sourceChunk, nowMs)) {
                             val current = DubbingSessionRepository.estimatedDubbingDelayMs.value
                             val updated = latencyEma.sample(duration + TRANSLATION_OVERHEAD_MS, current.toLong())
                             if (updated != null) {
                                 DubbingSessionRepository.setEstimatedDubbingDelayMs(updated)
+                                DubbingSessionRepository.recordDelaySampleAccepted(nowMs)
                                 Log.i(TAG, "FIX39: auto delay $current -> $updated ms (source sentence ${duration}ms + overhead)")
+                            } else {
+                                // FIX45: sample fed to the EMA but below
+                                // the 500 ms deadband — no UI change,
+                                // counts as a dropped sample.
+                                DubbingSessionRepository.recordDelaySampleDropped()
                             }
                         }
                     }
@@ -616,7 +691,11 @@ class AudioDubbingForegroundService : Service() {
                             } else {
                                 // Add a modest playback safety margin; keep the automatic range bounded.
                                 // FIX31: adaptive delay cap 10s -> 20s.
-                                val adaptiveDelay = (elapsed + 2000L).coerceIn(3000L, 20000L).toInt()
+                                // FIX45: seed delay uses the live margin /
+                                // floor / ceiling (Settings, defaults
+                                // 2 s / 3 s / 20 s) instead of hard-coded
+                                // 2000 / 3000 / 20000.
+                                val adaptiveDelay = (elapsed + latencyEma.marginMs).coerceIn(latencyEma.minDelayMs, latencyEma.maxDelayMs).toInt()
                                 DubbingSessionRepository.setEstimatedDubbingDelayMs(adaptiveDelay)
                                 val selectedDelay = DubbingSessionRepository.selectedMediaDelayMs.value
                                 val remainingVoiceDelay = (selectedDelay - elapsed).coerceAtLeast(0L)
@@ -653,12 +732,22 @@ class AudioDubbingForegroundService : Service() {
                         } else {
                             webSocketManager?.lastUtteranceStartMs() ?: -1L
                         }
-                        if (utteranceStart > 0L && nowMs - utteranceStart <= 20000L) {
+                        // FIX45: count every skipped sample for the HUD
+                        // "mẫu bị bỏ" counter — no utterance yet, stale
+                        // burst (> 20 s), or below the 500 ms deadband.
+                        if (utteranceStart <= 0L) {
+                            DubbingSessionRepository.recordDelaySampleDropped()
+                        } else if (nowMs - utteranceStart > 20000L) {
+                            DubbingSessionRepository.recordDelaySampleDropped()
+                        } else {
                             val current = DubbingSessionRepository.estimatedDubbingDelayMs.value
                             val updated = latencyEma.sample(nowMs - utteranceStart, current.toLong())
                             if (updated != null) {
                                 DubbingSessionRepository.setEstimatedDubbingDelayMs(updated)
+                                DubbingSessionRepository.recordDelaySampleAccepted(nowMs)
                                 Log.i(TAG, "FIX33: auto delay $current -> $updated ms (burst sample ${nowMs - utteranceStart}ms, latency EMA ${latencyEma.ema()}ms)")
+                            } else {
+                                DubbingSessionRepository.recordDelaySampleDropped()
                             }
                         }
                     }
@@ -822,6 +911,20 @@ class AudioDubbingForegroundService : Service() {
                             if (enabled) audioPlayerManager?.setInitialVoiceDelayMs(0L)
                         }
                     }
+
+                    // 8. FIX45: live delay margin / floor / ceiling from
+                    // Settings — a user change applies mid-session (next
+                    // sample uses it) without restarting the dub.
+                    launch {
+                        kotlinx.coroutines.flow.combine(
+                            repository.delayMarginMsFlow,
+                            repository.delayMinMsFlow,
+                            repository.delayMaxMsFlow
+                        ) { margin, min, max -> Triple(margin, min, max) }.collect { (margin, min, max) ->
+                            latencyEma.updateConfig(margin.toLong(), min.toLong(), max.toLong())
+                            DubbingSessionRepository.setDelayBounds(min, max)
+                        }
+                    }
                 }
 
                 // FIX20: auto catch-up — only in external-app mode. In browser
@@ -865,8 +968,9 @@ class AudioDubbingForegroundService : Service() {
 
                 // FIX28: key watchdog — one loop, two checks, every 10 s.
                 // (1) STALL: speech has been flowing but no translated
-                // output for 60 s — the key died silently. Switch keys (or
-                // just reconnect with the same key) and the dub resumes.
+                // output for 30 s (FIX45: was 60 s) — the key died
+                // silently. Switch keys (or just reconnect with the
+                // same key) and the dub resumes.
                 // FIX34: the old check fired on ANY 60 s output gap once
                 // any output had arrived, so long quiet scenes (music, an
                 // action scene without dialogue) caused pointless

@@ -29,10 +29,22 @@ object DubbingSessionRepository {
     private val _estimatedDubbingDelayMs = MutableStateFlow(5000)
     val estimatedDubbingDelayMs: StateFlow<Int> = _estimatedDubbingDelayMs.asStateFlow()
 
+    // FIX45: live delay bounds (margin / floor / ceiling from Settings;
+    // defaults 3000 / 20000 — the old hard-coded clamp). The service
+    // sets them at session start and whenever the user changes them.
+    private var delayMinMs = 3000
+    private var delayMaxMs = 20000
+
+    fun setDelayBounds(minMs: Int, maxMs: Int) {
+        delayMinMs = minMs.coerceIn(1000, 10000)
+        delayMaxMs = maxMs.coerceIn(5000, 30000)
+        if (delayMaxMs <= delayMinMs) delayMaxMs = delayMinMs + 1000
+    }
+
     fun setEstimatedDubbingDelayMs(value: Int) {
         // FIX31: auto delay cap raised 10s -> 20s so long sentences and
         // slow networks can still sync (was clipping real latency).
-        val bounded = value.coerceIn(3000, 20000)
+        val bounded = value.coerceIn(delayMinMs, delayMaxMs)
         _estimatedDubbingDelayMs.value = bounded
         if (_autoSyncEnabled.value) _selectedMediaDelayMs.value = bounded
     }
@@ -44,7 +56,52 @@ object DubbingSessionRepository {
     fun setAutoSyncEnabled(enabled: Boolean) { _autoSyncEnabled.value = enabled }
     fun setSelectedMediaDelayMs(value: Int) {
         // FIX31: cap 10s -> 20s (matches the auto estimate above).
-        _selectedMediaDelayMs.value = value.coerceIn(3000, 20000)
+        _selectedMediaDelayMs.value = value.coerceIn(delayMinMs, delayMaxMs)
+    }
+
+    // FIX45: the Live model actually running this session, shown on the
+    // status line so the user always sees which model is live. The
+    // service sets it at session start (ALADWebSocketManager.MODEL_NAME).
+    private val _liveModelName = MutableStateFlow("")
+    val liveModelName: StateFlow<String> = _liveModelName.asStateFlow()
+
+    fun setLiveModelName(name: String) {
+        _liveModelName.value = name
+    }
+
+    // FIX45: delay-sample counters for the HUD/diagnostics.
+    // "Accepted (60 s)" = latency samples that moved the delay in the
+    // last 60 seconds; "dropped" = samples skipped since session start
+    // (burst older than 20 s, no utterance yet, sentence outside 1–20 s,
+    // or a sample below the 500 ms deadband). A rising dropped count
+    // with a flat accepted count means the delay is stale — the value
+    // on screen is old, not live.
+    private val _delaySamplesAccepted60s = MutableStateFlow(0)
+    val delaySamplesAccepted60s: StateFlow<Int> = _delaySamplesAccepted60s.asStateFlow()
+
+    private val _delaySamplesDropped = MutableStateFlow(0)
+    val delaySamplesDropped: StateFlow<Int> = _delaySamplesDropped.asStateFlow()
+
+    private val acceptedSampleTimes = ArrayDeque<Long>()
+
+    fun recordDelaySampleAccepted(nowMs: Long) {
+        synchronized(acceptedSampleTimes) {
+            while (acceptedSampleTimes.isNotEmpty() && nowMs - acceptedSampleTimes.first() > 60_000L) {
+                acceptedSampleTimes.removeFirst()
+            }
+            acceptedSampleTimes.addLast(nowMs)
+            _delaySamplesAccepted60s.value = acceptedSampleTimes.size
+        }
+    }
+
+    fun recordDelaySampleDropped() {
+        _delaySamplesDropped.value = _delaySamplesDropped.value + 1
+    }
+
+    private fun resetDelaySampleCounters() {
+        synchronized(acceptedSampleTimes) { acceptedSampleTimes.clear() }
+        _delaySamplesAccepted60s.value = 0
+        _delaySamplesDropped.value = 0
     }
     val audioAmplitude: StateFlow<Float> = _audioAmplitude.asStateFlow()
 
@@ -93,6 +150,9 @@ object DubbingSessionRepository {
 
     fun setDubbingRunning(running: Boolean) {
         _isDubbingRunning.value = running
+        if (running) {
+            resetDelaySampleCounters()
+        }
         if (!running) {
             _audioAmplitude.value = 0f
             _catchUpSpeed.value = 0f
@@ -252,6 +312,7 @@ object DubbingSessionRepository {
         _estimatedDubbingDelayMs.value = 5000
         _selectedMediaDelayMs.value = 5000
         _autoSyncEnabled.value = true
+        resetDelaySampleCounters()
         clearSubtitle()
     }
 }

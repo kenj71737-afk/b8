@@ -47,6 +47,13 @@ class UserPreferencesRepository(private val context: Context) {
         // installs keep their key; key 2 is optional.
         val GEMINI_API_KEY_2 = stringPreferencesKey("gemini_api_key_2")
         val GEMINI_ACTIVE_KEY = intPreferencesKey("gemini_active_key")
+        // FIX45: độ trễ tự động — margin cộng thêm vào EMA, sàn và trần
+        // của trễ hiển thị. Mặc định đúng các giá trị hard-code cũ
+        // (2 s / 3 s / 20 s); user chỉnh trong Settings, áp dụng ngay
+        // giữa phiên (không cần bật lại lồng tiếng).
+        val DELAY_MARGIN_MS = intPreferencesKey("delay_margin_ms")
+        val DELAY_MIN_MS = intPreferencesKey("delay_min_ms")
+        val DELAY_MAX_MS = intPreferencesKey("delay_max_ms")
 
         const val MODE_HYBRID = "HYBRID"               // Voice dubbing + Live subtitles
         const val MODE_AUDIO_ONLY = "AUDIO_ONLY"       // Voice dubbing only
@@ -79,6 +86,9 @@ class UserPreferencesRepository(private val context: Context) {
     val spectralMusicFilterFlow: Flow<Boolean> = context.dataStore.data.map { it[SPECTRAL_MUSIC_FILTER] ?: true }.distinctUntilChanged()
     val geminiApiKey2Flow: Flow<String> = context.dataStore.data.map { it[GEMINI_API_KEY_2] ?: "" }.distinctUntilChanged()
     val geminiActiveKeyFlow: Flow<Int> = context.dataStore.data.map { it[GEMINI_ACTIVE_KEY] ?: 0 }.distinctUntilChanged()
+    val delayMarginMsFlow: Flow<Int> = context.dataStore.data.map { it[DELAY_MARGIN_MS] ?: 2000 }.distinctUntilChanged()
+    val delayMinMsFlow: Flow<Int> = context.dataStore.data.map { it[DELAY_MIN_MS] ?: 3000 }.distinctUntilChanged()
+    val delayMaxMsFlow: Flow<Int> = context.dataStore.data.map { it[DELAY_MAX_MS] ?: 20000 }.distinctUntilChanged()
 
     suspend fun updateWsUrl(url: String) { context.dataStore.edit { it[WS_URL] = url } }
     suspend fun updateApiKey(key: String) { context.dataStore.edit { it[API_KEY] = key } }
@@ -98,4 +108,7 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun updateSpectralMusicFilter(enabled: Boolean) { context.dataStore.edit { it[SPECTRAL_MUSIC_FILTER] = enabled } }
     suspend fun updateGeminiApiKey2(key: String) { context.dataStore.edit { it[GEMINI_API_KEY_2] = key } }
     suspend fun updateGeminiActiveKey(index: Int) { context.dataStore.edit { it[GEMINI_ACTIVE_KEY] = index.coerceIn(0, 1) } }
+    suspend fun updateDelayMarginMs(valueMs: Int) { context.dataStore.edit { it[DELAY_MARGIN_MS] = valueMs.coerceIn(0, 5000) } }
+    suspend fun updateDelayMinMs(valueMs: Int) { context.dataStore.edit { it[DELAY_MIN_MS] = valueMs.coerceIn(1000, 10000) } }
+    suspend fun updateDelayMaxMs(valueMs: Int) { context.dataStore.edit { it[DELAY_MAX_MS] = valueMs.coerceIn(5000, 30000) } }
 }

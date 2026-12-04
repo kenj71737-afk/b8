@@ -227,7 +227,7 @@ flowchart TD
     end
 
     subgraph Cloud["☁️ 3. Google Gemini 3.5 Live AI"]
-        GEMINI["<b>Gemini Live Translate Engine</b><br/><code>gemini-3.5-live-translate-preview</code><br/><i>Direct Speech-to-Speech & Transcripts</i>"]
+        GEMINI["<b>Gemini Live Translate Engine</b><br/><code>gemini-4-live-translate</code><br/><i>Direct Speech-to-Speech & Transcripts</i>"]
         WS <-->|"Bi-directional Streaming Protocol"| GEMINI
     end
 

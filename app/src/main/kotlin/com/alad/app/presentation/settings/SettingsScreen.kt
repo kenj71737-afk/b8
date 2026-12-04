@@ -45,6 +45,10 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit = {}) {
     val selectedVoice by viewModel.voicePersona.collectAsState()
     val selectedMode by viewModel.dubbingMode.collectAsState()
     val showDualSubtitles by viewModel.showDualSubtitles.collectAsState()
+    // FIX45: delay margin / floor / ceiling (ms).
+    val delayMarginMs by viewModel.delayMarginMs.collectAsState()
+    val delayMinMs by viewModel.delayMinMs.collectAsState()
+    val delayMaxMs by viewModel.delayMaxMs.collectAsState()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -553,6 +557,137 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit = {}) {
                                 }
                             }
                         }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // 6. FIX45: Auto Delay (margin / floor / ceiling)
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(24.dp),
+                    borderColor = NeonCyan,
+                    borderAlpha = 0.25f
+                ) {
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Text(
+                            text = "6. Độ trễ tự động",
+                            color = Color.White,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Trễ video tự bám theo tốc độ dịch thật. Đổi giữa chừng có hiệu lực ngay, không cần bật lại lồng tiếng. Mặc định: margin 2 s, sàn 3 s, trần 20 s.",
+                            color = TextSecondary,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        // Margin: extra safety added on top of the EMA.
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Margin (an toàn)",
+                                color = Color.White,
+                                fontSize = 14.sp
+                            )
+                            Text(
+                                text = "${"%.1f".format(delayMarginMs / 1000f)} s",
+                                color = NeonCyan,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Slider(
+                            value = delayMarginMs / 1000f,
+                            onValueChange = { viewModel.updateDelayMarginMs((it * 1000).toInt()) },
+                            valueRange = 0f..5f,
+                            steps = 9,
+                            colors = SliderDefaults.colors(
+                                thumbColor = NeonCyan,
+                                activeTrackColor = NeonCyan,
+                                inactiveTrackColor = Color.White.copy(alpha = 0.15f)
+                            )
+                        )
+                        Text(
+                            text = "Cộng thêm vào trễ trung bình để hình không bao giờ đuổi kịp giọng. Thử 1 s nếu môi khớp hơn, quay lại 2 s nếu giọng hay bị trễ.",
+                            color = TextSecondary,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        // Floor: the delay never goes below this.
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Trễ tối thiểu (sàn)",
+                                color = Color.White,
+                                fontSize = 14.sp
+                            )
+                            Text(
+                                text = "${"%.1f".format(delayMinMs / 1000f)} s",
+                                color = NeonCyan,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Slider(
+                            value = delayMinMs / 1000f,
+                            onValueChange = { viewModel.updateDelayMinMs((it * 1000).toInt()) },
+                            valueRange = 1f..10f,
+                            steps = 17,
+                            colors = SliderDefaults.colors(
+                                thumbColor = NeonCyan,
+                                activeTrackColor = NeonCyan,
+                                inactiveTrackColor = Color.White.copy(alpha = 0.15f)
+                            )
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        // Ceiling: the delay never goes above this.
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Trễ tối đa (trần)",
+                                color = Color.White,
+                                fontSize = 14.sp
+                            )
+                            Text(
+                                text = "${"%.1f".format(delayMaxMs / 1000f)} s",
+                                color = NeonCyan,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Slider(
+                            value = delayMaxMs / 1000f,
+                            onValueChange = { viewModel.updateDelayMaxMs((it * 1000).toInt()) },
+                            valueRange = 5f..30f,
+                            steps = 24,
+                            colors = SliderDefaults.colors(
+                                thumbColor = NeonCyan,
+                                activeTrackColor = NeonCyan,
+                                inactiveTrackColor = Color.White.copy(alpha = 0.15f)
+                            )
+                        )
+                        Text(
+                            text = "Giới hạn trên của trễ tự động — mạng chậm hay câu dài cũng không đẩy hình trễ quá mức này.",
+                            color = TextSecondary,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp
+                        )
                     }
                 }
 

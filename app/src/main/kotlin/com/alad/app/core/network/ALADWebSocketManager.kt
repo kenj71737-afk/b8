@@ -28,10 +28,31 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
     // calls never reach this: disconnect() nulls the socket first, so the
     // stale socket's callbacks return early on the identity guard below.
     var onDisconnected: (() -> Unit)? = null
+    // FIX45: fired when Gemini says the model itself is gone / not
+    // callable (HTTP 404, NOT_FOUND). The service records it so the
+    // give-up message after 5 reconnects names the real cause instead
+    // of blaming the network. The reconnect loop still runs — the
+    // failure may be transient — but the status shows the model error
+    // right away.
+    var onModelNotFound: (() -> Unit)? = null
+    // FIX45: fired when the socket fails for a transport reason (DNS,
+    // connect timeout, connection reset) with no HTTP response — i.e.
+    // the network is down, not the model and not the key. The service
+    // records it so the give-up message can say "check the network"
+    // only when the network really is the cause.
+    var onNetworkError: (() -> Unit)? = null
 
     companion object {
         private const val TAG = "ALADWebSocketManager"
         private const val GEMINI_WS_URL = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+
+        // FIX45: the app runs ONE Live model only (no fallback — user
+        // decision 21:33 04/12). The model name is a single constant so a
+        // rollback is a one-line change. Verified 04/12 via the Gemini
+        // list-models API: gemini-4-live-translate exists exactly under
+        // this name and supports bidiGenerateContent.
+        const val MODEL_NAME = "gemini-4-live-translate"
+        const val MODEL_ID = "models/gemini-4-live-translate"
 
         // FIX27: quota / rate-limit / invalid-key signals in a Gemini error
         // message (same set as the web dubbing script v1.6).
@@ -42,6 +63,32 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
         fun isKeyError(message: String?, code: Int = 0): Boolean {
             if (code == 429) return true
             return message != null && KEY_ERROR_REGEX.containsMatchIn(message)
+        }
+
+        // FIX45: the model itself is gone / not callable (404, NOT_FOUND).
+        // Kept separate from key errors: a removed model must be reported
+        // as "model no longer exists", never as "check your network".
+        private val MODEL_ERROR_REGEX =
+            Regex("not found|NOT_FOUND|is not found|model .* (removed|unavailable|not exist|not supported)",
+                RegexOption.IGNORE_CASE)
+
+        fun isModelError(message: String?, code: Int = 0): Boolean {
+            if (code == 404) return true
+            return message != null && MODEL_ERROR_REGEX.containsMatchIn(message)
+        }
+
+        // FIX45: transport failures carry no HTTP response — DNS failure,
+        // connect timeout, connection reset. Classified by exception
+        // type / message so the service can tell "network down" apart
+        // from "model gone" and "key spent".
+        fun isTransportError(t: Throwable?): Boolean {
+            if (t == null) return false
+            return t is java.net.UnknownHostException
+                || t is java.net.ConnectException
+                || t is java.net.SocketTimeoutException
+                || t is java.net.NoRouteToHostException
+                || (t.message?.contains("Unable to resolve host", ignoreCase = true) == true)
+                || (t.message?.contains("Failed to connect", ignoreCase = true) == true)
         }
     }
 
@@ -172,10 +219,13 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
                         val errMessage = errObj.optString("message", "Unknown error")
                         val errCode = errObj.optInt("code", 0)
                         Log.e(TAG, "API Error: $errMessage")
-                        // FIX27: key/quota errors go to the failover handler
-                        // (switch key + reconnect); other errors keep the old
-                        // status-only path.
-                        if (isKeyError(errMessage, errCode)) {
+                        // FIX45: a removed model is its own failure kind —
+                        // checked before key errors so it is never
+                        // misreported as a quota/network problem.
+                        if (isModelError(errMessage, errCode)) {
+                            onModelNotFound?.invoke()
+                            onStatusChanged?.invoke("Error: $errMessage")
+                        } else if (isKeyError(errMessage, errCode)) {
                             onKeyError?.invoke(errMessage)
                         } else {
                             onStatusChanged?.invoke("Error: $errMessage")
@@ -204,10 +254,22 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
                 if (webSocket !== this@ALADWebSocketManager.webSocket) return
                 isSetupComplete = false
                 Log.e(TAG, "WebSocket error", t)
-                // FIX27: a 429 on the HTTP upgrade fails the socket before
-                // any error message arrives — treat it as a key error so the
-                // service can fail over to the other key.
-                if (response?.code == 429 || isKeyError(t.message)) {
+                // FIX45: classify the failure before the generic paths.
+                // A 404 / model-not-found is the model, not the network;
+                // a failure with no HTTP response at all is the transport
+                // (DNS/connect) — i.e. the network. A 429 on the HTTP
+                // upgrade fails the socket before any error message
+                // arrives — treat it as a key error so the service can
+                // fail over to the other key.
+                if (response?.code == 404 || isModelError(t.message, response?.code ?: 0)) {
+                    onModelNotFound?.invoke()
+                    onStatusChanged?.invoke("Error: ${t.message}")
+                    onDisconnected?.invoke()
+                } else if (response == null && isTransportError(t)) {
+                    onNetworkError?.invoke()
+                    onStatusChanged?.invoke("Error: ${t.message}")
+                    onDisconnected?.invoke()
+                } else if (response?.code == 429 || isKeyError(t.message)) {
                     onKeyError?.invoke(t.message ?: "HTTP 429")
                 } else {
                     onStatusChanged?.invoke("Error: ${t.message}")
@@ -225,7 +287,8 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
             ?.find { it.code.equals(targetDialect, ignoreCase = true) }
             ?.promptInstruction ?: if (targetDialect.isNotEmpty()) "Speak and translate in $targetDialect dialect" else ""
 
-        // FIX17: gemini-3.5-live-translate-preview is a speech-to-speech model.
+        // FIX17: gemini-4-live-translate (FIX45; was
+        // gemini-3.5-live-translate-preview) is a speech-to-speech model.
         // Its only output modality is AUDIO (24 kHz PCM); the old setup asked for
         // TEXT, which this model does not produce, so the session returned no
         // translation at all. No voiceConfig is sent either: translation mode
@@ -253,7 +316,7 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
 
         val setupPayload = JSONObject().apply {
             put("setup", JSONObject().apply {
-                put("model", "models/gemini-3.5-live-translate-preview")
+                put("model", MODEL_ID)
                 put("generationConfig", JSONObject().apply {
                     put("responseModalities", JSONArray().put("AUDIO"))
 

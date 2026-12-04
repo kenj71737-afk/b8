@@ -12,14 +12,30 @@ package com.alad.app.core.audio
  * latency was clamped at 8 s, so the delay showed exactly 10 s (8 + 2)
  * on every video whenever the first translation took 8 s or more.
  *
+ * FIX45: the margin / floor / ceiling are no longer hard-coded. They
+ * start at the old defaults (2 s / 3 s / 20 s) and can be changed from
+ * Settings (SettingsScreen "Độ trễ tự động") while the session is
+ * running — [updateConfig] applies them live, and the next sample uses
+ * them. The EMA formula and the 500 ms deadband are UNCHANGED.
+ *
  * Pure Kotlin, no Android dependencies, unit-testable.
  */
 class LatencyEma(
-    private val marginMs: Long = 2000L,
-    private val minDelayMs: Long = 3000L,
-    private val maxDelayMs: Long = 20000L
+    var marginMs: Long = 2000L,
+    var minDelayMs: Long = 3000L,
+    var maxDelayMs: Long = 20000L
 ) {
     private var emaMs: Long? = null
+
+    /** FIX45: apply new margin / floor / ceiling live (from Settings). */
+    fun updateConfig(marginMs: Long, minDelayMs: Long, maxDelayMs: Long) {
+        this.marginMs = marginMs.coerceIn(0L, 5000L)
+        this.minDelayMs = minDelayMs.coerceIn(1000L, 10000L)
+        this.maxDelayMs = maxDelayMs.coerceIn(5000L, 30000L)
+        if (this.maxDelayMs <= this.minDelayMs) {
+            this.maxDelayMs = this.minDelayMs + 1000L
+        }
+    }
 
     /** Seed the estimate (the first translation's latency). */
     fun seed(latencyMs: Long) {

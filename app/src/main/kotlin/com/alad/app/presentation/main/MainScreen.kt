@@ -76,6 +76,11 @@ fun MainScreen(
     val wholeSentence by viewModel.wholeSentence.collectAsState()
     val spectralMusicFilter by viewModel.spectralMusicFilter.collectAsState()
     val catchUpSpeed by viewModel.catchUpSpeed.collectAsState()
+    // FIX45: model name + delay-sample counters (HUD diagnostics).
+    val liveModelName by viewModel.liveModelName.collectAsState()
+    val delaySamplesAccepted60s by viewModel.delaySamplesAccepted60s.collectAsState()
+    val delaySamplesDropped by viewModel.delaySamplesDropped.collectAsState()
+    val estimatedDubbingDelayMs by viewModel.estimatedDubbingDelayMs.collectAsState()
 
     val dubbingVol by viewModel.dubbingVolume.collectAsState()
     val isDubbingMuted by viewModel.isDubbingMuted.collectAsState()
@@ -529,6 +534,31 @@ fun MainScreen(
                     statusText = statusText,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                // FIX45: diagnostics under the status badge — the Live
+                // model actually running, the current auto delay, and
+                // the delay-sample counters. "Mẫu trễ 60 s" = latency
+                // samples that moved the delay in the last 60 s; "mẫu bị
+                // bỏ" = samples skipped since session start (stale burst,
+                // sentence outside 1–20 s, below the 500 ms deadband).
+                // Shown only while dubbing, so the idle screen stays clean.
+                if (isConnected) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (liveModelName.isNotEmpty()) {
+                            Text(
+                                text = "Model: $liveModelName",
+                                color = TextSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
+                        Text(
+                            text = "Trễ hiện tại: ${"%.1f".format(estimatedDubbingDelayMs / 1000f)} s  •  Mẫu trễ 60 s: $delaySamplesAccepted60s  •  Mẫu bị bỏ: $delaySamplesDropped",
+                            color = TextSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
 
                 // 2. Animated Audio Waveform
                 AnimatedWaveform(

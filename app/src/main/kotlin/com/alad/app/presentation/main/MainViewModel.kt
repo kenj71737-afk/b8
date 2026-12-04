@@ -24,6 +24,11 @@ class MainViewModel(private val repository: UserPreferencesRepository) : ViewMod
     val audioAmplitude: StateFlow<Float> = DubbingSessionRepository.audioAmplitude
     val catchUpSpeed: StateFlow<Float> = DubbingSessionRepository.catchUpSpeed
     val statusMessage: StateFlow<String> = DubbingSessionRepository.connectionStatus
+    // FIX45: running model name + delay-sample counters for the HUD.
+    val liveModelName: StateFlow<String> = DubbingSessionRepository.liveModelName
+    val delaySamplesAccepted60s: StateFlow<Int> = DubbingSessionRepository.delaySamplesAccepted60s
+    val delaySamplesDropped: StateFlow<Int> = DubbingSessionRepository.delaySamplesDropped
+    val estimatedDubbingDelayMs: StateFlow<Int> = DubbingSessionRepository.estimatedDubbingDelayMs
     val liveSubtitleText: StateFlow<String> = DubbingSessionRepository.liveSubtitleText
     val liveSourceSubtitleText: StateFlow<String> = DubbingSessionRepository.liveSourceSubtitleText
 

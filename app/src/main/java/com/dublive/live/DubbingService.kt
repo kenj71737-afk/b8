@@ -877,8 +877,15 @@ class DubbingService : Service() {
             return
         }
 
+        // v1.0.26 — in forced-Groq mode the session runs on Groq alone,
+        // so a Gemini key is NOT required to start: Gemini is only used
+        // to READ the translation (Gemini TTS in VoicePlayer, which
+        // falls back to Android TTS when no Gemini key is present).
+        // Without this, forcing Groq with no Gemini key would stop the
+        // service here with "need_key_first".
+        val forceGroq = Prefs.forceGroqEnabled(this)
         val keys = Prefs.geminiKeys(this)
-        if (keys.isEmpty()) {
+        if (keys.isEmpty() && !forceGroq) {
             broadcast(TYPE_ERROR, message = getString(R.string.need_key_first))
             broadcast(TYPE_STATE, state = STATE_STOPPED)
             stopForegroundSafely()
@@ -1012,7 +1019,11 @@ class DubbingService : Service() {
             tracker = null
         }
         try {
-            groq = GroqFallback(Prefs.groqKey(this), keys[0], Prefs.sourceLang(this))
+            // v1.0.26 — keys.firstOrNull(): in forced-Groq mode there may
+            // be no Gemini key at all (keys[0] would crash); GroqFallback
+            // already treats an empty Gemini key as "no Gemini text
+            // fallback", and VoicePlayer falls back to Android TTS.
+            groq = GroqFallback(Prefs.groqKey(this), keys.firstOrNull().orEmpty(), Prefs.sourceLang(this))
         } catch (e: Exception) {
             Log.e(TAG, "GroqFallback failed", e)
             groq = null
@@ -1094,11 +1105,32 @@ class DubbingService : Service() {
                 broadcast(TYPE_ERROR, message = "Không thu được tiếng: ${e.message}")
             }
         }
-        try {
-            connectLive()
-        } catch (e: Exception) {
-            Log.e(TAG, "connectLive failed", e)
-            switchToGroq("Gemini Live lỗi kết nối (${e.message}), chuyển sang dự phòng Groq")
+        // v1.0.26 — forced Groq: skip Gemini Live entirely and go
+        // straight to the Groq pipeline. switchToGroq sets useGroqOnly,
+        // and every path back to Live (watchdog silence/no-output/key
+        // rotation, handleLiveError, reconnectLive, scheduleReconnect)
+        // is already guarded by useGroqOnly, so Live can never come
+        // back mid-session. When the toggle is off, behaviour is
+        // exactly v1.0.25: Gemini Live first, Groq as fallback.
+        if (forceGroq) {
+            switchToGroq("Ép dùng Groq theo Cài đặt")
+            if (Prefs.groqKey(this).isNotEmpty()) {
+                // switchToGroq already set the error status when the
+                // Groq key is missing — do not overwrite it here.
+                if (Prefs.geminiKeys(this).isEmpty()) {
+                    setStatus("Đang dùng Groq (ép theo Cài đặt) — chưa có key Gemini nên giọng đọc dùng giọng máy")
+                    Log.w(TAG, "Force Groq without Gemini key: Gemini TTS unavailable, Android TTS fallback")
+                } else {
+                    setStatus("Đang dùng Groq (ép theo Cài đặt)")
+                }
+            }
+        } else {
+            try {
+                connectLive()
+            } catch (e: Exception) {
+                Log.e(TAG, "connectLive failed", e)
+                switchToGroq("Gemini Live lỗi kết nối (${e.message}), chuyển sang dự phòng Groq")
+            }
         }
         broadcast(TYPE_STATE, state = STATE_RUNNING)
         // v1.0.5: do NOT duck the original audio here, and do NOT duck
@@ -1144,6 +1176,14 @@ class DubbingService : Service() {
     }
 
     private fun connectLive() {
+        // v1.0.26 — belt and braces: forced-Groq mode must never open a
+        // Live socket, even if a future caller reaches here (the start
+        // branch already skips connectLive, and reconnectLive /
+        // handleLiveError / watchdog are all guarded by useGroqOnly).
+        if (Prefs.forceGroqEnabled(this)) {
+            Log.w(TAG, "connectLive blocked: force Groq is ON")
+            return
+        }
         val keys = Prefs.geminiKeys(this)
         if (keys.isEmpty()) return
         val key = keys[keyIndex % keys.size]

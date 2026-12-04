@@ -50,6 +50,8 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var vadThresholdLabel: TextView
     /** v1.0.8 — spectral gate toggle (default ON). */
     private lateinit var spectralGateCheck: CheckBox
+    /** v1.0.26 — force Groq, Gemini only for TTS reading. */
+    private lateinit var forceGroqCheck: CheckBox
     private lateinit var testKeyResult: TextView
 
     private val http = OkHttpClient.Builder()
@@ -77,6 +79,7 @@ class SettingsActivity : AppCompatActivity() {
         vadThresholdSeek = findViewById(R.id.vadThresholdSeek)
         vadThresholdLabel = findViewById(R.id.vadThresholdLabel)
         spectralGateCheck = findViewById(R.id.spectralGateCheck)
+        forceGroqCheck = findViewById(R.id.forceGroqCheck)
         testKeyResult = findViewById(R.id.testKeyResult)
 
         val prefs = Prefs.prefs(this)
@@ -200,6 +203,11 @@ class SettingsActivity : AppCompatActivity() {
         // watchdog picks it up live, like the threshold.
         spectralGateCheck.isChecked = Prefs.spectralGateEnabled(this)
 
+        // v1.0.26 — force Groq toggle (default OFF). Saved below; read
+        // once when a session starts (needs a full stop/start to take
+        // effect, like the keys).
+        forceGroqCheck.isChecked = Prefs.forceGroqEnabled(this)
+
         findViewById<Button>(R.id.testKeyButton).setOnClickListener { testKey() }
         findViewById<Button>(R.id.saveButton).setOnClickListener { save() }
     }
@@ -220,6 +228,7 @@ class SettingsActivity : AppCompatActivity() {
             .putInt(Prefs.KEY_DUB_VOLUME, dubVolumeSeek.progress.coerceIn(0, 100))
             .putInt(Prefs.KEY_VAD_THRESHOLD, (vadThresholdSeek.progress + 250).coerceIn(250, 900))
             .putBoolean(Prefs.KEY_SPECTRAL_GATE, spectralGateCheck.isChecked)
+            .putBoolean(Prefs.KEY_FORCE_GROQ, forceGroqCheck.isChecked)
             .apply()
         Toast.makeText(this, R.string.settings_saved, Toast.LENGTH_SHORT).show()
         finish()

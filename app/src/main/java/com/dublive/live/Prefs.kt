@@ -25,6 +25,8 @@ object Prefs {
     const val KEY_VAD_THRESHOLD = "vad_threshold"
     /** v1.0.8 — spectral gate toggle (default ON). */
     const val KEY_SPECTRAL_GATE = "spectral_gate"
+    /** v1.0.26 — force Groq translation, Gemini only for TTS reading. */
+    const val KEY_FORCE_GROQ = "force_groq"
     const val KEY_SHARE_TIP_SHOWN = "share_tip_shown"
 
     /** Display name to Gemini Live voice name. */
@@ -143,6 +145,15 @@ object Prefs {
     /** v1.0.8 — spectral gate on/off (Settings, default ON). */
     fun spectralGateEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_SPECTRAL_GATE, true)
+
+    /** v1.0.26 — force Groq (Settings, default OFF): skip Gemini Live
+     * entirely, translate with Groq; Gemini is only used to READ the
+     * translated text (Gemini TTS). Without this the user had to type a
+     * WRONG Gemini key to force the Groq fallback — which also broke
+     * Gemini TTS, so the voice fell back to the phone's Android TTS and
+     * read in the wrong language. */
+    fun forceGroqEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_FORCE_GROQ, false)
 
     /** True once the "pick whole screen, not a single app" tip was shown. */
     fun shareTipShown(context: Context): Boolean =

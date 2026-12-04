@@ -53,6 +53,11 @@ class AudioDubbingForegroundService : Service() {
 
         const val ACTION_START = "ACTION_START"
         const val ACTION_STOP = "ACTION_STOP"
+        // FIX46: the user granted BLUETOOTH_CONNECT (e.g. in Settings)
+        // while dubbing. getDevices() can now see Bluetooth A2DP, so
+        // re-pin the running tracks — a permission change fires no
+        // audio-device callback, so nothing else would retry the pin.
+        const val ACTION_REAPPLY_ROUTING = "ACTION_REAPPLY_ROUTING"
         // FIX18: the browser video was seeked to a new scene. The service
         // drops everything that belongs to the old position.
         const val ACTION_RESYNC = "ACTION_RESYNC"
@@ -139,6 +144,10 @@ class AudioDubbingForegroundService : Service() {
                 stopDubbing()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
+            }
+            ACTION_REAPPLY_ROUTING -> {
+                audioPlayerManager?.reapplyHeadphoneRouting()
+                backgroundAudioPlayer?.reapplyHeadphoneRouting()
             }
             ACTION_RESYNC -> {
                 // FIX18: the browser video jumped to a new scene (user seek).
@@ -405,6 +414,12 @@ class AudioDubbingForegroundService : Service() {
                 // Initialize AudioPlayerManager if not in SUBTITLE_ONLY mode
                 if (dubbingMode != UserPreferencesRepository.MODE_SUBTITLE_ONLY) {
                     audioPlayerManager = AudioPlayerManager(applicationContext)
+                    // FIX46: surface headphone-routing failures (missing
+                    // Bluetooth permission, pin refused) under the status
+                    // badge instead of failing silently to the speaker.
+                    audioPlayerManager?.onRoutingWarning = { warning ->
+                        DubbingSessionRepository.setRoutingWarning(warning)
+                    }
                     // FIX29: alarm mode mutes the other app (STREAM_MUSIC
                     // -> 0) and moves the dub onto the alarm stream.
                     audioPlayerManager?.start(useAlarmStream = alarmMode)
@@ -424,6 +439,9 @@ class AudioDubbingForegroundService : Service() {
                         // background is delayed to match the picture, so
                         // the music and effects stay in sync with it.
                         backgroundAudioPlayer = BackgroundAudioPlayer(applicationContext)
+                        backgroundAudioPlayer?.onRoutingWarning = { warning ->
+                            DubbingSessionRepository.setRoutingWarning(warning)
+                        }
                         backgroundAudioPlayer?.onPassthroughChanged = { passthrough ->
                             DubbingSessionRepository.setConnectionStatus(
                                 if (passthrough) "Phim này tiếng mono — không lọc được giọng gốc, đang phát nguyên tiếng phim"
@@ -1032,6 +1050,9 @@ class AudioDubbingForegroundService : Service() {
                     // matched from here on).
                     backgroundAudioPlayer?.stop()
                     backgroundAudioPlayer = BackgroundAudioPlayer(applicationContext)
+                    backgroundAudioPlayer?.onRoutingWarning = { warning ->
+                        DubbingSessionRepository.setRoutingWarning(warning)
+                    }
                     backgroundAudioPlayer?.onPassthroughChanged = { passthrough ->
                         DubbingSessionRepository.setConnectionStatus(
                             if (passthrough) "Phim này tiếng mono — không lọc được giọng gốc, đang phát nguyên tiếng phim"

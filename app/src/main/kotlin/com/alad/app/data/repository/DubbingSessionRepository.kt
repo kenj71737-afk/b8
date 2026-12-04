@@ -108,6 +108,17 @@ object DubbingSessionRepository {
     private val _connectionStatus = MutableStateFlow("Disconnected")
     val connectionStatus: StateFlow<String> = _connectionStatus.asStateFlow()
 
+    // FIX46: headphone-routing warning shown under the status badge
+    // (null = routing is fine, or no earphones so the speaker is
+    // expected). Set by the audio players via the service; cleared
+    // when the session ends.
+    private val _routingWarning = MutableStateFlow<String?>(null)
+    val routingWarning: StateFlow<String?> = _routingWarning.asStateFlow()
+
+    fun setRoutingWarning(warning: String?) {
+        _routingWarning.value = warning
+    }
+
     // Live translated subtitle text
     private val _liveSubtitleText = MutableStateFlow("")
     val liveSubtitleText: StateFlow<String> = _liveSubtitleText.asStateFlow()
@@ -157,6 +168,7 @@ object DubbingSessionRepository {
             _audioAmplitude.value = 0f
             _catchUpSpeed.value = 0f
             _connectionStatus.value = "Disconnected"
+            _routingWarning.value = null
             clearSubtitle()
         }
     }
@@ -309,6 +321,7 @@ object DubbingSessionRepository {
         _isDubbingRunning.value = false
         _audioAmplitude.value = 0f
         _connectionStatus.value = "Disconnected"
+        _routingWarning.value = null
         _estimatedDubbingDelayMs.value = 5000
         _selectedMediaDelayMs.value = 5000
         _autoSyncEnabled.value = true

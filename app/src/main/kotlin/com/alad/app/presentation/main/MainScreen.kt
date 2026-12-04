@@ -81,6 +81,8 @@ fun MainScreen(
     val delaySamplesAccepted60s by viewModel.delaySamplesAccepted60s.collectAsState()
     val delaySamplesDropped by viewModel.delaySamplesDropped.collectAsState()
     val estimatedDubbingDelayMs by viewModel.estimatedDubbingDelayMs.collectAsState()
+    // FIX46: headphone-routing warning (null = routing fine).
+    val routingWarning by viewModel.routingWarning.collectAsState()
 
     val dubbingVol by viewModel.dubbingVolume.collectAsState()
     val isDubbingMuted by viewModel.isDubbingMuted.collectAsState()
@@ -557,6 +559,17 @@ fun MainScreen(
                             color = TextSecondary,
                             fontSize = 12.sp
                         )
+                        // FIX46: headphone-routing warning — the dub /
+                        // background could not be pinned to earphones
+                        // (e.g. Bluetooth permission missing), so it is
+                        // playing out of the phone speaker.
+                        if (routingWarning != null) {
+                            Text(
+                                text = routingWarning!!,
+                                color = MaterialTheme.colorScheme.error,
+                                fontSize = 12.sp
+                            )
+                        }
                     }
                 }
 

@@ -1,5 +1,8 @@
 package com.alad.app.core.audio
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -8,6 +11,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.core.content.ContextCompat
 
 /**
  * FIX44 — route the alarm-stream tracks (dub voice + delayed background)
@@ -24,6 +28,16 @@ import android.util.Log
  * Re-apply on every track rebuild (switchToAlarmStream) and on device
  * changes via [registerCallback], so plugging/unplugging earphones
  * mid-session takes effect without restarting the dub.
+ *
+ * FIX46 — the FIX44 pin never saw wireless earphones: from Android 12
+ * (API 31) [AudioManager.getDevices] hides Bluetooth devices unless
+ * the app holds BLUETOOTH_CONNECT, and the app never declared or
+ * requested that permission, so [findHeadphones] returned null and
+ * [routeTrack] failed silently (both callers ignored the Boolean).
+ * [routeTrackDetailed] now returns WHY routing failed so the UI can
+ * tell "Bluetooth permission missing" apart from "no earphones" and
+ * from a real pin failure, and [findHeadphones] logs the output
+ * device types it actually saw when it finds nothing.
  */
 object HeadphoneRouter {
     private const val TAG = "HeadphoneRouter"
@@ -37,6 +51,59 @@ object HeadphoneRouter {
         AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
     )
 
+    /** Why a track ended up (not) pinned to earphones. */
+    enum class RoutingOutcome {
+        /** Track pinned to the earphones found. */
+        PINNED,
+        /** No earphone-type device is connected; speaker is expected. */
+        NO_EARPHONES,
+        /** A Bluetooth A2DP output is on but BLUETOOTH_CONNECT is not
+         *  granted, so getDevices() hides it and no pin is possible. */
+        NO_BLUETOOTH_PERMISSION,
+        /** An earphone was found but setPreferredDevice failed (or the
+         *  API is unavailable below API 31). */
+        PIN_FAILED
+    }
+
+    /** True when the app may see Bluetooth devices in getDevices(). */
+    fun hasBluetoothPermission(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        return ContextCompat.checkSelfPermission(
+            context, Manifest.permission.BLUETOOTH_CONNECT
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    /**
+     * Best-effort check whether a Bluetooth A2DP output is currently
+     * on. Uses the deprecated [AudioManager.isBluetoothA2dpOn] on
+     * purpose: it needs no permission (unlike getDevices() /
+     * BluetoothAdapter queries, which hide Bluetooth without
+     * BLUETOOTH_CONNECT), so it is the only signal available while
+     * the permission is missing. May be stale on some ROMs — treat
+     * it as a hint, never as proof.
+     */
+    @Suppress("DEPRECATION")
+    fun isBluetoothA2dpOn(audioManager: AudioManager): Boolean {
+        return try {
+            audioManager.isBluetoothA2dpOn
+        } catch (e: Exception) {
+            Log.w(TAG, "isBluetoothA2dpOn failed", e)
+            false
+        }
+    }
+
+    private fun typeName(type: Int): String = when (type) {
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "SPEAKER"
+        AudioDeviceInfo.TYPE_WIRED_HEADSET -> "WIRED_HEADSET"
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "WIRED_HEADPHONES"
+        AudioDeviceInfo.TYPE_USB_HEADSET -> "USB_HEADSET"
+        AudioDeviceInfo.TYPE_USB_DEVICE -> "USB_DEVICE"
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "BLUETOOTH_A2DP"
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "BLUETOOTH_SCO"
+        AudioDeviceInfo.TYPE_HDMI -> "HDMI"
+        else -> "type=$type"
+    }
+
     /** First connected earphone-type output device, or null. */
     fun findHeadphones(audioManager: AudioManager): AudioDeviceInfo? {
         val devices = try {
@@ -49,26 +116,57 @@ object HeadphoneRouter {
             val found = devices.firstOrNull { it.type == type }
             if (found != null) return found
         }
+        // FIX46: log what the system actually returned, so "no
+        // earphones" can be told apart from "Bluetooth hidden by a
+        // missing BLUETOOTH_CONNECT permission" in the log.
+        Log.i(
+            TAG,
+            "No earphones found; outputs: " +
+                devices.joinToString(", ") { "${typeName(it.type)}(${it.productName})" }
+        )
         return null
     }
 
     /**
-     * Pin [track] to the connected earphones, if any (API 31+). Returns
-     * true when the track was pinned; false when there are no earphones,
-     * the API is unavailable, or the pin failed (the track then plays on
-     * the system default route, unchanged behaviour).
+     * Pin [track] to the connected earphones, if any (API 31+).
+     * Returns [RoutingOutcome.PINNED] when the track was pinned and
+     * the reason otherwise — never fail silently.
      */
-    fun routeTrack(track: AudioTrack?, audioManager: AudioManager): Boolean {
-        if (track == null) return false
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
-        val device = findHeadphones(audioManager) ?: return false
+    fun routeTrackDetailed(
+        track: AudioTrack?,
+        audioManager: AudioManager,
+        context: Context
+    ): RoutingOutcome {
+        if (track == null) return RoutingOutcome.PIN_FAILED
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            Log.w(TAG, "setPreferredDevice needs API 31+")
+            return RoutingOutcome.PIN_FAILED
+        }
+        val device = findHeadphones(audioManager)
+        if (device == null) {
+            // FIX46: no earphone-type device visible. If Bluetooth
+            // A2DP is on but the permission is missing, the wireless
+            // earphones are connected yet hidden from getDevices().
+            return if (!hasBluetoothPermission(context) &&
+                isBluetoothA2dpOn(audioManager)
+            ) {
+                Log.w(
+                    TAG,
+                    "Bluetooth A2DP is on but BLUETOOTH_CONNECT is not " +
+                        "granted — wireless earphones are hidden from getDevices()"
+                )
+                RoutingOutcome.NO_BLUETOOTH_PERMISSION
+            } else {
+                RoutingOutcome.NO_EARPHONES
+            }
+        }
         return try {
             val ok = track.setPreferredDevice(device)
             Log.i(TAG, "Routed track to ${device.productName} (type=${device.type}): $ok")
-            ok
+            if (ok) RoutingOutcome.PINNED else RoutingOutcome.PIN_FAILED
         } catch (e: Exception) {
             Log.w(TAG, "setPreferredDevice failed", e)
-            false
+            RoutingOutcome.PIN_FAILED
         }
     }
 

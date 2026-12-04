@@ -28,6 +28,8 @@ class MainViewModel(private val repository: UserPreferencesRepository) : ViewMod
     val liveModelName: StateFlow<String> = DubbingSessionRepository.liveModelName
     val delaySamplesAccepted60s: StateFlow<Int> = DubbingSessionRepository.delaySamplesAccepted60s
     val delaySamplesDropped: StateFlow<Int> = DubbingSessionRepository.delaySamplesDropped
+    // FIX46: headphone-routing warning (null = routing fine).
+    val routingWarning: StateFlow<String?> = DubbingSessionRepository.routingWarning
     val estimatedDubbingDelayMs: StateFlow<Int> = DubbingSessionRepository.estimatedDubbingDelayMs
     val liveSubtitleText: StateFlow<String> = DubbingSessionRepository.liveSubtitleText
     val liveSourceSubtitleText: StateFlow<String> = DubbingSessionRepository.liveSourceSubtitleText

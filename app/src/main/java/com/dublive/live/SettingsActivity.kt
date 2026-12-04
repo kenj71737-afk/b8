@@ -387,7 +387,7 @@ class SettingsActivity : AppCompatActivity() {
 
     /**
      * v1.0.3: tests the models in the same order the service tries them —
-     * gemini-3.5-live-translate-preview first (the model ALDA uses with
+     * gemini-4-live-translate first (the model ALDA uses with
      * this key), then the two native-audio fallbacks. Each attempt opens
      * a real Live WebSocket and waits for setupComplete (max 10 s), and
      * reports exactly which model failed with what error. v1.0.2 only

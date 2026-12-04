@@ -86,6 +86,19 @@ class GeminiLiveClient(
     companion object {
         private const val TAG = "DubLive-Gemini"
         /**
+         * v1.0.32 — primary Live model is now "gemini-4-live-translate"
+         * (successor of the 3.5 translate model; Google 02/12: first
+         * translation 3.20 s -> 1.83 s, S2S AutoMQM 0.54 -> 0.64, auto
+         * echo reduction). Verified 04/12 via list-models on this key:
+         * the exact string exists, supports bidiGenerateContent, no
+         * version suffix. A real Live session was NOT testable from the
+         * VM (Live needs the key in `?key=`; the credential only swaps
+         * into the header) — same limit as ALDA FIX45; the app reports
+         * the model name + error on connect failure. Rollback to
+         * "gemini-3.5-live-translate-preview" (still listed) is one line:
+         * TRANSLATE_MODEL above. The two native-audio fallbacks below
+         * are unchanged.
+         *
          * v1.0.3: the model that PROVABLY works with this user's key is
          * "gemini-3.5-live-translate-preview" — the speech-to-speech
          * translation model ALDA FIX43 and the web-dub script v1.9.1 use
@@ -101,7 +114,7 @@ class GeminiLiveClient(
          * native-audio-latest key 1 -> key 2 -> native-audio-preview
          * key 1 -> key 2. Each failure names the model in the status line.
          */
-        const val TRANSLATE_MODEL = "gemini-3.5-live-translate-preview"
+        const val TRANSLATE_MODEL = "gemini-4-live-translate"
         const val DEFAULT_MODEL = TRANSLATE_MODEL
         const val NATIVE_MODEL = "gemini-2.5-flash-native-audio-latest"
         const val NATIVE_FALLBACK_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025"
@@ -110,9 +123,9 @@ class GeminiLiveClient(
         /** True for the speech-to-speech translation model. */
         fun isTranslateModel(model: String) = model == TRANSLATE_MODEL
 
-        /** Short label for status lines, e.g. "3.5-translate". */
+        /** Short label for status lines, e.g. "4-translate". */
         fun shortModelName(model: String) = when (model) {
-            TRANSLATE_MODEL -> "3.5-translate"
+            TRANSLATE_MODEL -> "4-translate"
             NATIVE_MODEL -> "2.5-native"
             NATIVE_FALLBACK_MODEL -> "2.5-native-preview"
             else -> model

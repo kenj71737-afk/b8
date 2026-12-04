@@ -66,6 +66,12 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var ttsPitchSeek: SeekBar
     private lateinit var ttsPitchLabel: TextView
     private var ttsVoiceNames = listOf<String>()
+    /** v1.0.31 — dub sentence length (Live prompt) + stretch
+     * ceiling. The row order parallels the value lists below. */
+    private lateinit var dubLengthSpinner: Spinner
+    private lateinit var stretchCapSpinner: Spinner
+    private val dubLengthValues = listOf(0.75f, 0.85f, 1.0f)
+    private val stretchCapValues = listOf(1.35f, 1.20f)
     private lateinit var testKeyResult: TextView
 
     private val http = OkHttpClient.Builder()
@@ -99,6 +105,8 @@ class SettingsActivity : AppCompatActivity() {
         ttsRateLabel = findViewById(R.id.ttsRateLabel)
         ttsPitchSeek = findViewById(R.id.ttsPitchSeek)
         ttsPitchLabel = findViewById(R.id.ttsPitchLabel)
+        dubLengthSpinner = findViewById(R.id.dubLengthSpinner)
+        stretchCapSpinner = findViewById(R.id.stretchCapSpinner)
         testKeyResult = findViewById(R.id.testKeyResult)
 
         val prefs = Prefs.prefs(this)
@@ -227,6 +235,34 @@ class SettingsActivity : AppCompatActivity() {
         // effect, like the keys).
         forceGroqCheck.isChecked = Prefs.forceGroqEnabled(this)
 
+        // v1.0.31 — dub sentence length vs the original (Live setup
+        // prompt only, default Vừa ~0.85x) and the stretch ceiling
+        // (default 1.35x, may be lowered to 1.20x). Both are saved
+        // below and apply at the next session start.
+        dubLengthSpinner.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_item,
+            listOf(
+                getString(R.string.settings_dub_length_short),
+                getString(R.string.settings_dub_length_medium),
+                getString(R.string.settings_dub_length_long)
+            )
+        ).apply { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        dubLengthSpinner.setSelection(
+            when (Prefs.dubLengthRatio(this)) {
+                0.75 -> 0
+                1.0 -> 2
+                else -> 1
+            }
+        )
+        stretchCapSpinner.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_item,
+            listOf(
+                getString(R.string.settings_stretch_cap_135),
+                getString(R.string.settings_stretch_cap_120)
+            )
+        ).apply { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        stretchCapSpinner.setSelection(if (Prefs.stretchCap(this) == 1.20) 1 else 0)
+
         // v1.0.29 — device-voice picker: "Tự động" first, then the
         // phone's Vietnamese Google voices (best first). The list
         // comes from a throwaway TTS instance (init is async, up
@@ -334,6 +370,16 @@ class SettingsActivity : AppCompatActivity() {
             )
             .putFloat(Prefs.KEY_TTS_RATE, rateFromProgress(ttsRateSeek.progress))
             .putFloat(Prefs.KEY_TTS_PITCH, rateFromProgress(ttsPitchSeek.progress))
+            // v1.0.31 — dub sentence length (Live prompt) + stretch
+            // ceiling. Both apply at the next session start.
+            .putFloat(
+                Prefs.KEY_DUB_LENGTH,
+                dubLengthValues.getOrElse(dubLengthSpinner.selectedItemPosition) { 0.85f }
+            )
+            .putFloat(
+                Prefs.KEY_STRETCH_CAP,
+                stretchCapValues.getOrElse(stretchCapSpinner.selectedItemPosition) { 1.35f }
+            )
             .apply()
         Toast.makeText(this, R.string.settings_saved, Toast.LENGTH_SHORT).show()
         finish()

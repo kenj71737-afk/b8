@@ -29,6 +29,15 @@
     <string name="settings_tts_voice_none">Không liệt kê được giọng trên máy này — giữ Tự động.</string>
     <string name="settings_tts_rate">Tốc độ đọc giọng máy (0,50× – 2,00×)</string>
     <string name="settings_tts_pitch">Cao độ giọng máy (0,50 – 2,00)</string>
+    <string name="settings_dub_length">Độ dài câu lồng so với gốc</string>
+    <string name="settings_dub_length_hint">Chỉ áp dụng cho đường Gemini Live (không ảnh hưởng chế độ ép Groq — ở đó giọng đọc theo câu dịch Groq, không qua prompt Live). Ngắn = câu lồng chỉ dài khoảng 3/4 câu gốc (như cũ); Vừa = khoảng 85%; Dài = khoảng bằng câu gốc. Câu càng dài, giọng càng có thể nói chưa xong khi nhân vật đã ngừng mở miệng — xem chỉ số “lệch hình” trên diagnostics, nếu lệch tăng thì hạ về Ngắn. Đổi mức có tác dụng khi bắt đầu lồng tiếng lần sau.</string>
+    <string name="settings_dub_length_short">Ngắn ~0,75× (như cũ)</string>
+    <string name="settings_dub_length_medium">Vừa ~0,85× (mặc định)</string>
+    <string name="settings_dub_length_long">Dài ~1,0×</string>
+    <string name="settings_stretch_cap">Trần stretch giọng lồng (bắt kịp khi trễ)</string>
+    <string name="settings_stretch_cap_hint">Tốc độ tối đa giọng lồng được tăng để bắt kịp hình. 1,35× là mặc định (đã chốt); hạ xuống 1,20× thì giọng ít méo hơn khi bắt kịp nhưng bắt kịp chậm hơn. Đổi trần có tác dụng khi bắt đầu lồng tiếng lần sau; trần đang dùng hiện trên HUD (“tốc độ … (trần 1,20×)”).</string>
+    <string name="settings_stretch_cap_135">1,35× (mặc định)</string>
+    <string name="settings_stretch_cap_120">1,20× (ít méo hơn)</string>
     <string name="settings_max_delay">Trễ hình tối đa (giây)</string>
     <string name="settings_base_delay">Trễ hình cơ bản (giây) — trễ ban đầu khi bắt đầu lồng tiếng</string>
     <string name="delay_minus">Trễ −1s</string>

@@ -156,7 +156,12 @@ class VoicePlayer(
      * voice is visible instead of reading in the wrong language
      * silently.
      */
-    private val onTtsVoiceReady: (Boolean, String) -> Unit = { _, _ -> }
+    private val onTtsVoiceReady: (Boolean, String) -> Unit = { _, _ -> },
+    /** v1.0.31 — user-settable stretch ceiling (Settings, default
+     * 1.35x, may be lowered to 1.20x). [setPlaybackSpeed] clamps
+     * to this, so a lowered ceiling is enforced even if the
+     * tracker asks for more. */
+    private val stretchCap: Double = 1.35
 ) {
     companion object {
         private const val TAG = "DubLive-Voice"
@@ -330,12 +335,29 @@ class VoicePlayer(
      * 700 ms drops 3.1% and the 1.5x sync stays <500 ms, while
      * 1000 ms breaks the 1.5x sync (511 ms). Only the dub voice
      * gets 700 ms — the background player's queue keeps 500 ms.
+     * v1.0.31 — staleMs 1100 (stutter cause #2): on 4G a chunk
+     * arriving 700–1100 ms late was dropped and the tail of the
+     * sentence was cut. 1100 ms is the middle of the audit's
+     * 1000–1200 ms range; the old sim warning (1000 ms breaks
+     * 1.5x sync) is bounded by the 1.35x stretch + the D
+     * adaptation, and the visible symptom (cut tails) was worse
+     * than the sim's 11 ms overshoot. The jitter buffer (30 ms)
+     * re-times chunks inside a burst so the extra 400 ms is
+     * rarely spent.
      */
-    private val holdQueue = DelayedAudioQueue(staleMs = 700L)
+    private val holdQueue = DelayedAudioQueue(staleMs = 1100L, jitterBufferMs = 30L)
     /** v1.0.21 (21d) — dubbed-voice chunks dropped by the hold
-     * queue (overdue >700 ms, or evicted past the cap) this
-     * session, for the diagnostics HUD. */
+     * queue (overdue >1100 ms since v1.0.31, or evicted past the
+     * cap) this session, for the diagnostics HUD. */
     val droppedChunks: Int get() = holdQueue.droppedBlocks
+    /** v1.0.31 — AudioTrack underruns this session (the track
+     * starved: the player loop had nothing to write). Sampled
+     * every 20th chunk in the player loop; the service shows
+     * the count on the main HUD. getUnderrunCount is API 24+,
+     * minSdk 26. */
+    @Volatile var underrunCount = 0
+        private set
+    private var lastUnderrunSeen = 0
     @Volatile private var currentHoldMs = 0L
     private var audioTrack: AudioTrack? = null
     /**
@@ -820,10 +842,18 @@ class VoicePlayer(
             // — cap 250 ms, never below the framework minimum.
             // At minBuf 16 KB the buffer stays 16 KB (341 ms, the
             // framework floor); at 4 KB it is 8 KB (170 ms).
+            // v1.0.31 — buffer ~500 ms (stutter cause #4): the
+            // 170–341 ms buffer starved on 4G jitter (Live chunks
+            // arrive in bursts). Floor is now 24 KB = 500 ms at
+            // 24 kHz mono 16-bit (48 bytes/ms), still capped by
+            // the framework minimum when that is larger. The
+            // extra ~160–330 ms of queue depth is absorbed by
+            // the D adaptation (the track level is measured, not
+            // assumed).
             val bufBytes = if (minBuf > 0) {
-                maxOf(minBuf, minOf(minBuf * 2, 12000))
+                maxOf(minBuf, 24000)
             } else {
-                4096
+                24000
             }
             // v1.0.19 — remember the floor for the diagnostics/log:
             // the device's minBuf is the honest pipeline floor.
@@ -832,12 +862,27 @@ class VoicePlayer(
             Log.i(TAG, "AudioTrack minBuf=%d B (%d ms) buf=%d B (%d ms)"
                 .format(minBufferBytes, minBufferBytes / 48,
                     bufferBytes, bufferBytes / 48))
-            AudioTrack.Builder()
+            // v1.0.31 — PERFORMANCE_MODE_LOW_LATENCY like the
+            // original-audio track (DelayedBackgroundPlayer): the
+            // dub track never had it, so writes could wait on
+            // the mixer. If the device rejects the mode (some
+            // reject it with a large buffer), fall back to a
+            // plain build — never fail the whole track.
+            val baseBuilder = AudioTrack.Builder()
                 .setAudioAttributes(attrs)
                 .setAudioFormat(format)
                 .setBufferSizeInBytes(bufBytes)
                 .setTransferMode(AudioTrack.MODE_STREAM)
-                .build()
+            try {
+                baseBuilder.setPerformanceMode(
+                    AudioTrack.PERFORMANCE_MODE_LOW_LATENCY
+                ).build()
+            } catch (e: Exception) {
+                Log.w(TAG, "LOW_LATENCY mode rejected, building plain track", e)
+                baseBuilder.setPerformanceMode(
+                    AudioTrack.PERFORMANCE_MODE_NONE
+                ).build()
+            }
         } catch (e: Exception) {
             Log.w(TAG, "AudioTrack creation failed", e)
             null
@@ -1045,6 +1090,17 @@ class VoicePlayer(
                             (aheadMs / speed).toLong() + FALLBACK_HW_MS)
                             .coerceAtLeast(0L)
                         try { onPipelineSample(pipeSample, backlogMs) } catch (_: Exception) { }
+                        // v1.0.31 — underrun counter (stutter
+                        // cause #4): a rising count means the
+                        // track starved even with the bigger
+                        // buffer — the jitter is on the network
+                        // side, not the track side.
+                        val u = try { track?.underrunCount ?: 0 } catch (_: Exception) { 0 }
+                        if (u > lastUnderrunSeen) {
+                            Log.w(TAG, "AudioTrack underrun: %d (was %d)".format(u, lastUnderrunSeen))
+                        }
+                        lastUnderrunSeen = u
+                        underrunCount = u
                     }
                     if (burstStart != null && track != null) {
                         beginPlayMeasurement(burstStart, firstFrame, backlogMs)
@@ -1333,7 +1389,7 @@ class VoicePlayer(
             }
             return
         }
-        pendingSpeed = speed.coerceIn(1.0, 1.35)
+        pendingSpeed = speed.coerceIn(1.0, stretchCap)
     }
 
     /** Current applied stretch speed (1.0 when unsupported). */

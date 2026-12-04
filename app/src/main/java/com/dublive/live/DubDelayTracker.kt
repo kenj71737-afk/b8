@@ -229,8 +229,16 @@ import android.util.Log
 class DubDelayTracker(
     private val maxDelayMs: Long,
     initialDelayMs: Long,
-    private val onDelayChanged: (Long) -> Unit
+    private val onDelayChanged: (Long) -> Unit,
+    /** v1.0.31 — user-settable stretch ceiling (Settings, default
+     * 1.35x, may be lowered to 1.20x). The tracker never asks for
+     * a speed above this, and the ratio floor is clamped to it
+     * as well. */
+    private val stretchCap: Double = 1.35
 ) {
+    /** v1.0.31 — the effective stretch ceiling actually used
+     * everywhere below (never above the 1.35 hard ceiling). */
+    private val effMaxStretch = minOf(MAX_STRETCH_SPEED, stretchCap)
     companion object {
         private const val TAG = "DubDelayTracker"
         /** One measurement slice, ms. */
@@ -428,11 +436,16 @@ class DubDelayTracker(
          * Sim rounds 1–4 (sim1022–sim1025): the 1.25 level cap
          * is BELOW the measured 1.42x ratio, so drift accumulated
          * at 13.6% of burst length; CHASE was measured and
-         * rejected (dense end-p90 3120 vs 1667 shipped). */
+         * rejected (dense end-p90 3120 vs 1667 shipped).
+         * v1.0.31 — gentler valve (stutter cause #2): only
+         * drains when the end-burst is FAR over the threshold
+         * (3000 ms, was 2000 ms) and drains at most 250 ms
+         * (was 500 ms) — on 4G the valve was cutting audible
+         * tails every sentence. */
         const val CATCHUP_GAIN_MS = 5000.0
-        const val VALVE_THRESH_MS = 2000L
+        const val VALVE_THRESH_MS = 3000L
         const val VALVE_KEEP_MS = 1500L
-        const val VALVE_MAX_DROP_MS = 500L
+        const val VALVE_MAX_DROP_MS = 250L
         /** v1.0.22 — tx sub-split (T-a): anchor groups close on
          * a >=300 ms fragment gap (dense dialogue never leaves
          * an 800 ms gap, so groups never closed); the SENTENCE
@@ -1025,6 +1038,10 @@ class DubDelayTracker(
 
     val currentDelayMs: Long get() = delayMs
     val currentHoldMs: Long get() = lastHoldMs
+
+    /** v1.0.31 — session total ms the tail valve trimmed (the
+     * service shows the 60 s rate of this on the main HUD). */
+    val tailValveDroppedMs: Long get() = tailDroppedMs
 
     /** Dub-to-speech ratio (speech ms per dub ms) for advancing the
      * anchor between turn boundaries. Measured per turn from
@@ -2100,11 +2117,12 @@ class DubDelayTracker(
     fun noteLevel(levelMs: Long, capMs: Long, nowMs: Long) {
         if (capMs <= 0L) return
         val frac = levelMs.toDouble() / capMs.toDouble()
-        val wantRaw = if (frac > 0.85) MAX_STRETCH_SPEED
+        val wantRaw = if (frac > 0.85) effMaxStretch
             else if (frac > 0.6) 1.20
             else if (frac > 0.3) 1.10
             else return
-        val want = minOf(wantRaw, STRETCH_LEVEL_CAP)
+        // v1.0.31: also capped by the user-set stretch ceiling.
+        val want = minOf(wantRaw, STRETCH_LEVEL_CAP, effMaxStretch)
         if (want > targetSpeed) {
             targetSpeed = want
             levelRaiseAtMs = nowMs
@@ -2123,8 +2141,8 @@ class DubDelayTracker(
      */
     @Synchronized
     fun noteLateness(lateMs: Long, nowMs: Long) {
-        if (lateMs > LATENESS_STRETCH_MS && targetSpeed < MAX_STRETCH_SPEED) {
-            targetSpeed = MAX_STRETCH_SPEED
+        if (lateMs > LATENESS_STRETCH_MS && targetSpeed < effMaxStretch) {
+            targetSpeed = effMaxStretch
             levelRaiseAtMs = nowMs
         }
     }
@@ -2141,7 +2159,7 @@ class DubDelayTracker(
         lastStretchUpdateMs = nowMs
         val err = lastSyncErrorMs ?: 0L
         val backlog = lastBacklogMs ?: 0L
-        val want = if (err > 2500 || backlog > 4000) MAX_STRETCH_SPEED
+        val want = if (err > 2500 || backlog > 4000) effMaxStretch
             else if (err > 1200 || backlog > 2500) 1.20
             else if (err > 500 || backlog > 1200) 1.10
             else 1.00
@@ -2194,11 +2212,13 @@ class DubDelayTracker(
         ) {
             return 1.0
         }
-        var f = (1.0 / ratio()).coerceIn(1.0, MAX_STRETCH_SPEED)
+        // v1.0.31: the floor is also clamped to the user-set
+        // stretch ceiling.
+        var f = (1.0 / ratio()).coerceIn(1.0, effMaxStretch)
         if (lastCorrectedEndLagMs > 0L) {
             f *= (1.0 + lastCorrectedEndLagMs / CATCHUP_GAIN_MS)
         }
-        return f.coerceIn(1.0, MAX_STRETCH_SPEED)
+        return f.coerceIn(1.0, effMaxStretch)
     }
 
     /**
@@ -3907,6 +3927,11 @@ class DubDelayTracker(
         // nhiêu).
         val speedPart = run {
             val parts = StringBuilder("tốc độ %.2f×".format(targetSpeed))
+            // v1.0.31: show the user-set stretch ceiling when it is
+            // below the 1.35 default (Settings "Trần stretch").
+            if (effMaxStretch < MAX_STRETCH_SPEED) {
+                parts.append(" (trần %.2f×)".format(effMaxStretch))
+            }
             val measured = lastMeasuredSpeed
             if (measured != null) {
                 parts.append(" (thật %.2f×".format(measured))

@@ -342,6 +342,21 @@ class DubbingService : Service() {
     @Volatile private var translateErrorCount: Int = 0
     private var startedAtMs = 0L
     private var lastLiveAttemptAtMs = 0L
+    /** v1.0.31 — confirm-before-reconnect (stutter cause #5):
+     * [lastSpeechSentAtMs] is the last time a speech frame was
+     * handed to the Live socket (onSpeechChunk, or the
+     * pre-connect buffer flushed onto the new socket). The
+     * watchdog only tears a session down on
+     * speech-sent-with-no-answer — or a socket that is actually
+     * disconnected. Silence alone, with nothing sent, is a
+     * quiet scene (music / no dialogue), not a dead socket.
+     * [belowEndSentFrames] counts frames sent to Live below the
+     * VAD END threshold (cause #3: the send is now continuous
+     * inside a turn). [lastSilenceAliveLogAtMs] throttles the
+     * "still alive, waiting" log. */
+    private var lastSpeechSentAtMs = 0L
+    private var lastSilenceAliveLogAtMs = 0L
+    private var belowEndSentFrames = 0
     private var reconnects = 0
     private var useGroqOnly = false
     private var liveConnected = false
@@ -379,7 +394,10 @@ class DubbingService : Service() {
      * starved" (VAD turns flowing but no fed speech / samples).
      */
     private data class VadDiagSample(
-        val nowMs: Long, val turns: Int, val fedMs: Long, val gateRejects: Int
+        val nowMs: Long, val turns: Int, val fedMs: Long, val gateRejects: Int,
+        /** v1.0.31 — frames sent to Live below the END threshold
+         * (the send is now continuous inside a turn, cause #3). */
+        val belowEnd: Int
     )
     private val vadDiagSamples = ArrayDeque<VadDiagSample>()
 
@@ -453,7 +471,7 @@ class DubbingService : Service() {
                 lastDiagAtMs = now
                 try {
                     tracker?.let { tr ->
-                        broadcast(TYPE_DIAG, message = tr.diagnostics(now) + vadDiagPart(now) + voiceDiagPart() + translateDiagPart())
+                        broadcast(TYPE_DIAG, message = tr.diagnostics(now) + vadDiagPart(now) + dropDiagPart(now) + voiceDiagPart() + translateDiagPart())
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "diagnostics broadcast failed", e)
@@ -582,15 +600,33 @@ class DubbingService : Service() {
             }
             if (!useGroqOnly) {
                 if (lastOutputAtMs > 0 && now - lastOutputAtMs > SILENCE_LIMIT_MS) {
-                    if (reconnects < MAX_RECONNECTS) {
-                        reconnects++
-                        recordLiveError("Im lặng 60s sau khi đã có output — nối lại Live")
-                        Log.w(TAG, "Silent for 60s, reconnecting ($reconnects/$MAX_RECONNECTS)")
-                        reconnectLive()
-                    } else {
-                        Log.w(TAG, "Live silent after $MAX_RECONNECTS reconnects, Groq fallback")
-                        recordLiveError("Im lặng 60s, đã hết $MAX_RECONNECTS lần nối lại — chuyển Groq")
-                        switchToGroq("Gemini Live im lặng quá lâu, chuyển sang dự phòng Groq")
+                    // v1.0.31 — CONFIRM the socket is really dead
+                    // before tearing it down (stutter cause #5):
+                    // silence alone is a quiet scene (music / no
+                    // dialogue), not a dead socket. Reconnect only
+                    // when the socket is actually disconnected
+                    // (OkHttp's 15 s ping/pong would have failed it
+                    // within ~30 s if the peer were gone), or when
+                    // speech was sent after the last output and
+                    // nothing came back for 60 s. Otherwise the
+                    // session is fine — wait (log throttled to
+                    // once a minute).
+                    val socketDead = liveClient?.connected != true
+                    val speechUnanswered = lastSpeechSentAtMs > lastOutputAtMs
+                    if (!reconnectPending && (socketDead || speechUnanswered)) {
+                        if (reconnects < MAX_RECONNECTS) {
+                            reconnects++
+                            recordLiveError("Im lặng 60s sau khi đã có output — nối lại Live")
+                            Log.w(TAG, "Silent for 60s, reconnecting ($reconnects/$MAX_RECONNECTS)")
+                            reconnectLive()
+                        } else {
+                            Log.w(TAG, "Live silent after $MAX_RECONNECTS reconnects, Groq fallback")
+                            recordLiveError("Im lặng 60s, đã hết $MAX_RECONNECTS lần nối lại — chuyển Groq")
+                            switchToGroq("Gemini Live im lặng quá lâu, chuyển sang dự phòng Groq")
+                        }
+                    } else if (!reconnectPending && now - lastSilenceAliveLogAtMs > 60_000L) {
+                        lastSilenceAliveLogAtMs = now
+                        Log.i(TAG, "Live silent 60s but socket alive, no unanswered speech — waiting (not a dead socket)")
                     }
                 } else if (lastOutputAtMs == 0L &&
                     now - lastLiveAttemptAtMs > NO_OUTPUT_LIMIT_MS
@@ -617,11 +653,22 @@ class DubbingService : Service() {
                     // after 25 s and falls back to Groq when the
                     // combinations run out, exactly like the
                     // never-connected case.
-                    if (reconnects < MAX_RECONNECTS && advanceAttempt()) {
+                    // v1.0.31 — same confirmation for the
+                    // never-had-output branch: a socket in a quiet
+                    // scene (nothing sent yet) is NOT a failure.
+                    // The v1.0.27 hole was a socket that RECEIVED
+                    // speech and answered nothing (VAD heard 23 s,
+                    // tx ok 0) — so only speech-sent-with-no-answer
+                    // reconnects here. No speech sent yet: re-arm
+                    // the 25 s window and keep waiting.
+                    if (lastSpeechSentAtMs <= lastLiveAttemptAtMs) {
+                        Log.i(TAG, "Live no output in 25s but no speech sent yet — quiet scene, re-arming")
+                        lastLiveAttemptAtMs = now
+                    } else if (!reconnectPending && reconnects < MAX_RECONNECTS && advanceAttempt()) {
                         reconnects++
                         Log.w(TAG, "Live never connected/output in 25s, retrying ($reconnects/$MAX_RECONNECTS) with ${GeminiLiveClient.shortModelName(currentLiveModel())} key ${keyIndex + 1}")
                         reconnectLive()
-                    } else {
+                    } else if (!reconnectPending) {
                         Log.w(TAG, "Live never produced output, Groq fallback")
                         recordLiveError("Không có output nào sau 25s, đã thử hết các tổ hợp — chuyển Groq")
                         switchToGroq("Gemini Live không nối được, chuyển sang dự phòng Groq")
@@ -1049,7 +1096,10 @@ class DubbingService : Service() {
                     } catch (e: Exception) {
                         Log.w(TAG, "tracker noteLevel failed", e)
                     }
-                }
+                },
+                // v1.0.31 — user-settable stretch ceiling (Settings,
+                // default 1.35x, may be lowered to 1.20x).
+                stretchCap = Prefs.stretchCap(this)
             ).also {
                 it.start()
                 // v1.0.6 — track/TTS at max (1.0f); the Settings slider
@@ -1073,7 +1123,10 @@ class DubbingService : Service() {
                 // from the first translation, so the delay keeps moving
                 // as long as dialogue keeps coming instead of freezing
                 // after one sample (the v1.0.6 bug).
-                Prefs.baseDelayMs(this)
+                Prefs.baseDelayMs(this),
+                // v1.0.31 — user-settable stretch ceiling (Settings,
+                // default 1.35x, may be lowered to 1.20x).
+                stretchCap = Prefs.stretchCap(this)
             ) { delayMs ->
                 // v1.0.9 — D moves: the delayed original audio follows
                 // at once (its queue reads the live delay every poll),
@@ -1280,6 +1333,10 @@ class DubbingService : Service() {
                 voiceName = Prefs.voiceName(this),
                 sourceLang = Prefs.sourceLang(this),
                 wholeSentence = Prefs.wholeSentence(this),
+                // v1.0.31 — dub sentence length vs the original
+                // (Settings, default ~0.85x); fed into the Live
+                // setup prompt (GeminiLiveClient).
+                dubLengthRatio = Prefs.dubLengthRatio(this),
                 listener = object : GeminiLiveClient.Listener {
                     override fun onConnected() {
                         if (!isCurrent()) return
@@ -1573,6 +1630,26 @@ class DubbingService : Service() {
      * to the UI — v1.0.3 only ever showed the LAST error on the status
      * line, so the first failure (translate-preview key 1) was invisible
      * and the cause could not be diagnosed.
+     *
+     * v1.0.31 — reconnect backoff (stutter cause #5): the wait is
+     * 2 s → 4 s → 8 s (capped) instead of a fixed 2 s, so a
+     * flapping socket does not hammer the server, and the HUD
+     * shows "Đang nối lại Live (lần n) sau Xs". The retry
+     * decision itself moved to [proceedLiveReconnect].
+     *
+     * NOTE on "don't tear the session down on a passing error":
+     * every source that reaches here is already terminal for the
+     * session — onFailure/onClosed (the socket is dead) or an
+     * in-band server error (the session was rejected for this
+     * model/key) — so no wait-for-recovery applies here. The
+     * confirm-before-reconnect lives in the WATCHDOG instead:
+     * it is the only place that tore a session down on
+     * suspicion (silence), and it now only reconnects on
+     * speech-sent-with-no-answer or a socket that is actually
+     * disconnected. The partial dub audio already generated
+     * survives every reconnect: VoicePlayer and its hold queue
+     * are never stopped, and the pre-connect audio buffer
+     * drains paced (2 blocks/tick) onto the new socket.
      */
     private fun handleLiveError(message: String) {
         if (!capturing || useGroqOnly || reconnectPending) return
@@ -1586,20 +1663,35 @@ class DubbingService : Service() {
         val combo = comboKey()
         val fails = (comboFailures[combo] ?: 0) + 1
         comboFailures[combo] = fails
+        proceedLiveReconnect(failedModel, message)
+    }
+
+    /** v1.0.31 — the retry decision of [handleLiveError]: retry
+     * the same (model, key) once, then advance, then fall to
+     * Groq. The reconnect wait backs off 2 s → 4 s → 8 s
+     * (capped) — [reconnects] was already incremented when the
+     * backoff is computed. */
+    private fun proceedLiveReconnect(failedModel: String, message: String) {
+        val fails = comboFailures[comboKey()] ?: 1
         if (fails < 2 && reconnects < MAX_RECONNECTS) {
             reconnects++
             Log.w(TAG, "Live error, retrying SAME combo ($reconnects/$MAX_RECONNECTS): $failedModel key ${keyIndex + 1} (failure $fails/2)")
-            scheduleReconnect(2000L)
+            scheduleReconnect(reconnectBackoffMs())
         } else if (reconnects < MAX_RECONNECTS && advanceAttempt()) {
             reconnects++
             val nextModel = GeminiLiveClient.shortModelName(currentLiveModel())
             Log.w(TAG, "Live error, advancing ($reconnects/$MAX_RECONNECTS) to $nextModel key ${keyIndex + 1}")
-            scheduleReconnect(2000L)
+            scheduleReconnect(reconnectBackoffMs())
         } else {
             reconnectPending = false
             switchToGroq("Gemini Live lỗi ($message), chuyển sang dự phòng Groq")
         }
     }
+
+    /** v1.0.31 — reconnect backoff (stutter cause #5): 2 s, then
+     * 4 s, then 8 s (capped). */
+    private fun reconnectBackoffMs(): Long =
+        minOf(2000L shl (reconnects - 1).coerceAtLeast(0), 8000L)
 
     /** "modelIndex:keyIndex" — key for [comboFailures]. */
     private fun comboKey(): String = "$modelIndex:$keyIndex"
@@ -1654,7 +1746,11 @@ class DubbingService : Service() {
         }
     }
 
+    /** v1.0.31 — the HUD shows the reconnect countdown
+     * ("Đang nối lại Live (lần n/12) sau Xs…") so a reconnect
+     * wait is visible instead of a stale error line. */
     private fun scheduleReconnect(delayMs: Long) {
+        setStatus("Đang nối lại Live (lần $reconnects/$MAX_RECONNECTS) sau ${delayMs / 1000} giây…")
         mainHandler.postDelayed({
             reconnectPending = false
             if (capturing && !useGroqOnly && !stopped) reconnectLive()
@@ -1764,6 +1860,10 @@ class DubbingService : Service() {
         try {
             for (bytes in chunks) client.queueAudio(bytes)
             client.drainPending(2)
+            // v1.0.31 — this buffered speech WAS handed to the new
+            // socket: it counts as "speech sent" for the
+            // watchdog's confirm-before-reconnect.
+            lastSpeechSentAtMs = System.currentTimeMillis()
         } catch (e: Exception) {
             Log.w(TAG, "flush queueAudio failed", e)
         }
@@ -2060,8 +2160,11 @@ class DubbingService : Service() {
                     // after the speech stops being speech-like, so
                     // at most ~300 ms of music feeds per turn, and
                     // frames outside a turn never reach the tracker.
-                    // The LIVE SEND below stays at END (240) as
-                    // before: quiet syllables still go to the model.
+                    // The LIVE SEND below is UNGATED since v1.0.31
+                    // (stutter cause #3): every frame inside a turn
+                    // goes to the model, even below the END
+                    // threshold — the gate only decides turn
+                    // open/close now, never filters mid-turn.
                     val rms = rmsOf(samples)
                     if (rms >= vadEndThreshold) {
                         try {
@@ -2074,21 +2177,26 @@ class DubbingService : Service() {
                         }
                     }
                     if (liveConnected) {
-                        // v1.0.8 — hysteresis send gate: inside an
-                        // utterance the VAD forwards frames down to the
-                        // LOW end threshold (40% of the start threshold).
-                        // A chunk below the START threshold but above the
-                        // END threshold is still speech (a quiet syllable),
-                        // NOT noise: it must go to Live, or the model
-                        // hears a stream full of holes and the dub
-                        // stutters (the 20:37 report). Only chunks below
-                        // the END threshold are withheld. (They still go
-                        // into utteranceBytes for the Groq path — Whisper
-                        // tolerates noise far better than Live does.)
-                        if (rms >= vadEndThreshold) {
-                            try { liveClient?.sendAudio(bytes) } catch (e: Exception) {
-                                Log.w(TAG, "sendAudio failed", e)
-                            }
+                        // v1.0.31 — CONTINUOUS send inside a turn
+                        // (stutter cause #3): EVERY frame goes to
+                        // Live, including frames below the END
+                        // threshold (240). The old gate withheld
+                        // those frames, so the model heard a stream
+                        // full of holes — quiet syllables and the
+                        // short pauses between them vanished, and
+                        // the dub stuttered. The VAD gate now only
+                        // decides turn open/close (VadDetector:
+                        // spectral-gated start, 700 ms silence /
+                        // 300 ms gated below-START end); it never
+                        // filters frames mid-turn. The tracker feed
+                        // above stays gated at END (240) — the
+                        // v1.0.20 marker-clock fix is preserved.
+                        // (utteranceBytes above already gets every
+                        // frame for the Groq/Whisper path.)
+                        if (rms < vadEndThreshold) belowEndSentFrames++
+                        lastSpeechSentAtMs = System.currentTimeMillis()
+                        try { liveClient?.sendAudio(bytes) } catch (e: Exception) {
+                            Log.w(TAG, "sendAudio failed", e)
                         }
                     } else {
                         bufferAudio(bytes)
@@ -3047,7 +3155,7 @@ class DubbingService : Service() {
     private fun vadDiagPart(nowMs: Long): String {
         val v = vad ?: return ""
         val tr = tracker ?: return ""
-        val sample = VadDiagSample(nowMs, v.turnsStarted, tr.totalSpeechMs, v.gateRejectedFrames)
+        val sample = VadDiagSample(nowMs, v.turnsStarted, tr.totalSpeechMs, v.gateRejectedFrames, belowEndSentFrames)
         vadDiagSamples.addLast(sample)
         while (vadDiagSamples.isNotEmpty() &&
             nowMs - vadDiagSamples.first().nowMs > 60_000L
@@ -3056,25 +3164,75 @@ class DubbingService : Service() {
         }
         val first = vadDiagSamples.firstOrNull() ?: return ""
         if (sample.turns < first.turns || sample.fedMs < first.fedMs ||
-            sample.gateRejects < first.gateRejects
+            sample.gateRejects < first.gateRejects || sample.belowEnd < first.belowEnd
         ) {
             vadDiagSamples.clear()
             vadDiagSamples.addLast(sample)
-            return " · lượt VAD 0/60 s · lời nói 0 ms/60 s · gate loại 0 khung/60 s"
+            return " · lượt VAD 0/60 s · lời nói 0 ms/60 s · gate loại 0 khung/60 s · gửi dưới ngưỡng 0 khung/60 s"
         }
-        return " · lượt VAD %d/60 s · lời nói %d ms/60 s · gate loại %d khung/60 s".format(
+        return " · lượt VAD %d/60 s · lời nói %d ms/60 s · gate loại %d khung/60 s · gửi dưới ngưỡng %d khung/60 s".format(
             sample.turns - first.turns,
             sample.fedMs - first.fedMs,
-            sample.gateRejects - first.gateRejects
+            sample.gateRejects - first.gateRejects,
+            sample.belowEnd - first.belowEnd
         ) + try {
             // v1.0.21 (21d) — dubbed-voice chunks dropped by the
-            // hold queue this session (overdue >700 ms, or evicted
-            // past the cap).
+            // hold queue this session (overdue >1100 ms since
+            // v1.0.31, or evicted past the cap).
             val dropped = voicePlayer?.droppedChunks ?: 0
             " · bỏ chunk giọng %d".format(dropped)
         } catch (_: Exception) {
             ""
         }
+    }
+
+    /**
+     * v1.0.31 — drop/underrun diagnostics part (stutter causes
+     * #2/#4), appended to the main HUD: the tail valve's dropped
+     * ms ("xả"), the hold queue's dropped chunks ("bỏ chunk")
+     * and the AudioTrack underrun count, each as a 60 s rate.
+     * The session totals stay where they were (the tracker's
+     * diagnostics shows "xả %d ms" and vadDiagPart shows
+     * "bỏ chunk giọng %d"); this part answers "is it dropping
+     * RIGHT NOW". Sampled once per second with the diagnostics
+     * broadcast; a counter reset restarts the window instead of
+     * producing negative rates. Returns "" when the tracker is
+     * not running.
+     */
+    private data class DropDiagSample(
+        val atMs: Long,
+        val tailDroppedMs: Long,
+        val droppedChunks: Int,
+        val underruns: Int
+    )
+    private val dropDiagSamples = ArrayDeque<DropDiagSample>()
+
+    private fun dropDiagPart(now: Long): String {
+        val tr = tracker ?: return ""
+        val tailDropped = try { tr.tailValveDroppedMs } catch (_: Exception) { 0L }
+        val dropped = try { voicePlayer?.droppedChunks ?: 0 } catch (_: Exception) { 0 }
+        val underruns = try { voicePlayer?.underrunCount ?: 0 } catch (_: Exception) { 0 }
+        val sample = DropDiagSample(now, tailDropped, dropped, underruns)
+        dropDiagSamples.addLast(sample)
+        while (dropDiagSamples.isNotEmpty() &&
+            now - dropDiagSamples.first().atMs > 60_000L
+        ) {
+            dropDiagSamples.removeFirst()
+        }
+        val first = dropDiagSamples.firstOrNull() ?: return ""
+        if (sample.tailDroppedMs < first.tailDroppedMs ||
+            sample.droppedChunks < first.droppedChunks ||
+            sample.underruns < first.underruns
+        ) {
+            dropDiagSamples.clear()
+            dropDiagSamples.addLast(sample)
+            return " · xả 0 ms/60 s · bỏ chunk 0/60 s · underrun 0/60 s"
+        }
+        return " · xả %d ms/60 s · bỏ chunk %d/60 s · underrun %d/60 s".format(
+            sample.tailDroppedMs - first.tailDroppedMs,
+            sample.droppedChunks - first.droppedChunks,
+            sample.underruns - first.underruns
+        )
     }
 
     /** v1.0.5 — RMS of one PCM chunk, for the noise gate in onSpeechChunk. */

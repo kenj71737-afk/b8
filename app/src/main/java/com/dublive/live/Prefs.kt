@@ -177,6 +177,35 @@ object Prefs {
     fun ttsPitch(context: Context): Float =
         prefs(context).getFloat(KEY_TTS_PITCH, 1.0f).coerceIn(0.5f, 2.0f)
 
+    /** v1.0.31 — Live stretch cap (see DubDelayTracker): the user
+     * may lower the dub-voice catch-up ceiling from the 1.35x
+     * default to 1.20x (less distortion while catching up).
+     * Stored as a float; only 1.20 or 1.35 are valid — any other
+     * stored value falls back to the 1.35 default. Applies at
+     * session start (same pattern as the TTS voice picker). */
+    const val KEY_STRETCH_CAP = "stretch_cap"
+    const val STRETCH_CAP_DEFAULT = 1.35
+    fun stretchCap(context: Context): Double {
+        val raw = prefs(context).getFloat(KEY_STRETCH_CAP, STRETCH_CAP_DEFAULT.toFloat())
+        return if (raw == 1.20f) 1.20 else STRETCH_CAP_DEFAULT
+    }
+
+    /** v1.0.31 — dub sentence length vs the original (Gemini Live
+     * setup prompt only; forced-Groq + device-voice path are
+     * unaffected). Short ~0.75x = the v1.0.24 target ("three
+     * quarters"); Medium ~0.85x = the new default (the stutter
+     * audit's target — longer lines, fewer pauses between
+     * sentences); Long ~1.0x = about the same length as the
+     * original. Tradeoff: longer lines may still be spoken when
+     * the character's mouth has stopped — watch "lệch hình" on
+     * diagnostics and drop back to Short if it rises. */
+    const val KEY_DUB_LENGTH = "dub_length"
+    const val DUB_LENGTH_DEFAULT = 0.85
+    fun dubLengthRatio(context: Context): Double {
+        val raw = prefs(context).getFloat(KEY_DUB_LENGTH, DUB_LENGTH_DEFAULT.toFloat())
+        return if (raw == 0.75f) 0.75 else if (raw == 1.0f) 1.0 else DUB_LENGTH_DEFAULT
+    }
+
     /** True once the "pick whole screen, not a single app" tip was shown. */
     fun shareTipShown(context: Context): Boolean =
         prefs(context).getBoolean(KEY_SHARE_TIP_SHOWN, false)

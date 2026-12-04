@@ -24,14 +24,32 @@ package com.dublive.live
  * instead of trailing behind forever. Bounded: the oldest blocks are
  * dropped past [maxBlocks] (26 s at 10 ms/block).
  *
+ * v1.0.31 — optional jitter buffer ([jitterBufferMs] > 0, dub
+ * voice only): a due head block is only released once at least
+ * [jitterBufferMs] of audio is buffered behind it (or it is
+ * [JITTER_WAIT_CAP_MS] past due), so a burst arriving over a
+ * jittery 4G link re-times instead of playing a gap when the
+ * next chunk is late. The stale check still runs first, so a
+ * block waiting for followers is dropped rather than played
+ * very late. [bytesPerMs] is the byte rate of the stream
+ * (24 kHz mono 16-bit = 48 bytes/ms).
+ *
  * Pure Kotlin, no Android dependencies, unit-testable. All methods are
  * synchronized (feed runs on the capture/socket thread, the playback
  * loop on another thread).
  */
 class DelayedAudioQueue(
     private val maxBlocks: Int = 2600,
-    private val staleMs: Long = 500L
+    private val staleMs: Long = 500L,
+    private val jitterBufferMs: Long = 0L,
+    private val bytesPerMs: Int = 48
 ) {
+    companion object {
+        /** v1.0.31 — a jitter-waiting block is released at most
+         * this far past due (the last chunk of a burst has no
+         * followers, so it must not wait forever). */
+        const val JITTER_WAIT_CAP_MS = 120L
+    }
     private data class Block(
         val arrivalMs: Long,
         /** Fixed due time (fixed-hold mode), or null (live-delay mode). */
@@ -98,6 +116,21 @@ class DelayedAudioQueue(
                 continue
             }
             if (overdue < 0) return null
+            // v1.0.31 — jitter buffer (dub voice only): hold the
+            // due head block until at least jitterBufferMs of
+            // audio is buffered behind it, so a burst that
+            // arrives over a jittery link re-times instead of
+            // leaving a gap when the next chunk is late. The
+            // cap releases the last chunk of a burst (no
+            // followers) at most 120 ms past due.
+            if (jitterBufferMs > 0L && overdue < JITTER_WAIT_CAP_MS) {
+                var bufferedBehindMs = 0L
+                for (i in 1 until queue.size) {
+                    bufferedBehindMs += queue[i].data.size / bytesPerMs
+                    if (bufferedBehindMs >= jitterBufferMs) break
+                }
+                if (bufferedBehindMs < jitterBufferMs) return null
+            }
             queue.removeFirst()
             return head.data to dueAt
         }

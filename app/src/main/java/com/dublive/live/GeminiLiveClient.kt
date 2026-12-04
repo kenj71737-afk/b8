@@ -51,7 +51,11 @@ class GeminiLiveClient(
     private val voiceName: String,
     private val sourceLang: String,
     private val wholeSentence: Boolean,
-    private val listener: Listener
+    private val listener: Listener,
+    /** v1.0.31 — dub sentence length vs the original (Settings,
+     * default 0.85). Fed into the setup prompt below; the
+     * forced-Groq / device-voice path never uses this client. */
+    private val dubLengthRatio: Double = 0.85
 ) {
     interface Listener {
         fun onConnected()
@@ -189,6 +193,24 @@ class GeminiLiveClient(
     private val maxPendingBytes = 192_000
     private val drainPerTick = 2
 
+    /** v1.0.31 — dub-length phrase for the setup prompt (see
+     * Prefs.dubLengthRatio): 0.75 = the v1.0.24 "three quarters"
+     * target, 0.85 = the new default (longer lines, fewer pauses
+     * between sentences — stutter cause #7), 1.0 = about the
+     * same length as the original. The "never longer" guard
+     * stays in every variant. */
+    private fun dubLengthPhraseEn(ratio: Double): String = when {
+        ratio >= 0.99 -> "Every translated line should be about the SAME LENGTH as the original line it replaces — never longer, never much shorter — so the Vietnamese voice finishes just as the character's mouth stops moving. Never make a line longer than the original. "
+        ratio >= 0.80 -> "Every translated line should be a little SHORTER than the original line it replaces — aim for about 85% of its length — so the Vietnamese voice finishes just before the character's mouth stops moving. Never make a line longer than the original. "
+        else -> "Every translated line must be SHORTER than the original line it replaces — aim for about three quarters of its length — so the Vietnamese voice finishes BEFORE the character's mouth stops moving. Never make a line longer than the original. "
+    }
+
+    private fun dubLengthPhraseVi(ratio: Double): String = when {
+        ratio >= 0.99 -> "dài khoảng bằng câu gốc, không bao giờ dài hơn câu gốc"
+        ratio >= 0.80 -> "chỉ dài khoảng 85% câu gốc, không bao giờ dài hơn câu gốc"
+        else -> "chỉ dài khoảng 3/4 câu gốc, không bao giờ dài hơn câu gốc"
+    }
+
     fun connect(model: String = DEFAULT_MODEL) {
         currentModel = model
         val isTranslate = isTranslateModel(model)
@@ -222,6 +244,10 @@ class GeminiLiveClient(
         // minh r là phần chịu tải của trần 1,35×: r=1,47 (prompt
         // cũ) vượt trần → backlog; r=1,35 pass gate seed-28 4/4
         // (sim1035/1036). Đo r thật trên HUD trước khi chốt.
+        // v1.0.31 — the length target is now user-settable
+        // (dubLengthRatio, default 0.85): [dubLengthPhraseEn] /
+        // [dubLengthPhraseVi] below. Nothing else in the prompt
+        // changed.
         val instruction = if (isTranslate) {
             "You are a real-time simultaneous interpreter. " +
                 "Translate speech into concise, natural spoken Vietnamese — and keep every line SHORT: cut filler words, drop politeness padding and repetitions, use short sentences, say the same meaning in fewer words. " +
@@ -238,13 +264,13 @@ class GeminiLiveClient(
                 "natural Vietnamese address terms (anh/em/chi/co/chu...) matching the characters' " +
                 "relationship, never stiff textbook Vietnamese. Keep the speaker's own tone and " +
                 "emotion. Do not imitate any real dubbing actor's voice; this is a delivery " +
-                "style, not a copy of a person. Every translated line must be SHORTER than the original line it replaces — aim for about three quarters of its length — so the Vietnamese voice finishes BEFORE the character's mouth stops moving. Never make a line longer than the original. " +
+                "style, not a copy of a person. " + dubLengthPhraseEn(dubLengthRatio) +
                 modeHint +
                 "preserve meaning and speaker intent, avoid explanations and repetition, " +
                 "and maintain source order with minimal pauses."
         } else {
             "Bạn là phiên dịch viên lồng tiếng phim. Nghe $langHint trong video và " +
-                "nói lại bằng tiếng Việt tự nhiên NGẮN GỌN — bỏ từ đệm, câu ngắn, giữ nguyên nghĩa, câu tiếng Việt chỉ dài khoảng 3/4 câu gốc, không bao giờ dài hơn câu gốc — giọng lồng tiếng truyền hình ấm áp, rõ ràng, khớp đúng lúc nhân vật mở miệng và nói hết TRƯỚC KHI nhân vật ngừng mở miệng. " +
+                "nói lại bằng tiếng Việt tự nhiên NGẮN GỌN — bỏ từ đệm, câu ngắn, giữ nguyên nghĩa, câu tiếng Việt " + dubLengthPhraseVi(dubLengthRatio) + " — giọng lồng tiếng truyền hình ấm áp, rõ ràng, khớp đúng lúc nhân vật mở miệng và nói hết TRƯỚC KHI nhân vật ngừng mở miệng. " +
                 (if (wholeSentence) "Chờ nghe hết một câu hoàn chỉnh rồi mới dịch cả câu, dịch đúng ngữ cảnh hơn."
                 else "Dịch theo từng cụm ngắn ngay khi nghe rõ cụm đó, không chờ hết câu, để ra giọng nhanh nhất.") +
                 " Chỉ dịch câu có nghĩa. Nhân vật chỉ kêu, rên, cười, ho, ậm ừ hoặc nhạc không lời " +

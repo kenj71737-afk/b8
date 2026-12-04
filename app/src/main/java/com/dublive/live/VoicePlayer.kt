@@ -478,7 +478,7 @@ class VoicePlayer(
         // the highest-quality one.
         val chosen = viVoices.sortedWith(
             compareByDescending<Voice> { it.name.contains("google", ignoreCase = true) }
-                .thenBy { it.requiresNetworkConnection }
+                .thenBy { it.networkConnectionRequired }
                 .thenByDescending { it.quality }
         ).firstOrNull()
         val langResult = try {

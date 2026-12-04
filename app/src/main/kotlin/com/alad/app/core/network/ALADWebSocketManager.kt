@@ -253,7 +253,7 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
 
         val setupPayload = JSONObject().apply {
             put("setup", JSONObject().apply {
-                put("model", "models/gemini-3.5-live-translate-preview")
+                put("model", "models/gemini-4-live-translate")
                 put("generationConfig", JSONObject().apply {
                     put("responseModalities", JSONArray().put("AUDIO"))
 

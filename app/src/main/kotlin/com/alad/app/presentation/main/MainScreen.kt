@@ -76,8 +76,12 @@ fun MainScreen(
     val wholeSentence by viewModel.wholeSentence.collectAsState()
     val spectralMusicFilter by viewModel.spectralMusicFilter.collectAsState()
     val catchUpSpeed by viewModel.catchUpSpeed.collectAsState()
-    // FIX46: headphone-routing warning (null = routing fine).
-    val routingWarning by viewModel.routingWarning.collectAsState()
+    // FIX48: per-player headphone-routing warnings (null = routing
+    // fine) + which device each track is actually playing through.
+    val routingWarningDub by viewModel.routingWarningDub.collectAsState()
+    val routingWarningBackground by viewModel.routingWarningBackground.collectAsState()
+    val routedDeviceDub by viewModel.routedDeviceDub.collectAsState()
+    val routedDeviceBackground by viewModel.routedDeviceBackground.collectAsState()
 
     val dubbingVol by viewModel.dubbingVolume.collectAsState()
     val isDubbingMuted by viewModel.isDubbingMuted.collectAsState()
@@ -532,14 +536,30 @@ fun MainScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                // FIX46: headphone-routing warning — the dub /
-                // background could not be pinned to earphones
-                // (e.g. Bluetooth permission missing), so it is
-                // playing out of the phone speaker.
-                if (routingWarning != null) {
+                // FIX48: per-player headphone-routing warnings — the
+                // dub and the background are pinned independently, so
+                // one can be on the earphones while the other is still
+                // on the speaker. Below them, the diagnostics line
+                // shows which device each track is actually playing
+                // through (from AudioTrack.getRoutedDevice).
+                if (routingWarningDub != null) {
                     Text(
-                        text = routingWarning!!,
+                        text = routingWarningDub!!,
                         color = MaterialTheme.colorScheme.error,
+                        fontSize = 12.sp
+                    )
+                }
+                if (routingWarningBackground != null) {
+                    Text(
+                        text = routingWarningBackground!!,
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 12.sp
+                    )
+                }
+                if (isConnected) {
+                    Text(
+                        text = "Giọng lồng → $routedDeviceDub • Tiếng nền → $routedDeviceBackground",
+                        color = TextSecondary,
                         fontSize = 12.sp
                     )
                 }

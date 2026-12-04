@@ -107,6 +107,20 @@ class BackgroundAudioPlayer(private val context: Context) {
      *  fine / no earphones, speaker is expected). Set by the service. */
     var onRoutingWarning: ((String?) -> Unit)? = null
 
+    /** FIX48: outcome of the last pin attempt, kept so the service
+     *  watchdog can retry a track that missed its one-time pin
+     *  (FIX47 report §3.2.1) instead of leaving it on the speaker
+     *  for the whole session. */
+    @Volatile var lastRoutingOutcome: HeadphoneRouter.RoutingOutcome? = null
+        private set
+
+    /** FIX48: consecutive watchdog observations where the pin
+     *  reported PINNED but the track is still on the speaker — a
+     *  ROM override (OriginOS, FIX44 doc). Only warned about after
+     *  2 in a row, so a slow routing switch is never mistaken for
+     *  an override. */
+    private var overrideSuspectStreak = 0
+
     /** FIX44: pin the current track to connected earphones, if any.
      *  FIX46: the outcome is no longer ignored — a pin failure caused
      *  by the missing BLUETOOTH_CONNECT permission (or by the ROM
@@ -114,7 +128,13 @@ class BackgroundAudioPlayer(private val context: Context) {
      *  silently while the background plays out of the speaker. */
     private fun applyHeadphoneRouting() {
         val manager = audioManager ?: return
-        when (HeadphoneRouter.routeTrackDetailed(audioTrack, manager, context)) {
+        val outcome = HeadphoneRouter.routeTrackDetailed(audioTrack, manager, context)
+        // FIX48: remember the outcome for the periodic re-pin, and
+        // drop any ROM-override suspicion on a fresh (non-PINNED)
+        // outcome.
+        lastRoutingOutcome = outcome
+        if (outcome != HeadphoneRouter.RoutingOutcome.PINNED) overrideSuspectStreak = 0
+        when (outcome) {
             HeadphoneRouter.RoutingOutcome.PINNED,
             HeadphoneRouter.RoutingOutcome.NO_EARPHONES -> onRoutingWarning?.invoke(null)
             HeadphoneRouter.RoutingOutcome.NO_BLUETOOTH_PERMISSION ->
@@ -122,6 +142,52 @@ class BackgroundAudioPlayer(private val context: Context) {
             HeadphoneRouter.RoutingOutcome.PIN_FAILED ->
                 onRoutingWarning?.invoke("Không ghim được tiếng nền sang tai nghe — đang ra loa ngoài")
         }
+    }
+
+    /** FIX48: which device this track is actually playing through
+     *  right now (for the diagnostics line in the UI). */
+    fun routedDeviceLabel(): String = HeadphoneRouter.routedDeviceLabel(audioTrack)
+
+    /**
+     * FIX48: periodic re-pin, called by the service watchdog about
+     * every 10 s — same logic as AudioPlayerManager.tryRepinIfNeeded
+     * (one-time pin miss no longer sticks the background on the
+     * speaker for the whole session; a pin that keeps reporting
+     * PINNED while the track is still on the speaker is diagnosed
+     * as a ROM override after 2 consecutive observations).
+     * Returns true when a re-pin was actually attempted.
+     */
+    fun tryRepinIfNeeded(): Boolean {
+        val track = audioTrack ?: return false
+        val manager = audioManager ?: return false
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) return false
+        if (lastRoutingOutcome == HeadphoneRouter.RoutingOutcome.PINNED) {
+            if (HeadphoneRouter.isRoutedToEarphones(track)) {
+                overrideSuspectStreak = 0
+                return false
+            }
+            overrideSuspectStreak++
+            Log.w(
+                TAG,
+                "FIX48: track reported PINNED but is actually routed to " +
+                    "${HeadphoneRouter.routedDeviceLabel(track)} " +
+                    "($overrideSuspectStreak/2) — ROM may be overriding " +
+                    "setPreferredDevice for USAGE_ALARM"
+            )
+            if (overrideSuspectStreak >= 2) {
+                onRoutingWarning?.invoke(
+                    "Đã ghim nhưng hệ thống vẫn phát tiếng nền ra loa ngoài (ROM ghi đè?)"
+                )
+            }
+            return false
+        }
+        val shouldRetry = lastRoutingOutcome == HeadphoneRouter.RoutingOutcome.PIN_FAILED ||
+            lastRoutingOutcome == HeadphoneRouter.RoutingOutcome.NO_BLUETOOTH_PERMISSION ||
+            HeadphoneRouter.isBluetoothA2dpOn(manager)
+        if (!shouldRetry) return false
+        Log.i(TAG, "FIX48: periodic re-pin attempt (last outcome=$lastRoutingOutcome)")
+        applyHeadphoneRouting()
+        return true
     }
 
     /** FIX46: re-pin the running track, e.g. after the user grants
@@ -257,8 +323,14 @@ class BackgroundAudioPlayer(private val context: Context) {
     }
 
     private fun applyTrackVolume() {
+        // FIX48: same triple-application bug as the dub voice — the
+        // slider was applied in the software gain (vol² × 1.35 in
+        // feedPcm) AND in AudioTrack.setVolume(ratio) here, for a
+        // total of ≈ vol³ × 1.35 (at the 0.30 default: 0.036). Now
+        // the slider is applied once, in the software gain; the
+        // track volume stays at full (0 only while muted).
         try {
-            audioTrack?.setVolume(if (muted) 0f else volumeRatio.coerceIn(0f, 1f))
+            audioTrack?.setVolume(if (muted) 0f else 1f)
         } catch (e: Exception) {
             Log.w(TAG, "Could not set background track volume", e)
         }

@@ -92,6 +92,49 @@ object HeadphoneRouter {
         }
     }
 
+    /**
+     * FIX48 — which device [track] is actually playing through right
+     * now (AudioTrack.getRoutedDevice, API 31+), in plain words for
+     * the diagnostics line. This is the ground truth for the next
+     * phone test: a pin can report success while the ROM still plays
+     * the track out of the speaker (OriginOS override, FIX44 doc),
+     * and only the routed device tells the two apart.
+     */
+    fun routedDeviceLabel(track: AudioTrack?): String {
+        if (track == null) return "chưa có track"
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return "không rõ (API < 31)"
+        return try {
+            val device = track.routedDevice ?: return "không rõ"
+            val name = device.productName?.toString()?.takeIf { it.isNotBlank() } ?: ""
+            when (device.type) {
+                AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Loa ngoài"
+                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> if (name.isEmpty()) "Tai nghe Bluetooth" else "Tai nghe Bluetooth ($name)"
+                AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> if (name.isEmpty()) "Tai nghe dây" else "Tai nghe dây ($name)"
+                AudioDeviceInfo.TYPE_USB_HEADSET,
+                AudioDeviceInfo.TYPE_USB_DEVICE -> if (name.isEmpty()) "Tai nghe USB" else "Tai nghe USB ($name)"
+                AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "Tai nghe (cuộc gọi)"
+                else -> typeName(device.type)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "getRoutedDevice failed", e)
+            "không rõ"
+        }
+    }
+
+    /** FIX48 — true when [track] is actually playing through an
+     *  earphone-type device right now (not just pinned on paper). */
+    fun isRoutedToEarphones(track: AudioTrack?): Boolean {
+        if (track == null) return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+        return try {
+            val device = track.routedDevice
+            device != null && device.type in PRIORITY
+        } catch (e: Exception) {
+            false
+        }
+    }
+
     private fun typeName(type: Int): String = when (type) {
         AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "SPEAKER"
         AudioDeviceInfo.TYPE_WIRED_HEADSET -> "WIRED_HEADSET"

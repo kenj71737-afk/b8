@@ -51,15 +51,42 @@ object DubbingSessionRepository {
     private val _connectionStatus = MutableStateFlow("Disconnected")
     val connectionStatus: StateFlow<String> = _connectionStatus.asStateFlow()
 
-    // FIX46: headphone-routing warning shown under the status badge
-    // (null = routing is fine, or no earphones so the speaker is
-    // expected). Set by the audio players via the service; cleared
-    // when the session ends.
-    private val _routingWarning = MutableStateFlow<String?>(null)
-    val routingWarning: StateFlow<String?> = _routingWarning.asStateFlow()
+    // FIX48: per-player headphone-routing warnings. FIX46 used one
+    // shared slot, so a later success from the dub player erased
+    // the background player's failure (and vice versa) — the red
+    // line could say nothing was wrong while the background was
+    // still on the speaker (FIX47 report §3.2.3). Each player now
+    // has its own slot; the UI shows both lines. Null = routing is
+    // fine, or no earphones so the speaker is expected.
+    private val _routingWarningDub = MutableStateFlow<String?>(null)
+    val routingWarningDub: StateFlow<String?> = _routingWarningDub.asStateFlow()
+    private val _routingWarningBackground = MutableStateFlow<String?>(null)
+    val routingWarningBackground: StateFlow<String?> = _routingWarningBackground.asStateFlow()
 
-    fun setRoutingWarning(warning: String?) {
-        _routingWarning.value = warning
+    fun setRoutingWarningDub(warning: String?) {
+        _routingWarningDub.value = warning
+    }
+
+    fun setRoutingWarningBackground(warning: String?) {
+        _routingWarningBackground.value = warning
+    }
+
+    // FIX48: which device each track is actually playing through
+    // (from AudioTrack.getRoutedDevice), refreshed by the service
+    // watchdog — so the next phone test can tell for sure which
+    // track is on the earphones and which is on the speaker,
+    // instead of guessing from the (shared) warning line.
+    private val _routedDeviceDub = MutableStateFlow("chưa rõ")
+    val routedDeviceDub: StateFlow<String> = _routedDeviceDub.asStateFlow()
+    private val _routedDeviceBackground = MutableStateFlow("chưa rõ")
+    val routedDeviceBackground: StateFlow<String> = _routedDeviceBackground.asStateFlow()
+
+    fun setRoutedDeviceDub(label: String) {
+        _routedDeviceDub.value = label
+    }
+
+    fun setRoutedDeviceBackground(label: String) {
+        _routedDeviceBackground.value = label
     }
 
     // Live translated subtitle text
@@ -108,7 +135,10 @@ object DubbingSessionRepository {
             _audioAmplitude.value = 0f
             _catchUpSpeed.value = 0f
             _connectionStatus.value = "Disconnected"
-            _routingWarning.value = null
+            _routingWarningDub.value = null
+            _routingWarningBackground.value = null
+            _routedDeviceDub.value = "chưa rõ"
+            _routedDeviceBackground.value = "chưa rõ"
             clearSubtitle()
         }
     }
@@ -261,7 +291,10 @@ object DubbingSessionRepository {
         _isDubbingRunning.value = false
         _audioAmplitude.value = 0f
         _connectionStatus.value = "Disconnected"
-        _routingWarning.value = null
+        _routingWarningDub.value = null
+        _routingWarningBackground.value = null
+        _routedDeviceDub.value = "chưa rõ"
+        _routedDeviceBackground.value = "chưa rõ"
         _estimatedDubbingDelayMs.value = 5000
         _selectedMediaDelayMs.value = 5000
         _autoSyncEnabled.value = true

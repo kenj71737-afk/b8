@@ -146,6 +146,13 @@ class AudioDubbingForegroundService : Service() {
             ACTION_REAPPLY_ROUTING -> {
                 audioPlayerManager?.reapplyHeadphoneRouting()
                 backgroundAudioPlayer?.reapplyHeadphoneRouting()
+                // FIX48: refresh the routed-device diagnostics too.
+                audioPlayerManager?.let {
+                    DubbingSessionRepository.setRoutedDeviceDub(it.routedDeviceLabel())
+                }
+                backgroundAudioPlayer?.let {
+                    DubbingSessionRepository.setRoutedDeviceBackground(it.routedDeviceLabel())
+                }
             }
             ACTION_RESYNC -> {
                 // FIX18: the browser video jumped to a new scene (user seek).
@@ -398,7 +405,7 @@ class AudioDubbingForegroundService : Service() {
                     // Bluetooth permission, pin refused) under the status
                     // badge instead of failing silently to the speaker.
                     audioPlayerManager?.onRoutingWarning = { warning ->
-                        DubbingSessionRepository.setRoutingWarning(warning)
+                        DubbingSessionRepository.setRoutingWarningDub(warning)
                     }
                     // FIX29: alarm mode mutes the other app (STREAM_MUSIC
                     // -> 0) and moves the dub onto the alarm stream.
@@ -420,7 +427,7 @@ class AudioDubbingForegroundService : Service() {
                         // the music and effects stay in sync with it.
                         backgroundAudioPlayer = BackgroundAudioPlayer(applicationContext)
                         backgroundAudioPlayer?.onRoutingWarning = { warning ->
-                            DubbingSessionRepository.setRoutingWarning(warning)
+                            DubbingSessionRepository.setRoutingWarningBackground(warning)
                         }
                         backgroundAudioPlayer?.onPassthroughChanged = { passthrough ->
                             DubbingSessionRepository.setConnectionStatus(
@@ -920,6 +927,23 @@ class AudioDubbingForegroundService : Service() {
                             Log.i(TAG, "Key watchdog: 5-minute rotation (quiet moment)")
                             rotateKeyAndReconnect("rotation")
                         }
+
+                        // FIX48: periodic headphone re-pin + routed-device
+                        // diagnostics, every watchdog tick (~10 s). A
+                        // track whose one-time pin missed (Bluetooth
+                        // still connecting when the track was created)
+                        // used to stay on the speaker for the whole
+                        // session — now it is retried until it lands on
+                        // the earphones, and the UI shows exactly which
+                        // device each track is actually playing through.
+                        audioPlayerManager?.let {
+                            it.tryRepinIfNeeded()
+                            DubbingSessionRepository.setRoutedDeviceDub(it.routedDeviceLabel())
+                        }
+                        backgroundAudioPlayer?.let {
+                            it.tryRepinIfNeeded()
+                            DubbingSessionRepository.setRoutedDeviceBackground(it.routedDeviceLabel())
+                        }
                     }
                 }
 
@@ -947,7 +971,7 @@ class AudioDubbingForegroundService : Service() {
                     backgroundAudioPlayer?.stop()
                     backgroundAudioPlayer = BackgroundAudioPlayer(applicationContext)
                     backgroundAudioPlayer?.onRoutingWarning = { warning ->
-                        DubbingSessionRepository.setRoutingWarning(warning)
+                        DubbingSessionRepository.setRoutingWarningBackground(warning)
                     }
                     backgroundAudioPlayer?.onPassthroughChanged = { passthrough ->
                         DubbingSessionRepository.setConnectionStatus(

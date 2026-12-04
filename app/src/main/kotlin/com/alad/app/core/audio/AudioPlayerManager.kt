@@ -18,6 +18,7 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.roundToInt
 
 class AudioPlayerManager(private val context: Context) {
     private var audioTrack: AudioTrack? = null
@@ -33,6 +34,19 @@ class AudioPlayerManager(private val context: Context) {
      *  earphones, speaker is expected). Set by the service. */
     var onRoutingWarning: ((String?) -> Unit)? = null
 
+    /** FIX48: outcome of the last pin attempt, kept so the service
+     *  watchdog can retry a track that missed its one-time pin
+     *  (FIX47 report §3.2.1) instead of leaving it on the speaker
+     *  for the whole session. */
+    @Volatile var lastRoutingOutcome: HeadphoneRouter.RoutingOutcome? = null
+        private set
+
+    /** FIX48: consecutive watchdog observations where the pin
+     *  reported PINNED but the track is still on the speaker — a
+     *  ROM override (OriginOS, FIX44 doc) rather than a slow
+     *  routing switch. Only warned about after 2 in a row. */
+    private var overrideSuspectStreak = 0
+
     /** FIX44: pin the current track to connected earphones, if any.
      *  FIX46: the outcome is no longer ignored — a pin failure caused
      *  by the missing BLUETOOTH_CONNECT permission (or by the ROM
@@ -40,7 +54,14 @@ class AudioPlayerManager(private val context: Context) {
      *  silently while the dub plays out of the speaker. */
     private fun applyHeadphoneRouting() {
         val manager = audioManager ?: return
-        when (HeadphoneRouter.routeTrackDetailed(audioTrack, manager, context)) {
+        val outcome = HeadphoneRouter.routeTrackDetailed(audioTrack, manager, context)
+        // FIX48: remember the outcome for the periodic re-pin, and
+        // drop any ROM-override suspicion on a fresh (non-PINNED)
+        // outcome — the suspicion is only meaningful while the pin
+        // keeps reporting success.
+        lastRoutingOutcome = outcome
+        if (outcome != HeadphoneRouter.RoutingOutcome.PINNED) overrideSuspectStreak = 0
+        when (outcome) {
             HeadphoneRouter.RoutingOutcome.PINNED,
             HeadphoneRouter.RoutingOutcome.NO_EARPHONES -> onRoutingWarning?.invoke(null)
             HeadphoneRouter.RoutingOutcome.NO_BLUETOOTH_PERMISSION ->
@@ -48,6 +69,66 @@ class AudioPlayerManager(private val context: Context) {
             HeadphoneRouter.RoutingOutcome.PIN_FAILED ->
                 onRoutingWarning?.invoke("Không ghim được giọng lồng sang tai nghe — đang ra loa ngoài")
         }
+    }
+
+    /** FIX48: which device this track is actually playing through
+     *  right now (for the diagnostics line in the UI). */
+    fun routedDeviceLabel(): String = HeadphoneRouter.routedDeviceLabel(audioTrack)
+
+    /**
+     * FIX48: periodic re-pin, called by the service watchdog about
+     * every 10 s. A track whose one-time pin missed (Bluetooth
+     * still connecting, getDevices() momentarily empty) used to
+     * stay on the speaker for the whole session; now it is retried
+     * until it lands on the earphones. Returns true when a re-pin
+     * was actually attempted.
+     *
+     * The retry is gated so it never spams the log on a phone with
+     * no earphones at all: it only runs after a failed pin, after
+     * a missing-permission pin, or while Bluetooth A2DP is on
+     * (the transient "earphones connected but not visible yet"
+     * case). Plug/unplug is still handled immediately by the
+     * device callback.
+     *
+     * Also the ROM-override diagnosis (FIX47 report §3.2.2): when
+     * the pin keeps reporting PINNED but the track is still on the
+     * speaker 10 s later — and again 10 s after that — the ROM is
+     * overriding setPreferredDevice for USAGE_ALARM. That is logged
+     * clearly (and warned in the UI) so the next build knows
+     * whether to pin via a BluetoothAdapter device instead. No
+     * BluetoothAdapter pinning in this build.
+     */
+    fun tryRepinIfNeeded(): Boolean {
+        val track = audioTrack ?: return false
+        val manager = audioManager ?: return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+        if (lastRoutingOutcome == HeadphoneRouter.RoutingOutcome.PINNED) {
+            if (HeadphoneRouter.isRoutedToEarphones(track)) {
+                overrideSuspectStreak = 0
+                return false
+            }
+            overrideSuspectStreak++
+            Log.w(
+                TAG,
+                "FIX48: track reported PINNED but is actually routed to " +
+                    "${HeadphoneRouter.routedDeviceLabel(track)} " +
+                    "($overrideSuspectStreak/2) — ROM may be overriding " +
+                    "setPreferredDevice for USAGE_ALARM"
+            )
+            if (overrideSuspectStreak >= 2) {
+                onRoutingWarning?.invoke(
+                    "Đã ghim nhưng hệ thống vẫn phát giọng lồng ra loa ngoài (ROM ghi đè?)"
+                )
+            }
+            return false
+        }
+        val shouldRetry = lastRoutingOutcome == HeadphoneRouter.RoutingOutcome.PIN_FAILED ||
+            lastRoutingOutcome == HeadphoneRouter.RoutingOutcome.NO_BLUETOOTH_PERMISSION ||
+            HeadphoneRouter.isBluetoothA2dpOn(manager)
+        if (!shouldRetry) return false
+        Log.i(TAG, "FIX48: periodic re-pin attempt (last outcome=$lastRoutingOutcome)")
+        applyHeadphoneRouting()
+        return true
     }
 
     /** FIX46: re-pin the running track, e.g. after the user grants
@@ -121,6 +202,21 @@ class AudioPlayerManager(private val context: Context) {
     }
 
     /**
+     * FIX48: map the user's music loudness onto the alarm stream.
+     * Rounds instead of truncating (the old `.toInt()` lost up to a
+     * whole step) and floors at 2 steps instead of 1 — the old
+     * formula left the dub barely audible in the earphones whenever
+     * the music was quiet at session start (FIX47 report §2.1: music
+     * 5/15 gave alarm 2/7, music 3/15 gave alarm 1/7).
+     */
+    private fun alarmTargetFor(musicVolume: Int): Int {
+        val ratio = if (maxMusicVolume > 0 && musicVolume > 0) {
+            musicVolume.toFloat() / maxMusicVolume
+        } else 0.7f
+        return (ratio * maxAlarmVolume).roundToInt().coerceIn(2, maxAlarmVolume)
+    }
+
+    /**
      * FIX29: when [useAlarmStream] is true (external-app mode + voice
      * filter), the dub plays on the alarm stream instead of the assistant
      * stream, STREAM_MUSIC is set to 0 (the other app is muted entirely),
@@ -149,10 +245,7 @@ class AudioPlayerManager(private val context: Context) {
                 maxAlarmVolume = audioManager?.getStreamMaxVolume(AudioManager.STREAM_ALARM) ?: 7
                 // Map the user's music loudness onto the alarm stream so
                 // the dub + background come out at a familiar volume.
-                val musicRatio = if (maxMusicVolume > 0 && initialMusicVolume > 0) {
-                    initialMusicVolume.toFloat() / maxMusicVolume
-                } else 0.7f
-                val alarmTarget = (musicRatio * maxAlarmVolume).toInt().coerceIn(1, maxAlarmVolume)
+                val alarmTarget = alarmTargetFor(initialMusicVolume)
                 audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
                 audioManager?.setStreamVolume(AudioManager.STREAM_ALARM, alarmTarget, 0)
                 Log.i(TAG, "Alarm mode: STREAM_MUSIC muted, STREAM_ALARM set to $alarmTarget/$maxAlarmVolume")
@@ -313,10 +406,7 @@ class AudioPlayerManager(private val context: Context) {
             // user may have changed the volume since session start).
             val currentMusicVolume = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC)
                 ?: initialMusicVolume
-            val musicRatio = if (maxMusicVolume > 0 && currentMusicVolume > 0) {
-                currentMusicVolume.toFloat() / maxMusicVolume
-            } else 0.7f
-            val alarmTarget = (musicRatio * maxAlarmVolume).toInt().coerceIn(1, maxAlarmVolume)
+            val alarmTarget = alarmTargetFor(currentMusicVolume)
             audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
             audioManager?.setStreamVolume(AudioManager.STREAM_ALARM, alarmTarget, 0)
             Log.i(TAG, "Switch to alarm: STREAM_MUSIC muted, STREAM_ALARM set to $alarmTarget/$maxAlarmVolume")
@@ -399,9 +489,16 @@ class AudioPlayerManager(private val context: Context) {
     fun setDubbingAudio(volume: Float, isMuted: Boolean) {
         currentVolume = volume.coerceIn(0f, 1f)
         isDubbingMuted = isMuted
-        val targetHardwareVolume = if (isMuted) 0f else volume.coerceIn(0f, 1f)
+        // FIX48: the slider was applied THREE times — software gain
+        // vol² × 1.35 in the playback loop AND AudioTrack.setVolume(vol)
+        // here, for a total of ≈ vol³ × 1.35 — so the dub collapsed
+        // fast below 1.0 (vol 0.5 → 0.17, vol 0.3 → 0.036). Now the
+        // slider is applied once, in the software gain; the track
+        // volume stays at full and is only 0 while muted (muting
+        // also skips the chunks in the loop, so no buffered audio
+        // leaks through).
         try {
-            audioTrack?.setVolume(targetHardwareVolume)
+            audioTrack?.setVolume(if (isMuted) 0f else 1f)
         } catch (e: Exception) {
             Log.e(TAG, "Error setting dubbing volume", e)
         }

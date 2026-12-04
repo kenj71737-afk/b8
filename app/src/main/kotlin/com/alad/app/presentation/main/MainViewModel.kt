@@ -24,8 +24,14 @@ class MainViewModel(private val repository: UserPreferencesRepository) : ViewMod
     val audioAmplitude: StateFlow<Float> = DubbingSessionRepository.audioAmplitude
     val catchUpSpeed: StateFlow<Float> = DubbingSessionRepository.catchUpSpeed
     val statusMessage: StateFlow<String> = DubbingSessionRepository.connectionStatus
-    // FIX46: headphone-routing warning (null = routing fine).
-    val routingWarning: StateFlow<String?> = DubbingSessionRepository.routingWarning
+    // FIX48: per-player headphone-routing warnings (null = routing
+    // fine) — FIX46's single shared slot let one player's success
+    // erase the other player's failure.
+    val routingWarningDub: StateFlow<String?> = DubbingSessionRepository.routingWarningDub
+    val routingWarningBackground: StateFlow<String?> = DubbingSessionRepository.routingWarningBackground
+    // FIX48: which device each track is actually playing through.
+    val routedDeviceDub: StateFlow<String> = DubbingSessionRepository.routedDeviceDub
+    val routedDeviceBackground: StateFlow<String> = DubbingSessionRepository.routedDeviceBackground
     val liveSubtitleText: StateFlow<String> = DubbingSessionRepository.liveSubtitleText
     val liveSourceSubtitleText: StateFlow<String> = DubbingSessionRepository.liveSourceSubtitleText
 

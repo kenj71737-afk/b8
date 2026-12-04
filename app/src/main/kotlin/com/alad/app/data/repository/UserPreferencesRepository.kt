@@ -32,7 +32,8 @@ class UserPreferencesRepository(private val context: Context) {
         // FIX29 (cách B): in external-app mode, remove the original voice
         // (centre-panned dialogue) and keep only the background, then dub
         // over it. The other app is muted entirely (STREAM_MUSIC -> 0) and
-        // the filtered background + dub play on the alarm stream.
+        // the filtered background + dub play on the notification stream
+        // (FIX49; was the alarm stream).
         val FILTER_ORIGINAL_VOICE = booleanPreferencesKey("filter_original_voice")
         // FIX35: dịch nguyên câu hoàn chỉnh — bật thì dặn Gemini chờ nhân
         // vật nói hết câu rồi dịch cả câu, tắt thì dịch ngay từng cụm ngắn

@@ -358,7 +358,8 @@ fun MainScreen(
                             // FIX29 (cách B): remove the original voice, keep
                             // only the background. The other app is muted
                             // entirely; the filtered background + dub play
-                            // on the alarm stream. Takes effect on the next
+                            // on the notification stream (FIX49; was the
+                            // alarm stream). Takes effect on the next
                             // dub start (stop/start the dub to apply).
                             Spacer(modifier = Modifier.height(12.dp))
                             Row(
@@ -373,7 +374,7 @@ fun MainScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text("Lọc giọng gốc, chỉ giữ tiếng nền", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                     Text(
-                                        if (filterOriginalVoice) "Đang bật: tắt hẳn tiếng app kia, giọng dịch + nhạc nền phát qua kênh báo thức"
+                                        if (filterOriginalVoice) "Đang bật: tắt hẳn tiếng app kia, giọng dịch + nhạc nền phát qua kênh thông báo"
                                         else "Tắt hẳn tiếng app kia — giọng dịch lồng vào nhạc nền gốc",
                                         color = TextSecondary,
                                         fontSize = 11.sp

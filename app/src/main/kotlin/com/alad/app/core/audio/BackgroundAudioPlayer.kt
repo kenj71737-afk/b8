@@ -21,15 +21,21 @@ import kotlinx.coroutines.launch
  * audio (music + effects, dialogue removed by [VocalRemover]) while the
  * translated voice is dubbed over it.
  *
- * The track uses USAGE_ALARM on purpose: in this mode the service mutes
- * the other app by setting STREAM_MUSIC to 0, so anything ALAD plays must
- * leave the music stream — otherwise the background and the dub would be
- * muted along with the original. The alarm stream has its own volume,
- * which AudioPlayerManager sets to match the user's music loudness when
- * the mode starts and restores when it stops.
+ * FIX49 — the track now uses USAGE_NOTIFICATION, not USAGE_ALARM:
+ * in this mode the service mutes the other app by setting STREAM_MUSIC
+ * to 0, so anything ALAD plays must leave the music stream — otherwise
+ * the background and the dub would be muted along with the original.
+ * The notification stream has its own volume, which AudioPlayerManager
+ * sets to match the user's music loudness when the mode starts and
+ * restores when it stops. The alarm stream was used until FIX48, but
+ * OriginOS forces USAGE_ALARM (STRATEGY_SONIFICATION) to the speaker
+ * even when setPreferredDevice reports success (FIX48 diagnosis,
+ * confirmed on the phone 04/12); USAGE_NOTIFICATION maps to
+ * STRATEGY_SONIFICATION_RESPECTFUL, which routes to the same device as
+ * the playing media — the Bluetooth earphones while the film plays.
  *
  * The capture config (see AudioCaptureManager) only matches
- * USAGE_MEDIA/GAME/UNKNOWN, so this USAGE_ALARM output is never
+ * USAGE_MEDIA/GAME/UNKNOWN, so this USAGE_NOTIFICATION output is never
  * re-captured — no feedback loop.
  *
  * [feedPcm] is called from the audio-capture thread; AudioTrack.write
@@ -44,8 +50,8 @@ import kotlinx.coroutines.launch
  * live while the picture is delayed. This player replays the captured
  * audio delayed by the picture delay, so the background (music, effects,
  * ambient noise) matches the picture again; the live WebView audio is
- * muted and the dub voice rides the same alarm stream. Filtered blocks
- * are queued with their arrival time and a playback loop writes each
+ * muted and the dub voice rides the same notification stream (FIX49).
+ * Filtered blocks are queued with their arrival time and a playback
  * block once it is due; blocks overdue by > 500 ms are dropped so a
  * delay decrease catches up instead of trailing behind.
  */
@@ -62,8 +68,10 @@ class BackgroundAudioPlayer(private val context: Context) {
 
     private var audioTrack: AudioTrack? = null
     private var audioManager: AudioManager? = null
-    // FIX44: route the alarm-stream background to earphones when they
-    // are connected (USAGE_ALARM otherwise goes to the phone speaker).
+    // FIX44: route the notification-stream background to earphones
+    // when they are connected (FIX49: was the alarm stream — the
+    // notification usage follows the media device instead of being
+    // forced to the speaker).
     private var deviceCallback: AudioDeviceCallback? = null
     private val vocalRemover = VocalRemover()
 
@@ -121,6 +129,12 @@ class BackgroundAudioPlayer(private val context: Context) {
      *  an override. */
     private var overrideSuspectStreak = 0
 
+    /** FIX49: true once the ROM-override diagnosis has fired (pin
+     *  PINNED but the track is still on the speaker twice in a row).
+     *  The service reads this to escalate: re-assert the earphones
+     *  as the system-wide active A2DP device (A2dpActivator). */
+    val isRomOverrideSuspected: Boolean get() = overrideSuspectStreak >= 2
+
     /** FIX44: pin the current track to connected earphones, if any.
      *  FIX46: the outcome is no longer ignored — a pin failure caused
      *  by the missing BLUETOOTH_CONNECT permission (or by the ROM
@@ -156,6 +170,10 @@ class BackgroundAudioPlayer(private val context: Context) {
      * PINNED while the track is still on the speaker is diagnosed
      * as a ROM override after 2 consecutive observations).
      * Returns true when a re-pin was actually attempted.
+     * FIX49: the override diagnosis now concerns USAGE_NOTIFICATION
+     * (was USAGE_ALARM); the service answers it by re-asserting the
+     * earphones as the active A2DP device (A2dpActivator, read via
+     * [isRomOverrideSuspected]).
      */
     fun tryRepinIfNeeded(): Boolean {
         val track = audioTrack ?: return false
@@ -172,7 +190,7 @@ class BackgroundAudioPlayer(private val context: Context) {
                 "FIX48: track reported PINNED but is actually routed to " +
                     "${HeadphoneRouter.routedDeviceLabel(track)} " +
                     "($overrideSuspectStreak/2) — ROM may be overriding " +
-                    "setPreferredDevice for USAGE_ALARM"
+                    "setPreferredDevice for USAGE_NOTIFICATION"
             )
             if (overrideSuspectStreak >= 2) {
                 onRoutingWarning?.invoke(
@@ -201,7 +219,11 @@ class BackgroundAudioPlayer(private val context: Context) {
     fun start() {
         audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val audioAttributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ALARM)
+            // FIX49: USAGE_NOTIFICATION, not USAGE_ALARM — the
+            // notification usage follows the media device (earphones)
+            // while the film plays; the alarm usage was forced to the
+            // speaker by OriginOS even with a successful pin.
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
             .build()
 
@@ -230,7 +252,7 @@ class BackgroundAudioPlayer(private val context: Context) {
         deviceCallback = audioManager?.let { manager ->
             HeadphoneRouter.registerCallback(manager) { applyHeadphoneRouting() }
         }
-        Log.i(TAG, "Background player started (alarm stream, ${SAMPLE_RATE}Hz stereo)")
+        Log.i(TAG, "Background player started (notification stream, ${SAMPLE_RATE}Hz stereo)")
 
         // FIX37: delayed playback loop. Each queued block is written once
         // (now - arrival) >= delayMs; with delay 0 that is immediately.

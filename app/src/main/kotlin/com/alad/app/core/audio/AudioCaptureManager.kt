@@ -114,9 +114,10 @@ class AudioCaptureManager {
                 .addMatchingUsage(AudioAttributes.USAGE_GAME)
                 .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
                 .build()
-            // NOTE: USAGE_ALARM is deliberately NOT matched — the filtered
-            // background plays on the alarm stream, so it must not be
-            // re-captured (that would feed the background back into itself).
+            // NOTE: USAGE_NOTIFICATION is deliberately NOT matched —
+            // the filtered background plays on the notification stream
+            // (FIX49; was USAGE_ALARM), so it must not be re-captured
+            // (that would feed the background back into itself).
 
             val format = AudioFormat.Builder()
                 .setEncoding(AUDIO_FORMAT)

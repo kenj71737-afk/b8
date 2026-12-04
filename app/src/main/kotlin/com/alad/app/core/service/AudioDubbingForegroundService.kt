@@ -18,6 +18,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.alad.app.core.audio.AudioCaptureManager
 import com.alad.app.core.audio.AudioPlayerManager
+import com.alad.app.core.audio.A2dpActivator
 import com.alad.app.core.audio.AudioUtils
 import com.alad.app.core.audio.AudioBurstDetector
 import com.alad.app.core.audio.BackgroundAudioPlayer
@@ -102,8 +103,13 @@ class AudioDubbingForegroundService : Service() {
     private var mediaProjection: MediaProjection? = null
     private var audioCaptureManager: AudioCaptureManager? = null
     private var audioPlayerManager: AudioPlayerManager? = null
-    // FIX29: filtered-background player (alarm stream), external-app mode only.
+    // FIX29: filtered-background player (notification stream since
+    // FIX49; was the alarm stream), external-app mode only.
     private var backgroundAudioPlayer: BackgroundAudioPlayer? = null
+    // FIX49: asserts the Bluetooth earphones as the system-wide active
+    // A2DP device while an alarm-mode session runs (supporting layer
+    // for the notification-usage switch; restored on stop).
+    private var a2dpActivator: A2dpActivator? = null
     private var webSocketManager: ALADWebSocketManager? = null
     private var settingsObservationJob: Job? = null
     private var catchUpJob: Job? = null
@@ -229,11 +235,12 @@ class AudioDubbingForegroundService : Service() {
                 // still works, but the original audio then plays live while
                 // the picture is delayed. In that case route the original
                 // audio through the delayed background player (system
-                // capture -> delay -> alarm stream) so it matches the
-                // picture, with the dub voice on the alarm stream too and
-                // the live WebView audio muted. Decided once at session
-                // start, like the other session flags. The voice-filter
-                // switch controls filtering in both alarm modes.
+                // capture -> delay -> notification stream, FIX49) so it
+                // matches the picture, with the dub voice on the
+                // notification stream too and the live WebView audio
+                // muted. Decided once at session start, like the other
+                // session flags. The voice-filter switch controls
+                // filtering in both alarm modes.
                 val useSystemCapture = externalAppMode || !BrowserAudioBridge.isActive
                 val browserDelayedBackground = !externalAppMode && useSystemCapture
                 val alarmMode = (externalAppMode && filterOriginalVoice || browserDelayedBackground) &&
@@ -408,7 +415,8 @@ class AudioDubbingForegroundService : Service() {
                         DubbingSessionRepository.setRoutingWarningDub(warning)
                     }
                     // FIX29: alarm mode mutes the other app (STREAM_MUSIC
-                    // -> 0) and moves the dub onto the alarm stream.
+                    // -> 0) and moves the dub onto the notification stream
+                    // (FIX49; was the alarm stream).
                     audioPlayerManager?.start(useAlarmStream = alarmMode)
                     audioPlayerManager?.setVoicePersona(voicePersona)
                     audioPlayerManager?.setDubbingAudio(volumeRatio, isDubbingMuted)
@@ -417,8 +425,9 @@ class AudioDubbingForegroundService : Service() {
 
                     if (alarmMode) {
                         // FIX29: play the voice-filtered background (music
-                        // + effects, dialogue removed) on the alarm stream
-                        // under the dub. The "original media" slider now
+                        // + effects, dialogue removed) on the notification
+                        // stream under the dub (FIX49; was the alarm
+                        // stream). The "original media" slider now
                         // drives this background loudness.
                         // FIX37: in browser delayed-background mode the
                         // filter follows the user's switch (off = the full
@@ -443,12 +452,29 @@ class AudioDubbingForegroundService : Service() {
                                 DubbingSessionRepository.selectedMediaDelayMs.value.toLong()
                             )
                             DubbingSessionRepository.setConnectionStatus(
-                                "Tiếng gốc đang trễ theo hình qua kênh báo thức — nhạc nền vẫn giữ nguyên"
+                                "Tiếng gốc đang trễ theo hình qua kênh thông báo — nhạc nền vẫn giữ nguyên"
                             )
                         } else {
-                            DubbingSessionRepository.setConnectionStatus("Đang lọc giọng gốc — tiếng nền + giọng dịch phát qua kênh báo thức")
+                            DubbingSessionRepository.setConnectionStatus("Đang lọc giọng gốc — tiếng nền + giọng dịch phát qua kênh thông báo")
                         }
-                        Log.i(TAG, "Voice-filter mode on: background player started (alarm stream)")
+                        Log.i(TAG, "Voice-filter mode on: background player started (notification stream)")
+                    }
+
+                    // FIX49: make the earphones the system-wide active
+                    // A2DP device while the session runs (supporting
+                    // layer — the primary fix is the notification
+                    // usage, which follows the media device; the media
+                    // device is the active A2DP device). Restored in
+                    // stopDubbing(). Usually a no-op: the system
+                    // activates a lone connected A2DP device itself.
+                    if (alarmMode) {
+                        val audioManager =
+                            getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+                        a2dpActivator = A2dpActivator(applicationContext, audioManager).also {
+                            it.activate { ok ->
+                                Log.i(TAG, "FIX49: A2DP active-device assert at session start: $ok")
+                            }
+                        }
                     }
                 }
 
@@ -908,6 +934,10 @@ class AudioDubbingForegroundService : Service() {
                 // 5-minute clock.
                 keyWatchdogJob?.cancel()
                 keyWatchdogJob = serviceScope.launch {
+                    // FIX49: whether the A2DP active-device escalation
+                    // has already fired this session (reset per session
+                    // — the job is recreated on every startDubbing).
+                    var a2dpEscalated = false
                     val rotationPolicy = RotationPolicy(
                         rotationIntervalMs = KEY_ROTATION_INTERVAL_MS,
                         forceRotationMs = FORCE_ROTATION_MS,
@@ -944,6 +974,31 @@ class AudioDubbingForegroundService : Service() {
                             it.tryRepinIfNeeded()
                             DubbingSessionRepository.setRoutedDeviceBackground(it.routedDeviceLabel())
                         }
+
+                        // FIX49: if either track is diagnosed as
+                        // ROM-overridden (pin PINNED but still on the
+                        // speaker twice in a row), re-assert the
+                        // earphones as the system-wide active A2DP
+                        // device once — the notification usage follows
+                        // the media device, and the media device is
+                        // the active A2DP device. Only in alarm mode
+                        // (the activator only exists then); resets
+                        // when the override clears, so a later
+                        // override escalates again.
+                        if (alarmMode) {
+                            val overrideSuspected =
+                                audioPlayerManager?.isRomOverrideSuspected == true ||
+                                    backgroundAudioPlayer?.isRomOverrideSuspected == true
+                            if (overrideSuspected && !a2dpEscalated) {
+                                a2dpEscalated = true
+                                Log.i(TAG, "FIX49: ROM-override suspected — re-asserting earphones as active A2DP device")
+                                a2dpActivator?.activate { ok ->
+                                    Log.i(TAG, "FIX49: A2DP re-assert result=$ok")
+                                }
+                            } else if (!overrideSuspected) {
+                                a2dpEscalated = false
+                            }
+                        }
                     }
                 }
 
@@ -952,19 +1007,27 @@ class AudioDubbingForegroundService : Service() {
                 // DRM fallback fires ~2s after the video starts playing),
                 // so FIX37's session-start decision misses it — the
                 // original audio would then play live while the picture is
-                // delayed. Same end state as FIX37: dub voice on the alarm
-                // stream, original audio delayed through the background
-                // player, live WebView audio muted. The dub voice keeps
+                // delayed. Same end state as FIX37: dub voice on the
+                // notification stream (FIX49; was the alarm stream),
+                // original audio delayed through the background player,
+                // live WebView audio muted. The dub voice keeps
                 // playing (its queue survives the track rebuild) and the
                 // translation input keeps flowing (stereo capture feeds
                 // Gemini the same mono downmix as before).
                 fun activateDelayedBackground(projection: MediaProjection) {
                     if (!delayedBackgroundActive.compareAndSet(false, true)) return
                     Log.w(TAG, "WebAudio died mid-session: activating delayed-background mode")
-                    // 1. Move the dub voice to the alarm stream first
-                    // (STREAM_MUSIC is about to be muted; the dub would
-                    // go silent otherwise).
+                    // 1. Move the dub voice to the notification stream
+                    // first (STREAM_MUSIC is about to be muted; the dub
+                    // would go silent otherwise).
                     audioPlayerManager?.switchToAlarmStream()
+                    // FIX49: the dub track was just rebuilt — re-assert
+                    // the earphones as the active A2DP device
+                    // (idempotent; picks up earphones connected since
+                    // session start).
+                    a2dpActivator?.activate { ok ->
+                        Log.i(TAG, "FIX49: A2DP re-assert after alarm switch: $ok")
+                    }
                     // 2. Start the background player with the current
                     // picture delay (the delay-updater collector keeps it
                     // matched from here on).
@@ -1009,7 +1072,7 @@ class AudioDubbingForegroundService : Service() {
                         }
                     )
                     DubbingSessionRepository.setConnectionStatus(
-                        "Trang web chặn âm thanh — tiếng gốc đang trễ theo hình qua kênh báo thức"
+                        "Trang web chặn âm thanh — tiếng gốc đang trễ theo hình qua kênh thông báo"
                     )
                 }
 
@@ -1136,6 +1199,12 @@ class AudioDubbingForegroundService : Service() {
 
         audioPlayerManager?.stop()
         audioPlayerManager = null
+
+        // FIX49: hand the active A2DP device back to whatever it was
+        // before the session (when there was one) and release the
+        // profile proxy.
+        a2dpActivator?.close()
+        a2dpActivator = null
 
         webSocketManager?.disconnect()
         webSocketManager = null

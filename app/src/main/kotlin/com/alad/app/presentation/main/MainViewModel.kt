@@ -59,7 +59,8 @@ class MainViewModel(private val repository: UserPreferencesRepository) : ViewMod
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     // FIX29: voice filter for external-app mode (mute the other app,
-    // keep only the background, dub over it on the alarm stream).
+    // keep only the background, dub over it on the notification stream,
+    // FIX49; was the alarm stream).
     val filterOriginalVoice: StateFlow<Boolean> = repository.filterOriginalVoiceFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 

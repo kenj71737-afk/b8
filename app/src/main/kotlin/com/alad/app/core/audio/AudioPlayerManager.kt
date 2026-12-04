@@ -47,6 +47,12 @@ class AudioPlayerManager(private val context: Context) {
      *  routing switch. Only warned about after 2 in a row. */
     private var overrideSuspectStreak = 0
 
+    /** FIX49: true once the ROM-override diagnosis has fired (pin
+     *  PINNED but the track is still on the speaker twice in a row).
+     *  The service reads this to escalate: re-assert the earphones
+     *  as the system-wide active A2DP device (A2dpActivator). */
+    val isRomOverrideSuspected: Boolean get() = overrideSuspectStreak >= 2
+
     /** FIX44: pin the current track to connected earphones, if any.
      *  FIX46: the outcome is no longer ignored — a pin failure caused
      *  by the missing BLUETOOTH_CONNECT permission (or by the ROM
@@ -93,10 +99,12 @@ class AudioPlayerManager(private val context: Context) {
      * Also the ROM-override diagnosis (FIX47 report §3.2.2): when
      * the pin keeps reporting PINNED but the track is still on the
      * speaker 10 s later — and again 10 s after that — the ROM is
-     * overriding setPreferredDevice for USAGE_ALARM. That is logged
-     * clearly (and warned in the UI) so the next build knows
-     * whether to pin via a BluetoothAdapter device instead. No
-     * BluetoothAdapter pinning in this build.
+     * overriding setPreferredDevice for USAGE_NOTIFICATION. That is
+     * logged clearly (and warned in the UI); the service answers it
+     * by re-asserting the earphones as the system-wide active A2DP
+     * device (A2dpActivator, read via [isRomOverrideSuspected]).
+     * If the override fires on the notification usage too, the next
+     * build's candidate is the media-strategy route (see FIX49 doc).
      */
     fun tryRepinIfNeeded(): Boolean {
         val track = audioTrack ?: return false
@@ -113,7 +121,7 @@ class AudioPlayerManager(private val context: Context) {
                 "FIX48: track reported PINNED but is actually routed to " +
                     "${HeadphoneRouter.routedDeviceLabel(track)} " +
                     "($overrideSuspectStreak/2) — ROM may be overriding " +
-                    "setPreferredDevice for USAGE_ALARM"
+                    "setPreferredDevice for USAGE_NOTIFICATION"
             )
             if (overrideSuspectStreak >= 2) {
                 onRoutingWarning?.invoke(
@@ -164,8 +172,13 @@ class AudioPlayerManager(private val context: Context) {
 
     private var initialMusicVolume: Int = -1
     private var maxMusicVolume: Int = 15
-    // FIX29 (cách B): in alarm mode the dub + filtered background play on
-    // the alarm stream while STREAM_MUSIC is 0 (the other app is muted).
+    // FIX29 (cách B): in alarm mode the dub + filtered background play
+    // on the notification stream (FIX49; was the alarm stream) while
+    // STREAM_MUSIC is 0 (the other app is muted).
+    // FIX49: the stream is now STREAM_NOTIFICATION, not STREAM_ALARM
+    // (USAGE_NOTIFICATION follows the media device instead of being
+    // forced to the speaker — see the FIX49 doc). The field names keep
+    // "Alarm" because they belong to the alarm MODE, not the stream.
     private var initialAlarmVolume: Int = -1
     private var maxAlarmVolume: Int = 7
     @Volatile private var alarmMode: Boolean = false
@@ -202,12 +215,16 @@ class AudioPlayerManager(private val context: Context) {
     }
 
     /**
-     * FIX48: map the user's music loudness onto the alarm stream.
+     * FIX48: map the user's music loudness onto the alarm MODE's stream
+     * (FIX49: STREAM_NOTIFICATION, was STREAM_ALARM).
      * Rounds instead of truncating (the old `.toInt()` lost up to a
      * whole step) and floors at 2 steps instead of 1 — the old
      * formula left the dub barely audible in the earphones whenever
      * the music was quiet at session start (FIX47 report §2.1: music
      * 5/15 gave alarm 2/7, music 3/15 gave alarm 1/7).
+     * FIX49: the target is now applied to STREAM_NOTIFICATION (same
+     * formula, same floor) — the stream changed, the mapping did not.
+     * The name keeps "alarm" because it is the alarm MODE's target.
      */
     private fun alarmTargetFor(musicVolume: Int): Int {
         val ratio = if (maxMusicVolume > 0 && musicVolume > 0) {
@@ -218,9 +235,21 @@ class AudioPlayerManager(private val context: Context) {
 
     /**
      * FIX29: when [useAlarmStream] is true (external-app mode + voice
-     * filter), the dub plays on the alarm stream instead of the assistant
-     * stream, STREAM_MUSIC is set to 0 (the other app is muted entirely),
-     * and the alarm volume is set to match the user's music loudness.
+     * filter), the dub plays on the notification stream instead of the
+     * assistant stream, STREAM_MUSIC is set to 0 (the other app is
+     * muted entirely), and the notification volume is set to match the
+     * user's music loudness.
+     * FIX49: the stream was the alarm stream until FIX48, and that is
+     * what OriginOS overrode — USAGE_ALARM maps to
+     * STRATEGY_SONIFICATION, which the ROM forces to the speaker even
+     * when setPreferredDevice reports success (FIX48 diagnosis,
+     * confirmed on the phone 04/12). USAGE_NOTIFICATION maps to
+     * STRATEGY_SONIFICATION_RESPECTFUL, whose rule is: while media is
+     * playing, route to the SAME device as the media — the Bluetooth
+     * earphones while the film plays. The notification stream has its
+     * own volume like the alarm stream, and it is not in the capture
+     * list (USAGE_MEDIA/GAME/UNKNOWN only), so no echo. "Alarm" in the
+     * parameter/field names is the MODE, not the stream.
      * No audio-focus request: the other app is muted by volume, and
      * asking for focus could make some video apps pause. Both volumes are
      * restored in [stop]. Default behaviour is unchanged.
@@ -241,21 +270,26 @@ class AudioPlayerManager(private val context: Context) {
 
         if (useAlarmStream) {
             try {
-                initialAlarmVolume = audioManager?.getStreamVolume(AudioManager.STREAM_ALARM) ?: -1
-                maxAlarmVolume = audioManager?.getStreamMaxVolume(AudioManager.STREAM_ALARM) ?: 7
-                // Map the user's music loudness onto the alarm stream so
-                // the dub + background come out at a familiar volume.
+                initialAlarmVolume = audioManager?.getStreamVolume(AudioManager.STREAM_NOTIFICATION) ?: -1
+                maxAlarmVolume = audioManager?.getStreamMaxVolume(AudioManager.STREAM_NOTIFICATION) ?: 7
+                // Map the user's music loudness onto the notification
+                // stream so the dub + background come out at a familiar
+                // volume (FIX49: was STREAM_ALARM).
                 val alarmTarget = alarmTargetFor(initialMusicVolume)
                 audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
-                audioManager?.setStreamVolume(AudioManager.STREAM_ALARM, alarmTarget, 0)
-                Log.i(TAG, "Alarm mode: STREAM_MUSIC muted, STREAM_ALARM set to $alarmTarget/$maxAlarmVolume")
+                audioManager?.setStreamVolume(AudioManager.STREAM_NOTIFICATION, alarmTarget, 0)
+                Log.i(TAG, "Alarm mode: STREAM_MUSIC muted, STREAM_NOTIFICATION set to $alarmTarget/$maxAlarmVolume")
             } catch (e: Exception) {
                 Log.w(TAG, "Could not set alarm-mode volumes", e)
             }
         }
 
         val audioAttributes = AudioAttributes.Builder()
-            .setUsage(if (useAlarmStream) AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_ASSISTANT)
+            // FIX49: USAGE_NOTIFICATION, not USAGE_ALARM — the
+            // notification usage follows the media device (earphones)
+            // while the film plays; the alarm usage was forced to the
+            // speaker by OriginOS even with a successful pin.
+            .setUsage(if (useAlarmStream) AudioAttributes.USAGE_NOTIFICATION else AudioAttributes.USAGE_ASSISTANT)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
 
@@ -299,8 +333,11 @@ class AudioPlayerManager(private val context: Context) {
         audioTrack?.play()
         setPlaybackSpeed(currentPlaybackSpeed)
         // FIX44: route the dub to earphones when they are connected
-        // (USAGE_ALARM otherwise goes to the phone speaker), and keep
-        // routing it when earphones are plugged/unplugged mid-session.
+        // (the notification usage follows the media device, but the
+        // pin is still needed so the track lands on the earphones
+        // even before/after media starts, and on wired/USB
+        // earphones), and keep routing it when earphones are
+        // plugged/unplugged mid-session.
         applyHeadphoneRouting()
         deviceCallback = audioManager?.let { manager ->
             HeadphoneRouter.registerCallback(manager) { applyHeadphoneRouting() }
@@ -387,29 +424,31 @@ class AudioPlayerManager(private val context: Context) {
     }
 
     /**
-     * FIX41: move the dub voice to the alarm stream mid-session. Used when
-     * the WebAudio tap dies after session start (CORS/DRM): the original
-     * audio is then delayed through the background player on the alarm
-     * stream, STREAM_MUSIC must be muted, and the dub would go silent if
-     * it stayed on the assistant usage. Rebuilds the AudioTrack with
-     * USAGE_ALARM and restarts the playback loop on the same scope, so
-     * queued translated audio survives and the initial voice hold is NOT
+     * FIX41: move the dub voice to the notification stream mid-session.
+     * Used when the WebAudio tap dies after session start (CORS/DRM):
+     * the original audio is then delayed through the background player
+     * on the notification stream, STREAM_MUSIC must be muted, and the
+     * dub would go silent if it stayed on the assistant usage. Rebuilds
+     * the AudioTrack with USAGE_NOTIFICATION (FIX49; was USAGE_ALARM)
+     * and restarts the playback loop on the same scope, so queued
+     * translated audio survives and the initial voice hold is NOT
      * re-applied (it was already applied at session start).
      */
     fun switchToAlarmStream() {
         if (alarmMode) return
         alarmMode = true
         try {
-            initialAlarmVolume = audioManager?.getStreamVolume(AudioManager.STREAM_ALARM) ?: -1
-            maxAlarmVolume = audioManager?.getStreamMaxVolume(AudioManager.STREAM_ALARM) ?: 7
-            // Map the CURRENT music loudness onto the alarm stream (the
-            // user may have changed the volume since session start).
+            initialAlarmVolume = audioManager?.getStreamVolume(AudioManager.STREAM_NOTIFICATION) ?: -1
+            maxAlarmVolume = audioManager?.getStreamMaxVolume(AudioManager.STREAM_NOTIFICATION) ?: 7
+            // Map the CURRENT music loudness onto the notification
+            // stream (the user may have changed the volume since
+            // session start). FIX49: was STREAM_ALARM.
             val currentMusicVolume = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC)
                 ?: initialMusicVolume
             val alarmTarget = alarmTargetFor(currentMusicVolume)
             audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
-            audioManager?.setStreamVolume(AudioManager.STREAM_ALARM, alarmTarget, 0)
-            Log.i(TAG, "Switch to alarm: STREAM_MUSIC muted, STREAM_ALARM set to $alarmTarget/$maxAlarmVolume")
+            audioManager?.setStreamVolume(AudioManager.STREAM_NOTIFICATION, alarmTarget, 0)
+            Log.i(TAG, "Switch to alarm: STREAM_MUSIC muted, STREAM_NOTIFICATION set to $alarmTarget/$maxAlarmVolume")
         } catch (e: Exception) {
             Log.w(TAG, "Could not set alarm-mode volumes", e)
         }
@@ -426,9 +465,10 @@ class AudioPlayerManager(private val context: Context) {
         } catch (e: Exception) {
             Log.w(TAG, "Could not abandon audio focus", e)
         }
-        // Rebuild the track with USAGE_ALARM. Cancel the playback loop
-        // first so it never writes to a released track; the channel keeps
-        // its queued chunks and the loop restarts on the same scope.
+        // Rebuild the track with USAGE_NOTIFICATION (FIX49; was
+        // USAGE_ALARM). Cancel the playback loop first so it never
+        // writes to a released track; the channel keeps its queued
+        // chunks and the loop restarts on the same scope.
         playbackJob?.cancel()
         playbackJob = null
         try {
@@ -439,7 +479,7 @@ class AudioPlayerManager(private val context: Context) {
         }
         audioTrack = null
         val audioAttributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
         val minBufferSize = AudioTrack.getMinBufferSize(SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT)
@@ -458,9 +498,9 @@ class AudioPlayerManager(private val context: Context) {
             .build()
         audioTrack?.play()
         setPlaybackSpeed(currentPlaybackSpeed)
-        // FIX44: the rebuilt alarm track needs routing again (a new
-        // track has no preferred device); the device callback registered
-        // in start() keeps handling plug/unplug after this.
+        // FIX44: the rebuilt notification track needs routing again (a
+        // new track has no preferred device); the device callback
+        // registered in start() keeps handling plug/unplug after this.
         applyHeadphoneRouting()
         launchPlaybackLoop()
     }
@@ -532,12 +572,13 @@ class AudioPlayerManager(private val context: Context) {
                 Log.w(TAG, "Error restoring STREAM_MUSIC volume", e)
             }
         }
-        // FIX29: restore the alarm volume too (it was raised for the dub).
+        // FIX29: restore the notification volume too (it was raised
+        // for the dub). FIX49: was STREAM_ALARM.
         if (alarmMode && initialAlarmVolume >= 0) {
             try {
-                audioManager?.setStreamVolume(AudioManager.STREAM_ALARM, initialAlarmVolume, 0)
+                audioManager?.setStreamVolume(AudioManager.STREAM_NOTIFICATION, initialAlarmVolume, 0)
             } catch (e: Exception) {
-                Log.w(TAG, "Error restoring STREAM_ALARM volume", e)
+                Log.w(TAG, "Error restoring STREAM_NOTIFICATION volume", e)
             }
         }
         alarmMode = false

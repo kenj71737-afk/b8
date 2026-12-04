@@ -1,6 +1,10 @@
 package com.alad.app.core.audio
 
 import android.Manifest
+import android.bluetooth.BluetoothA2dp
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioDeviceCallback
@@ -14,13 +18,17 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 
 /**
- * FIX44 — route the alarm-stream tracks (dub voice + delayed background)
+ * FIX44 — route the alarm-mode tracks (dub voice + delayed background)
  * to connected earphones instead of the phone speaker.
  *
- * Android routes USAGE_ALARM to the speaker by default (an alarm must
- * wake you even with earphones in), so in alarm mode the dub voice and
- * the delayed background come out of the phone speaker while the user
- * listens on earphones. [AudioTrack.setPreferredDevice] (API 31+) lets
+ * FIX49: the tracks used USAGE_ALARM until FIX48, and Android routes
+ * USAGE_ALARM to the speaker by default (an alarm must wake you even
+ * with earphones in) — OriginOS even overrides a successful pin and
+ * keeps the alarm usage on the speaker (FIX48 diagnosis, confirmed on
+ * the phone). Since FIX49 the tracks use USAGE_NOTIFICATION, whose
+ * strategy follows the media device, but the pin is still needed so a
+ * track lands on the earphones even before/after media starts, and on
+ * wired/USB earphones. [AudioTrack.setPreferredDevice] (API 31+) lets
  * a track pin itself to a specific output device; this helper finds the
  * connected earphones (wired headset/headphones, USB headset, then
  * Bluetooth A2DP) and pins the track to them. When no earphones are
@@ -244,5 +252,239 @@ object HeadphoneRouter {
             audioManager.unregisterAudioDeviceCallback(callback)
         } catch (_: Exception) {
         }
+    }
+}
+
+/**
+ * FIX49 — supporting layer for the OriginOS routing override: make the
+ * connected Bluetooth A2DP earphones the system-wide ACTIVE A2DP device
+ * ([BluetoothA2dp.setActiveDevice]).
+ *
+ * Why this is only the supporting layer, not the fix: the primary fix is
+ * the usage switch (alarm-mode tracks now use USAGE_NOTIFICATION, whose
+ * STRATEGY_SONIFICATION_RESPECTFUL follows the media device). The media
+ * device is the active A2DP device, so asserting it covers the
+ * "earphones connected but not the active device" case — and gives the
+ * watchdog something to escalate to when the ROM-override diagnosis
+ * fires. In the normal single-earphones case this is a no-op: the
+ * system itself activates a lone newly-connected A2DP device
+ * (A2dpService.setActiveDevice on connect), so expect "already the
+ * active A2DP device" in the log, not a switch.
+ *
+ * Permission (verified against AOSP BluetoothA2dp.java):
+ * [BluetoothA2dp.setActiveDevice] is a public API (since API 29 = this
+ * app's minSdk) annotated `@RequiresPermission(BLUETOOTH_CONNECT)` —
+ * it does NOT need BLUETOOTH_PRIVILEGED (that is only for the
+ * connection-policy APIs). The app already holds BLUETOOTH_CONNECT
+ * (FIX46). No SCO / setCommunicationDevice is involved: the audio
+ * stays stereo A2DP.
+ *
+ * Lifecycle: the service owns one instance per session — [activate] at
+ * session start (alarm mode) and on ROM-override escalation, [close]
+ * on stop (restores the previous active device when there was one;
+ * when there was none, the earphones stay active — the user is wearing
+ * them, and the system would have activated them on connect anyway).
+ * [activate] is idempotent and safe to call again mid-session.
+ */
+class A2dpActivator(private val context: Context, private val audioManager: AudioManager) {
+
+    companion object {
+        private const val TAG = "A2dpActivator"
+    }
+
+    private var proxy: BluetoothA2dp? = null
+    private var proxyPending = false
+    private val pendingCallbacks = mutableListOf<(Boolean) -> Unit>()
+    private var previousActive: BluetoothDevice? = null
+    private var previousRecorded = false
+    // FIX49: set by close() — a proxy that connects after the session
+    // stopped must be released at once, never activated.
+    private var closed = false
+
+    /**
+     * Make the connected A2DP earphones the active A2DP device.
+     * Asynchronous ([BluetoothAdapter.getProfileProxy] is async);
+     * [onDone] reports whether the earphones ended up active.
+     * Returns false immediately when there is nothing to activate
+     * (no Bluetooth, no permission, no A2DP earphones found).
+     */
+    fun activate(onDone: (Boolean) -> Unit = {}) {
+        if (closed) {
+            onDone(false)
+            return
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            Log.i(TAG, "FIX49: setActiveDevice needs API 29+")
+            onDone(false)
+            return
+        }
+        if (!HeadphoneRouter.hasBluetoothPermission(context)) {
+            Log.w(TAG, "FIX49: BLUETOOTH_CONNECT missing — cannot assert active A2DP device")
+            onDone(false)
+            return
+        }
+        val adapter = try {
+            context.getSystemService(BluetoothManager::class.java)?.adapter
+        } catch (e: Exception) {
+            Log.w(TAG, "FIX49: BluetoothManager unavailable", e)
+            null
+        }
+        if (adapter == null || !adapter.isEnabled) {
+            Log.i(TAG, "FIX49: Bluetooth off or unavailable — no active-device assert")
+            onDone(false)
+            return
+        }
+        proxy?.let { runActivation(it, onDone); return }
+        pendingCallbacks += onDone
+        if (proxyPending) return
+        proxyPending = true
+        val listener = object : BluetoothProfile.ServiceListener {
+            override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+                proxyPending = false
+                this@A2dpActivator.proxy = proxy as? BluetoothA2dp
+                val callbacks = pendingCallbacks.toList()
+                pendingCallbacks.clear()
+                val p = this@A2dpActivator.proxy
+                if (p == null) {
+                    Log.w(TAG, "FIX49: A2DP proxy connected as the wrong profile")
+                    callbacks.forEach { it(false) }
+                    return
+                }
+                if (closed) {
+                    // Session already stopped while the proxy was
+                    // connecting — release it, never activate.
+                    try {
+                        val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
+                        adapter?.closeProfileProxy(BluetoothProfile.A2DP, p)
+                    } catch (_: Exception) {
+                    }
+                    this@A2dpActivator.proxy = null
+                    callbacks.forEach { it(false) }
+                    return
+                }
+                var result = false
+                try {
+                    result = runActivation(p)
+                } catch (e: Exception) {
+                    Log.w(TAG, "FIX49: activation failed", e)
+                }
+                callbacks.forEach { it(result) }
+            }
+
+            override fun onServiceDisconnected(profile: Int) {
+                proxy = null
+            }
+        }
+        try {
+            adapter.getProfileProxy(context, listener, BluetoothProfile.A2DP)
+        } catch (e: Exception) {
+            proxyPending = false
+            val callbacks = pendingCallbacks.toList()
+            pendingCallbacks.clear()
+            Log.w(TAG, "FIX49: getProfileProxy failed", e)
+            callbacks.forEach { it(false) }
+        }
+    }
+
+    /**
+     * The actual switch, given a connected A2DP proxy. Matches the
+     * earphones [HeadphoneRouter] sees (by MAC address, then by name,
+     * then the single connected device) against the profile's connected
+     * devices and makes that device active. Records the previous active
+     * device the first time, for [restorePrevious].
+     */
+    private fun runActivation(proxy: BluetoothA2dp, onDone: (Boolean) -> Unit = {}) {
+        val result = runActivation(proxy)
+        onDone(result)
+    }
+
+    private fun runActivation(proxy: BluetoothA2dp): Boolean {
+        val headphones = HeadphoneRouter.findHeadphones(audioManager)
+        if (headphones == null || headphones.type != AudioDeviceInfo.TYPE_BLUETOOTH_A2DP) {
+            Log.i(
+                TAG,
+                "FIX49: no Bluetooth A2DP earphones to activate " +
+                    "(found=${headphones?.let { it.type } ?: "none"})"
+            )
+            return false
+        }
+        val connected = try {
+            proxy.connectedDevices
+        } catch (e: Exception) {
+            Log.w(TAG, "FIX49: getConnectedDevices failed", e)
+            return false
+        }
+        val target = connected.firstOrNull { it.address == headphones.address }
+            ?: connected.firstOrNull { it.name == headphones.productName?.toString() }
+            ?: connected.singleOrNull()
+        if (target == null) {
+            Log.w(
+                TAG,
+                "FIX49: A2DP earphones visible to AudioManager but not " +
+                    "connected via BluetoothA2dp (connected=${connected.size})"
+            )
+            return false
+        }
+        val current = try {
+            proxy.activeDevice
+        } catch (e: Exception) {
+            Log.w(TAG, "FIX49: getActiveDevice failed", e)
+            null
+        }
+        if (current?.address == target.address) {
+            Log.i(TAG, "FIX49: ${target.name} is already the active A2DP device")
+            return true
+        }
+        if (!previousRecorded) {
+            previousActive = current
+            previousRecorded = true
+        }
+        return try {
+            val ok = proxy.setActiveDevice(target)
+            Log.i(
+                TAG,
+                "FIX49: setActiveDevice(${target.name}, ${target.address}) -> $ok " +
+                    "(was ${current?.name ?: "none"})"
+            )
+            ok
+        } catch (e: Exception) {
+            Log.w(TAG, "FIX49: setActiveDevice failed", e)
+            false
+        }
+    }
+
+    /**
+     * Best-effort: hand the active A2DP device back to whatever it was
+     * before this session. Only restores when there WAS a previous
+     * active device — when there was none (earphones connected but not
+     * active), the earphones stay active: the user is wearing them.
+     */
+    fun restorePrevious() {
+        val p = proxy ?: return
+        val prev = previousActive
+        if (prev == null) {
+            Log.i(TAG, "FIX49: no previous active A2DP device to restore — leaving earphones active")
+            return
+        }
+        try {
+            val ok = p.setActiveDevice(prev)
+            Log.i(TAG, "FIX49: restored previous active A2DP device ${prev.name} -> $ok")
+        } catch (e: Exception) {
+            Log.w(TAG, "FIX49: restoring previous active device failed", e)
+        }
+    }
+
+    /** Restore the previous active device (if any) and release the
+     *  profile proxy. Call once when the session stops. */
+    fun close() {
+        closed = true
+        restorePrevious()
+        try {
+            val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
+            proxy?.let { adapter?.closeProfileProxy(BluetoothProfile.A2DP, it) }
+        } catch (e: Exception) {
+            Log.w(TAG, "FIX49: closeProfileProxy failed", e)
+        }
+        proxy = null
     }
 }

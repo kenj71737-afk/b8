@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.graphics.RectF
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
@@ -22,6 +23,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -89,6 +92,23 @@ class MainActivity : AppCompatActivity() {
     private lateinit var micRow: View
     private lateinit var errorsRow: View
     private lateinit var statusRow: View
+    /** v1.0.44 — manual subtitle-region picker ("Chọn vùng phụ đề"):
+     * the row under the dub button (button + status line), the
+     * FrameLayout that holds the WebView (the frame is drawn over
+     * it), the draggable frame itself, and its Done/Cancel bar.
+     * The frame is drawn INSIDE the app (a plain View on top of
+     * the WebView) — no SYSTEM_ALERT_WINDOW permission, no overlay
+     * service. */
+    private lateinit var ocrRegionRow: LinearLayout
+    private lateinit var ocrRegionButton: Button
+    private lateinit var ocrRegionStatus: TextView
+    private lateinit var videoFrame: FrameLayout
+    private lateinit var regionSelectView: RegionSelectView
+    private lateinit var regionSelectBar: LinearLayout
+    private lateinit var regionDoneButton: Button
+    private lateinit var regionCancelButton: Button
+    /** v1.0.44 — true while the region picker is open. */
+    private var selectingRegion = false
     /** v1.0.6 — true while the app's own fullscreen ("Phóng to") is on:
      * only the WebView + subtitle + HUD + fullscreen bar stay visible,
      * the delay canvas keeps running inside the WebView, so picture and
@@ -697,6 +717,19 @@ class MainActivity : AppCompatActivity() {
         micRow = findViewById(R.id.micRow)
         errorsRow = findViewById(R.id.errorsRow)
         statusRow = findViewById(R.id.statusRow)
+        // v1.0.44 — manual subtitle-region picker.
+        videoFrame = findViewById(R.id.videoFrame)
+        ocrRegionRow = findViewById(R.id.ocrRegionRow)
+        ocrRegionButton = findViewById(R.id.ocrRegionButton)
+        ocrRegionStatus = findViewById(R.id.ocrRegionStatus)
+        regionSelectView = findViewById(R.id.regionSelectView)
+        regionSelectBar = findViewById(R.id.regionSelectBar)
+        regionDoneButton = findViewById(R.id.regionDoneButton)
+        regionCancelButton = findViewById(R.id.regionCancelButton)
+        ocrRegionButton.setOnClickListener { enterRegionSelect() }
+        regionDoneButton.setOnClickListener { exitRegionSelect(save = true) }
+        regionCancelButton.setOnClickListener { exitRegionSelect(save = false) }
+        updateOcrRegionStatus()
 
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
@@ -1016,9 +1049,14 @@ class MainActivity : AppCompatActivity() {
      */
     private fun enterAppFullscreen() {
         if (appFullscreen || customView != null) return
+        // v1.0.44 — the picker cannot stay open under fullscreen
+        // (its Done/Cancel bar and button row are hidden there):
+        // drop the selection, keep the previously saved region.
+        if (selectingRegion) exitRegionSelect(save = false)
         appFullscreen = true
         urlRow.visibility = View.GONE
         dubRow.visibility = View.GONE
+        ocrRegionRow.visibility = View.GONE
         fileRow.visibility = View.GONE
         micRow.visibility = View.GONE
         errorsRow.visibility = View.GONE
@@ -1035,6 +1073,7 @@ class MainActivity : AppCompatActivity() {
         appFullscreen = false
         urlRow.visibility = View.VISIBLE
         dubRow.visibility = View.VISIBLE
+        ocrRegionRow.visibility = View.VISIBLE
         fileRow.visibility = View.VISIBLE
         micRow.visibility = View.VISIBLE
         errorsRow.visibility = View.VISIBLE
@@ -1042,6 +1081,138 @@ class MainActivity : AppCompatActivity() {
         fullscreenBar.visibility = View.GONE
         try { supportActionBar?.show() } catch (_: Exception) { }
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+    }
+
+    /**
+     * v1.0.44 — manual subtitle-region picker ("Chọn vùng phụ đề").
+     *
+     * The user draws a rectangle around the exact subtitle line
+     * while the video plays; OCR then crops ONLY that rectangle
+     * (band + adaptive lock bypassed, see OcrCapture). The frame
+     * is a plain View drawn INSIDE the app on top of the WebView —
+     * no SYSTEM_ALERT_WINDOW permission, no overlay service.
+     *
+     * Works any time (video playing or not, dubbing or not): the
+     * region is saved to Prefs immediately on "Xong" and, when a
+     * session is running, pushed to the live capture at once
+     * (ACTION_OCR_MANUAL_RECT) so the effect is visible without
+     * restarting. "Hủy" keeps the previously saved region.
+     *
+     * The initial frame: the saved manual region when one exists
+     * (the user is adjusting it), else the current automatic band
+     * (70..85% of the <video> rect when known, else of the
+     * WebView) so the frame already sits near the subtitle line.
+     */
+    private fun enterRegionSelect() {
+        if (selectingRegion) return
+        selectingRegion = true
+        // The app's own Vietnamese overlay sits at the bottom of
+        // the frame and would cover the subtitle line while the
+        // user frames it — hide it; the next subtitle broadcast
+        // re-shows it (see dubReceiver TYPE_SUBTITLE).
+        subtitleView.visibility = View.GONE
+        val frameW = videoFrame.width.toFloat()
+        val frameH = videoFrame.height.toFloat()
+        val initial = when {
+            frameW <= 0f || frameH <= 0f -> null
+            Prefs.ocrManualRect(this) != null ->
+                screenFractionsToFrameRect(Prefs.ocrManualRect(this)!!)
+            lastVideoRectSent != null -> {
+                // Automatic band: 70..85% of the <video> rect,
+                // 3% side inset — the same band OCR uses now.
+                val v = screenFractionsToFrameRect(lastVideoRectSent!!)
+                RectF(
+                    v.left + v.width() * 0.03f,
+                    v.top + v.height() * 0.70f,
+                    v.right - v.width() * 0.03f,
+                    v.top + v.height() * 0.85f
+                )
+            }
+            else -> RectF(frameW * 0.03f, frameH * 0.70f, frameW * 0.97f, frameH * 0.85f)
+        }
+        if (initial != null) regionSelectView.setRect(initial)
+        regionSelectView.visibility = View.VISIBLE
+        regionSelectView.bringToFront()
+        regionSelectBar.visibility = View.VISIBLE
+        regionSelectBar.bringToFront()
+    }
+
+    /** v1.0.44 — leave region selection. When [save] is true the
+     * drawn frame is stored in Prefs (screen fractions) and pushed
+     * to the live capture; when false the previous region is kept
+     * untouched. */
+    private fun exitRegionSelect(save: Boolean) {
+        if (!selectingRegion) return
+        selectingRegion = false
+        regionSelectView.visibility = View.GONE
+        regionSelectBar.visibility = View.GONE
+        if (save) {
+            val rect = regionSelectView.getRect()
+            val fractions = rect?.let { frameRectToScreenFractions(it) }
+            if (fractions != null) {
+                Prefs.setOcrManualRect(this, fractions)
+                sendManualRectToService(fractions)
+                Toast.makeText(this, R.string.ocr_region_saved, Toast.LENGTH_SHORT).show()
+            }
+        }
+        updateOcrRegionStatus()
+    }
+
+    /** v1.0.44 — push the hand-picked region to the running service
+     * (or clear it: null). No-op when nothing is dubbing — the
+     * next session reads the saved region from Prefs at startDub. */
+    private fun sendManualRectToService(rect: FloatArray?) {
+        if (!dubbing) return
+        try {
+            val intent = Intent(this, DubbingService::class.java).apply {
+                action = DubbingService.ACTION_OCR_MANUAL_RECT
+                if (rect != null) putExtra(DubbingService.EXTRA_OCR_MANUAL_RECT, rect)
+            }
+            startService(intent)
+        } catch (_: Exception) { }
+    }
+
+    /** v1.0.44 — the status line under "Chọn vùng phụ đề": which
+     * region OCR is using right now (hand-picked or automatic).
+     * Refreshed in onCreate, onResume and after every pick/clear
+     * (the user may have changed it in Settings). */
+    private fun updateOcrRegionStatus() {
+        ocrRegionStatus.text = if (Prefs.ocrManualRectUse(this)) {
+            getString(R.string.ocr_region_manual)
+        } else {
+            getString(R.string.ocr_region_auto)
+        }
+    }
+
+    /** v1.0.44 — screen fractions (0..1 of the display) -> pixels
+     * inside the video FrameLayout (the RegionSelectView's own
+     * coordinate space). */
+    private fun screenFractionsToFrameRect(f: FloatArray): RectF {
+        val dm = resources.displayMetrics
+        val loc = IntArray(2)
+        videoFrame.getLocationOnScreen(loc)
+        return RectF(
+            f[0] * dm.widthPixels - loc[0],
+            f[1] * dm.heightPixels - loc[1],
+            f[2] * dm.widthPixels - loc[0],
+            f[3] * dm.heightPixels - loc[1]
+        )
+    }
+
+    /** v1.0.44 — pixels inside the video FrameLayout -> screen
+     * fractions (0..1 of the display). The MediaProjection capture
+     * is the full screen, so screen fractions map straight onto
+     * the captured frame. */
+    private fun frameRectToScreenFractions(r: RectF): FloatArray {
+        val dm = resources.displayMetrics
+        val loc = IntArray(2)
+        videoFrame.getLocationOnScreen(loc)
+        return floatArrayOf(
+            ((loc[0] + r.left) / dm.widthPixels).coerceIn(0f, 1f),
+            ((loc[1] + r.top) / dm.heightPixels).coerceIn(0f, 1f),
+            ((loc[0] + r.right) / dm.widthPixels).coerceIn(0f, 1f),
+            ((loc[1] + r.bottom) / dm.heightPixels).coerceIn(0f, 1f)
+        )
     }
 
     private fun applyImmersiveFlags() {
@@ -1474,6 +1645,9 @@ class MainActivity : AppCompatActivity() {
         // v1.0.6 — system UI flags are reset when the activity pauses
         // (Home, notification shade); re-apply them if still fullscreen.
         if (appFullscreen) applyImmersiveFlags()
+        // v1.0.44 — the manual region may have been changed in
+        // Settings (toggle/clear) while this activity was away.
+        updateOcrRegionStatus()
         val filter = IntentFilter(DubbingService.ACTION_DUB_EVENT)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(dubReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -1490,6 +1664,12 @@ class MainActivity : AppCompatActivity() {
     override fun onBackPressed() {
         if (customView != null) {
             customViewCallback?.onCustomViewHidden()
+            return
+        }
+        // v1.0.44 — Back closes the region picker first (cancel:
+        // the previously saved region is kept), before anything else.
+        if (selectingRegion) {
+            exitRegionSelect(save = false)
             return
         }
         // v1.0.6 — Back leaves the app's fullscreen first.

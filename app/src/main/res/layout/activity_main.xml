@@ -50,6 +50,35 @@
             android:text="@string/stop_dub" />
     </LinearLayout>
 
+    <!-- v1.0.44 — manual subtitle-region picker: one tap opens the
+         draggable frame over the video ("Chọn vùng phụ đề"); the
+         status line next to it says which region OCR is using
+         (hand-picked or automatic). -->
+    <LinearLayout
+        android:id="@+id/ocrRegionRow"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:paddingLeft="8dp"
+        android:paddingRight="8dp">
+
+        <Button
+            android:id="@+id/ocrRegionButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/ocr_region_button" />
+
+        <TextView
+            android:id="@+id/ocrRegionStatus"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:paddingStart="8dp"
+            android:text="@string/ocr_region_auto"
+            android:textSize="12sp" />
+    </LinearLayout>
+
     <LinearLayout
         android:id="@+id/fileRow"
         android:layout_width="match_parent"
@@ -192,6 +221,7 @@
         android:textSize="11sp" />
 
     <FrameLayout
+        android:id="@+id/videoFrame"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1">
@@ -328,6 +358,43 @@
                 android:layout_height="wrap_content"
                 android:layout_marginLeft="8dp"
                 android:text="@string/delay_plus" />
+        </LinearLayout>
+
+        <!-- v1.0.44 — manual subtitle-region picker (last children =
+             topmost): the draggable frame (dims everything outside
+             the rectangle so the subtitle line shows through) and
+             its Done/Cancel bar at the top. Both GONE until the
+             user taps "Chọn vùng phụ đề". Drawn INSIDE the app on
+             top of the WebView — no system overlay permission. -->
+        <com.dublive.live.RegionSelectView
+            android:id="@+id/regionSelectView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/regionSelectBar"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|center_horizontal"
+            android:orientation="horizontal"
+            android:padding="8dp"
+            android:visibility="gone">
+
+            <Button
+                android:id="@+id/regionDoneButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@color/dub_accent"
+                android:text="@string/ocr_region_done"
+                android:textColor="@color/dub_black" />
+
+            <Button
+                android:id="@+id/regionCancelButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="8dp"
+                android:text="@string/ocr_region_cancel" />
         </LinearLayout>
     </FrameLayout>
 </LinearLayout>

@@ -72,6 +72,14 @@ class SettingsActivity : AppCompatActivity() {
     /** v1.0.40 — OCR exclusivity hint: shown when OCR is on (the
      * other modes are disabled while OCR is the only source). */
     private lateinit var ocrExclusiveHint: TextView
+    /** v1.0.44 — manual subtitle region ("Chọn vùng phụ đề"): use
+     * the hand-picked rectangle instead of the automatic band +
+     * adaptive lock (only meaningful when a region was saved),
+     * the status line showing the saved region, and the button
+     * that deletes it (back to automatic). */
+    private lateinit var ocrManualUseCheck: CheckBox
+    private lateinit var ocrManualStatus: TextView
+    private lateinit var ocrClearRegionButton: Button
     /** v1.0.29 — device-voice (Google TTS) picker + rate/pitch.
      * [ttsVoiceNames] parallels the spinner rows: the Voice name
      * per row ("" = automatic best voice). */
@@ -119,6 +127,25 @@ class SettingsActivity : AppCompatActivity() {
         subtitleModeCheck = findViewById(R.id.subtitleModeCheck)
         ocrModeCheck = findViewById(R.id.ocrModeCheck)
         ocrExclusiveHint = findViewById(R.id.ocrExclusiveHint)
+        // v1.0.44 — manual subtitle region: use/clear the
+        // hand-picked rectangle.
+        ocrManualUseCheck = findViewById(R.id.ocrManualUseCheck)
+        ocrManualStatus = findViewById(R.id.ocrManualStatus)
+        ocrClearRegionButton = findViewById(R.id.ocrClearRegionButton)
+        ocrClearRegionButton.setOnClickListener {
+            Prefs.clearOcrManualRect(this)
+            ocrManualUseCheck.isChecked = false
+            updateOcrManualStatus()
+            updateOcrExclusivity()
+            // Tell the running session (if any) to drop the manual
+            // region at once; the next session reads Prefs anyway.
+            try {
+                startService(Intent(this, DubbingService::class.java).apply {
+                    action = DubbingService.ACTION_OCR_MANUAL_RECT
+                })
+            } catch (_: Exception) { }
+            Toast.makeText(this, R.string.ocr_region_cleared, Toast.LENGTH_SHORT).show()
+        }
         ttsVoiceSpinner = findViewById(R.id.ttsVoiceSpinner)
         ttsRateSeek = findViewById(R.id.ttsRateSeek)
         ttsRateLabel = findViewById(R.id.ttsRateLabel)
@@ -273,6 +300,13 @@ class SettingsActivity : AppCompatActivity() {
         updateOcrExclusivity()
         ocrModeCheck.setOnCheckedChangeListener { _, _ -> updateOcrExclusivity() }
 
+        // v1.0.44 — manual region toggle + status: the checkbox is
+        // only tappable when a region was saved (and OCR is on);
+        // the status shows the saved fractions, or that none
+        // exists yet (pick one from the main screen).
+        ocrManualUseCheck.isChecked = Prefs.ocrManualRectUse(this)
+        updateOcrManualStatus()
+
         // v1.0.31 — dub sentence length vs the original (Live setup
         // prompt only, default Vừa ~0.85x) and the stretch ceiling
         // (default 1.35x, may be lowered to 1.20x). Both are saved
@@ -396,6 +430,23 @@ class SettingsActivity : AppCompatActivity() {
         accurateModeCheck.isEnabled = !ocrOn
         forceGroqCheck.isEnabled = !ocrOn
         ocrExclusiveHint.visibility = if (ocrOn) android.view.View.VISIBLE else android.view.View.GONE
+        // v1.0.44 — the manual-region toggle only matters when OCR
+        // is on AND a region was saved; without a saved region it
+        // has nothing to use.
+        ocrManualUseCheck.isEnabled = ocrOn && Prefs.ocrManualRect(this) != null
+        ocrClearRegionButton.isEnabled = Prefs.ocrManualRect(this) != null
+    }
+
+    /** v1.0.44 — the manual-region status line: the saved rectangle
+     * (screen fractions, 2 decimals) or "no region yet". */
+    private fun updateOcrManualStatus() {
+        val rect = Prefs.ocrManualRect(this)
+        ocrManualStatus.text = if (rect == null) {
+            getString(R.string.settings_ocr_manual_none)
+        } else {
+            val f = rect.joinToString(", ") { "%.2f".format(it) }
+            getString(R.string.settings_ocr_manual_saved, f)
+        }
     }
 
     private fun save() {
@@ -421,6 +472,11 @@ class SettingsActivity : AppCompatActivity() {
             .putBoolean(Prefs.KEY_SUBTITLE_MODE, subtitleModeCheck.isChecked)
             // v1.0.39 — OCR mode (read burned-in subtitles from the screen).
             .putBoolean(Prefs.KEY_OCR_MODE, ocrModeCheck.isChecked)
+            // v1.0.44 — use the hand-picked subtitle region (only
+            // takes effect when a region was actually saved;
+            // Prefs.ocrManualRectUse enforces that too). The region
+            // itself is saved by MainActivity on "Xong", not here.
+            .putBoolean(Prefs.KEY_OCR_MANUAL_USE, ocrManualUseCheck.isChecked)
             // v1.0.29 — device voice ("" = automatic best voice),
             // read rate and pitch.
             .putString(

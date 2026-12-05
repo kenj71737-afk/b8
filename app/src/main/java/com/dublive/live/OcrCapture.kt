@@ -59,6 +59,20 @@ import java.util.concurrent.Executor
  * and a line that stays byte-identical for >= 8 consecutive polls
  * (~6.4 s) is static UI, not dialogue, and is dropped.
  *
+ * v1.0.44 — MANUAL REGION (the user draws the rectangle):
+ * the automatic band + adaptive lock still guess, and on real
+ * videos the guess is sometimes wrong (too wide, locked onto the
+ * wrong line). "Chọn vùng phụ đề" on the main screen shows a
+ * draggable/resizable frame over the video; when the user taps
+ * "Xong" the frame is saved as screen fractions
+ * ([manualRectF]) and OCR crops EXACTLY that rectangle — the
+ * band and the lock are bypassed entirely, a video-rect update
+ * never moves it, and it survives app restarts (Prefs). The
+ * per-line filters (Latin, static, dedup) still run INSIDE the
+ * hand-picked region, in case the frame is drawn a little wide.
+ * Clearing the region (Settings) or toggling it off returns to
+ * the automatic band + lock.
+ *
  * v1.0.42 — ROOT CAUSE of every OCR failure so far: the bitmaps were
  * recycled before ML Kit read them. `TextRecognizer.process()` is
  * ASYNC (MobileVisionBase queues the detection on ML Kit's executor
@@ -94,6 +108,17 @@ class OcrCapture(
      * reads it in [cropSubtitleBand]. */
     @Volatile
     private var webRectF: FloatArray?,
+    /** v1.0.44 — the HAND-PICKED subtitle region (screen fractions,
+     * left/top/right/bottom, 0..1), or null to use the automatic
+     * band + adaptive lock. The user drew this rectangle around
+     * the exact subtitle line ("Chọn vùng phụ đề"), so it IS the
+     * crop — no band fractions are applied inside it, the
+     * adaptive lock never overrides it, and a video-rect update
+     * never moves it. Volatile: the service thread writes it
+     * (manual-rect intent), the OCR thread reads it in
+     * [cropSubtitleBand]. */
+    @Volatile
+    var manualRectF: FloatArray? = null,
     private val onText: (String) -> Unit,
     private val onError: (String) -> Unit,
     /** v1.0.41 — the VirtualDisplay is up but no frame has arrived
@@ -267,6 +292,30 @@ class OcrCapture(
     private val lineTracks = java.util.concurrent.ConcurrentHashMap<String, Int>()
     /** text -> poll index it was last emitted (dedup window). */
     private val emittedLinePolls = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    /** v1.0.44 — the user picked / cleared a manual subtitle
+     * region mid-session (or the service applies the saved one):
+     * replace the manual crop rect and drop the adaptive lock —
+     * the hand-picked rect is the source of truth, the lock must
+     * never fight it. A null rect returns to the automatic band
+     * + lock. The lock reset is posted to the OCR thread so it
+     * cannot race the next crop; the rect itself is volatile, so
+     * the next crop already uses it. Safe to call any time. */
+    fun setManualRect(rect: FloatArray?) {
+        if (rect != null && (rect.size != 4 || rect[2] <= rect[0] || rect[3] <= rect[1])) return
+        manualRectF = rect
+        val h = handler
+        if (h != null) {
+            try {
+                h.post { resetLockState() }
+            } catch (_: Exception) {
+                resetLockState()
+            }
+        } else {
+            resetLockState()
+        }
+        Log.i(TAG, if (rect == null) "ocr manual rect cleared (back to auto)" else "ocr manual rect set: ${rect.joinToString(",")}")
+    }
 
     /** v1.0.43 — the <video> element moved / changed size (scroll,
      * fullscreen, episode change): replace the OCR frame and drop
@@ -471,6 +520,40 @@ class OcrCapture(
     private fun cropSubtitleBand(bitmap: Bitmap, trueW: Int, trueH: Int): CropResult? {
         val capW = trueW
         val capH = trueH
+        // v1.0.44 — HAND-PICKED region: the user drew this rectangle
+        // around the exact subtitle line, so it IS the crop — no
+        // band fractions, no adaptive lock, no video-rect math.
+        // The rect is screen fractions and the capture is the full
+        // screen, so it maps straight onto capture pixels. No side
+        // inset: the user already framed the line precisely, and an
+        // inset could cut edge characters. The band fractions are
+        // still computed (relative to the video rect) so ML Kit
+        // line boxes map to video-height fractions the same way
+        // as the automatic path (only used for line tracking).
+        val m = manualRectF
+        if (m != null && m.size == 4 && m[2] > m[0] && m[3] > m[1]) {
+            val x = (m[0] * capW).toInt().coerceIn(0, capW - 1)
+            val y = (m[1] * capH).toInt().coerceIn(0, capH - 1)
+            val w = ((m[2] - m[0]) * capW).toInt().coerceAtLeast(1)
+            val h = ((m[3] - m[1]) * capH).toInt().coerceAtLeast(1)
+            val cw = minOf(w, capW - x)
+            val ch = minOf(h, capH - y)
+            if (cw < 20 || ch < 10) return null
+            val r = webRectF
+            val (bandTopF, bandBottomF) =
+                if (r != null && r.size == 4 && r[3] > r[1]) {
+                    ((m[1] - r[1]) / (r[3] - r[1])).coerceIn(0f, 1f) to
+                        ((m[3] - r[1]) / (r[3] - r[1])).coerceIn(0f, 1f)
+                } else {
+                    m[1] to m[3]
+                }
+            return try {
+                CropResult(Bitmap.createBitmap(bitmap, x, y, cw, ch), bandTopF, bandBottomF)
+            } catch (e: Exception) {
+                Log.w(TAG, "manual crop failed", e)
+                null
+            }
+        }
         // Video rect in capture pixels (fractions of the screen,
         // scaled by the capture size). Fall back to the full screen
         // (the WebView rect, or the whole screen when nothing was
@@ -789,6 +872,14 @@ class OcrCapture(
      * the next line of dialogue, not UI (UI never changes). On
      * lock, the crop narrows to the two lines' union ± margin. */
     private fun advanceLock(cjkLines: List<OcrLine>, emitted: List<OcrLine>) {
+        // v1.0.44 — manual region: the hand-picked rect IS the crop,
+        // so the adaptive lock has nothing to do — it must never
+        // engage, release or move the crop. Only the candidate list
+        // is refreshed (harmless bookkeeping).
+        if (manualRectF != null) {
+            prevCandidates = cjkLines.filter { it.centerF >= LOCK_CANDIDATE_MIN_F }
+            return
+        }
         // Candidates for the lock: CJK lines in the lower part of
         // the video (a subtitle never sits at the top).
         val candidates = cjkLines.filter { it.centerF >= LOCK_CANDIDATE_MIN_F }

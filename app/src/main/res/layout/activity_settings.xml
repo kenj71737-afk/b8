@@ -47,6 +47,20 @@
             android:layout_height="wrap_content" android:text="@string/settings_ocr_exclusive_hint"
             android:textSize="12sp" android:textStyle="bold" android:visibility="gone" />
 
+        <!-- v1.0.44 — manual subtitle region: use the hand-picked
+             rectangle (picked from the main screen) instead of the
+             automatic band + lock; the status shows the saved
+             rectangle, and the button deletes it (back to auto). -->
+        <CheckBox android:id="@+id/ocrManualUseCheck" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:text="@string/settings_ocr_manual_use" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="@string/settings_ocr_manual_hint" android:textSize="12sp" />
+        <TextView android:id="@+id/ocrManualStatus" android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/settings_ocr_manual_none" android:textSize="12sp" />
+        <Button android:id="@+id/ocrClearRegionButton" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:text="@string/settings_ocr_clear_region" />
+
         <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:text="@string/settings_elevenlabs_key" />
         <EditText android:id="@+id/elevenLabsKeyInput" android:layout_width="match_parent"

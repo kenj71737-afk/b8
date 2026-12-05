@@ -250,4 +250,70 @@ object Prefs {
     fun setShareTipShown(context: Context) {
         prefs(context).edit().putBoolean(KEY_SHARE_TIP_SHOWN, true).apply()
     }
+
+    /** v1.0.44 — manual subtitle region ("Chọn vùng phụ đề" on the
+     * main screen): the user draws a rectangle around the exact
+     * subtitle line while the video plays, and OCR reads ONLY
+     * inside it. Stored as screen fractions "left,top,right,bottom"
+     * (0..1). The MediaProjection capture is the FULL screen, so
+     * screen fractions map straight onto the captured frame —
+     * unlike the automatic band, which is measured against the
+     * <video> rect. Persistent: it survives app restarts, and
+     * only changes when the user re-picks or clears it. */
+    const val KEY_OCR_MANUAL_RECT = "ocr_manual_rect"
+    /** v1.0.44 — use the hand-picked region instead of the automatic
+     * band + adaptive lock. True only when a region was saved AND
+     * the user wants it (Settings checkbox). */
+    const val KEY_OCR_MANUAL_USE = "ocr_manual_rect_use"
+
+    /** The saved manual region (screen fractions), or null when
+     * none was saved / the saved value is invalid. */
+    fun ocrManualRect(context: Context): FloatArray? {
+        val raw = prefs(context).getString(KEY_OCR_MANUAL_RECT, "").orEmpty().trim()
+        if (raw.isEmpty()) return null
+        return try {
+            val parts = raw.split(",").map { it.trim().toFloat() }
+            if (parts.size != 4) return null
+            val (l, t, r, b) = parts
+            if (r - l < 0.02f || b - t < 0.01f) return null
+            if (l < 0f || t < 0f || r > 1f || b > 1f || r <= l || b <= t) return null
+            floatArrayOf(l, t, r, b)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** True when a manual region exists AND the user wants it used. */
+    fun ocrManualRectUse(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_OCR_MANUAL_USE, false) && ocrManualRect(context) != null
+
+    /** Save a manual region (screen fractions). Saving also turns
+     * manual mode ON — the user just picked the region, so it is
+     * what they want used. Pass null to clear the region (and turn
+     * manual mode off). */
+    fun setOcrManualRect(context: Context, rect: FloatArray?) {
+        val e = prefs(context).edit()
+        if (rect == null || rect.size != 4) {
+            e.remove(KEY_OCR_MANUAL_RECT).putBoolean(KEY_OCR_MANUAL_USE, false)
+        } else {
+            val r = floatArrayOf(
+                rect[0].coerceIn(0f, 1f), rect[1].coerceIn(0f, 1f),
+                rect[2].coerceIn(0f, 1f), rect[3].coerceIn(0f, 1f)
+            )
+            e.putString(KEY_OCR_MANUAL_RECT, r.joinToString(",")).putBoolean(KEY_OCR_MANUAL_USE, true)
+        }
+        e.apply()
+    }
+
+    /** Turn manual-region use on/off (the saved region itself is
+     * kept, so the user can switch back without re-picking). */
+    fun setOcrManualRectUse(context: Context, use: Boolean) {
+        prefs(context).edit().putBoolean(KEY_OCR_MANUAL_USE, use).apply()
+    }
+
+    /** Delete the saved region and turn manual mode off. */
+    fun clearOcrManualRect(context: Context) {
+        prefs(context).edit()
+            .remove(KEY_OCR_MANUAL_RECT).putBoolean(KEY_OCR_MANUAL_USE, false).apply()
+    }
 }

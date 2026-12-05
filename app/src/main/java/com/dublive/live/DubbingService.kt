@@ -166,6 +166,13 @@ class DubbingService : Service() {
          * burned-in subtitle lives inside the video. */
         const val ACTION_VIDEO_RECT = "com.dublive.live.VIDEO_RECT"
         const val EXTRA_VIDEO_RECT = "video_rect"
+        /** v1.0.44 — MainActivity sends the hand-picked subtitle
+         * region (screen fractions, floatArrayExtra
+         * [EXTRA_OCR_MANUAL_RECT]) mid-session; no extra (or an
+         * invalid one) means "clear the manual region, back to the
+         * automatic band + lock". */
+        const val ACTION_OCR_MANUAL_RECT = "com.dublive.live.OCR_MANUAL_RECT"
+        const val EXTRA_OCR_MANUAL_RECT = "ocr_manual_rect"
         const val ACTION_DUB_EVENT = "com.dublive.live.DUB_EVENT"
         const val EXTRA_TYPE = "type"
         const val EXTRA_TEXT = "text"
@@ -567,6 +574,12 @@ class DubbingService : Service() {
     @Volatile private var lastOcrSubmittedText: String? = null
     private var ocrCapture: OcrCapture? = null
     private var ocrWebRectF: FloatArray? = null
+    /** v1.0.44 — the HAND-PICKED subtitle region (screen fractions)
+     * for THIS session, or null for the automatic band + adaptive
+     * lock. Read from Prefs at session start (when the user has a
+     * saved region and manual use is on); the activity can replace
+     * or clear it mid-session via [ACTION_OCR_MANUAL_RECT]. */
+    private var ocrManualRectF: FloatArray? = null
     /** v1.0.41 — the OCR frame feed is up but no frame has arrived
      * for a while (VirtualDisplay alive, ImageReader empty): the
      * stall reason is shown on the status line instead of the
@@ -1102,6 +1115,14 @@ class DubbingService : Service() {
                     }
                     return START_NOT_STICKY
                 }
+                // v1.0.44 — the hand-picked subtitle region from
+                // MainActivity ("Chọn vùng phụ đề" -> "Xong", or a
+                // clear from Settings). No extra = clear the manual
+                // region (back to the automatic band + lock).
+                ACTION_OCR_MANUAL_RECT -> {
+                    onOcrManualRect(intent?.getFloatArrayExtra(EXTRA_OCR_MANUAL_RECT))
+                    return START_NOT_STICKY
+                }
                 // v1.0.38 — subtitle mode: a cue / a cue list / the
                 // video clock from the WebView (SubtitleJs). These
                 // arrive as plain intents (the bridge forwards them),
@@ -1439,6 +1460,12 @@ class DubbingService : Service() {
         lastOcrText = null
         ocrCapture = null
         ocrWebRectF = ocrRectF
+        // v1.0.44 — the hand-picked subtitle region, when the user
+        // saved one AND wants it used: OCR crops exactly that
+        // rectangle for the whole session (band + adaptive lock are
+        // bypassed). Prefs.ocrManualRectUse already returns false
+        // when no region was saved, so this is null in auto mode.
+        ocrManualRectF = if (ocrMode && Prefs.ocrManualRectUse(this)) Prefs.ocrManualRect(this) else null
         // v1.0.38 — "Chế độ phụ đề": armed only for a WebView tap
         // session (tapMode + SOURCE_WEB — the subtitle reader lives
         // in the WebView). Local-file / mic / capture sessions have
@@ -2913,6 +2940,22 @@ class DubbingService : Service() {
         Log.i(TAG, "ocr: video rect updated: ${rect.joinToString(",")}")
     }
 
+    /** v1.0.44 — the user picked / cleared a manual subtitle region
+     * (MainActivity, "Chọn vùng phụ đề" → "Xong" / Settings "Xóa
+     * vùng tay chọn"). The saved region is the source of truth for
+     * the NEXT session (Prefs); this applies it to the LIVE
+     * capture too, so the user sees the effect immediately
+     * without restarting the session. A null / invalid extra
+     * clears the manual region — OCR returns to the automatic
+     * band + adaptive lock. Ignored outside an OCR session. */
+    private fun onOcrManualRect(rect: FloatArray?) {
+        if (!capturing || !ocrMode) return
+        val valid = rect != null && rect.size == 4 && rect[2] > rect[0] && rect[3] > rect[1]
+        ocrManualRectF = if (valid) rect else null
+        ocrCapture?.setManualRect(ocrManualRectF)
+        Log.i(TAG, if (ocrManualRectF == null) "ocr: manual rect cleared (back to auto)" else "ocr: manual rect applied: ${ocrManualRectF!!.joinToString(",")}")
+    }
+
     /** Start the OCR frame feed. Requires a MediaProjection token
      * (mediaProjection != null).
      * v1.0.40 — OCR is EXCLUSIVE: on failure (no token / the
@@ -2944,6 +2987,11 @@ class DubbingService : Service() {
                 screenW = dm.widthPixels,
                 screenH = dm.heightPixels,
                 webRectF = ocrWebRectF,
+                // v1.0.44 — the hand-picked region (null = automatic
+                // band + adaptive lock). Read from Prefs at session
+                // start; replaceable mid-session via
+                // ACTION_OCR_MANUAL_RECT.
+                manualRectF = ocrManualRectF,
                 // OcrCapture calls back from its own HandlerThread;
                 // hop onto the service main thread so all OCR state
                 // mutates in one place (like the subtitle intents).
@@ -4187,6 +4235,10 @@ class DubbingService : Service() {
         lastOcrText = null
         lastOcrSubmittedText = null
         ocrWebRectF = null
+        // v1.0.44 — the session's manual region dies with the
+        // session; the SAVED region lives in Prefs and is re-read
+        // at the next startDub.
+        ocrManualRectF = null
         // v1.0.38 — subtitle mode: stop the no-cue watchdog + the
         // merge flush, and clear all subtitle state (a fresh
         // session starts clean; the segment queue is generation-

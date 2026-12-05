@@ -376,13 +376,10 @@ class DubbingService : Service() {
     private var useGroqOnly = false
     /** v1.0.33 — "Chế độ dịch chuẩn" (Settings, default OFF): the
      * session runs on the same text pipeline as forced Groq
-     * (useGroqOnly=true, no Live socket), but the whole sentence
-     * is translated by Groq chat (GroqFallback accurateMode=true).
-     * v1.0.35 — Groq ONLY in this mode (user 05/12: no Gemini
-     * translation here); v1.0.33 had Gemini translating first
-     * with Groq as backup — that order is gone. Wins over force
-     * Groq when both are on. Read once at session start, like
-     * forceGroq. */
+     * (useGroqOnly=true, no Live socket), but Gemini translates
+     * FIRST (GroqFallback geminiFirst=true) and Groq chat is only
+     * the fallback. Wins over force Groq when both are on. Read
+     * once at session start, like forceGroq. */
     private var accurateMode = false
     /** v1.0.33 — status label for the text pipeline: "Dịch chuẩn"
      * in accurate mode, "Groq" otherwise (forced Groq / Live
@@ -1314,9 +1311,8 @@ class DubbingService : Service() {
         // back mid-session. When the toggle is off, behaviour is
         // exactly v1.0.25: Gemini Live first, Groq as fallback.
         // v1.0.33 — accurate mode wins over force Groq: same text
-        // pipeline (useGroqOnly, no Live socket), but Groq chat
-        // translates the whole sentence — see GroqFallback
-        // accurateMode (v1.0.35: Groq only, no Gemini). When
+        // pipeline (useGroqOnly, no Live socket), but Gemini
+        // translates first — see GroqFallback geminiFirst. When
         // both toggles are off, behaviour is exactly v1.0.32.
         if (accurateMode) {
             switchToGroq("Chế độ dịch chuẩn theo Cài đặt")
@@ -2011,7 +2007,7 @@ class DubbingService : Service() {
             // v1.0.33 — the steady-state status names the mode that is
             // actually running, so the user can tell Dịch chuẩn apart
             // from forced Groq / Live fallback at a glance.
-            setStatus(if (accurateMode) "Đang dùng Dịch chuẩn (Whisper → Groq dịch → giọng máy)" else "Đang dùng dự phòng Groq")
+            setStatus(if (accurateMode) "Đang dùng Dịch chuẩn (Whisper → Gemini dịch → giọng máy)" else "Đang dùng dự phòng Groq")
         }
     }
 
@@ -2344,7 +2340,7 @@ class DubbingService : Service() {
                     // v1.0.33 — the "translating…" status names the
                     // mode, so the user sees Dịch chuẩn working
                     // instead of a generic Groq line.
-                    setStatus(if (accurateMode) "Đang dịch chuẩn (Whisper → Groq)…" else if (useGroqOnly) "Đang dịch bằng Groq…" else "Đang dịch…")
+                    setStatus(if (accurateMode) "Đang dịch chuẩn (Whisper → Gemini)…" else if (useGroqOnly) "Đang dịch bằng Groq…" else "Đang dịch…")
                     if (liveConnected) {
                         try { liveClient?.endTurn() } catch (e: Exception) {
                             Log.w(TAG, "endTurn failed", e)
@@ -2377,10 +2373,9 @@ class DubbingService : Service() {
                             Log.w(TAG, "Groq updateKeys failed", e)
                         }
                         try {
-                            // v1.0.35 — accurate mode: Groq chat
-                            // translates (accurateMode=true), NO
-                            // Gemini translation in this mode (user
-                            // 05/12). Reading stays the device
+                            // v1.0.33 — accurate mode: Gemini translates
+                            // FIRST (geminiFirst=true), Groq chat only
+                            // backs it up. Reading stays the device
                             // voice (speakText -> VoicePlayer), no
                             // Gemini TTS — the v1.0.27 decision.
                             groqClient.transcribeAndTranslate(pcm, object : GroqFallback.Listener {
@@ -2392,7 +2387,7 @@ class DubbingService : Service() {
                                     lastTranslatedText = text
                                     lastTranslatedAtMs = System.currentTimeMillis()
                                     lastTranslateError = null
-                                    setStatus(if (accurateMode) "Đang dùng Dịch chuẩn (Whisper → Groq dịch → giọng máy)" else "Đang dùng dự phòng Groq")
+                                    setStatus(if (accurateMode) "Đang dùng Dịch chuẩn (Whisper → Gemini dịch → giọng máy)" else "Đang dùng dự phòng Groq")
                                     // v1.0.9 — same hold as the Live
                                     // voice: subtitle + TTS start at
                                     // (utterance start + D), or at once
@@ -2454,7 +2449,7 @@ class DubbingService : Service() {
                                 override fun onProgress(message: String) {
                                     setStatus(message)
                                 }
-                            }, accurateMode = accurateMode)
+                            }, geminiFirst = accurateMode)
                         } catch (e: Exception) {
                             Log.w(TAG, "Groq fallback call failed", e)
                             lastTranslateError = e.message

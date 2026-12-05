@@ -17,8 +17,8 @@
     <string name="settings_groq_key">Key Groq (dự phòng Whisper, không bắt buộc)</string>
     <string name="settings_force_groq">Ép dùng Groq (đọc bằng giọng máy)</string>
     <string name="settings_force_groq_hint">Bật: bỏ qua Gemini Live, dịch bằng Groq; đọc bằng giọng tiếng Việt của máy. Không cần key Gemini để đọc nữa — key Gemini chỉ dùng khi tắt nút này (Gemini Live) hoặc làm dự phòng dịch. Cần key Groq đúng để dịch. Tắt: về như cũ — Gemini Live trước, Groq dự phòng.</string>
-    <string name="settings_accurate_mode">Chế độ dịch chuẩn (Whisper → Groq dịch → giọng máy đọc)</string>
-    <string name="settings_accurate_mode_hint">Bật: bỏ qua Gemini Live, đi đường vòng — Whisper nghe hết câu, Groq dịch chữ (xoay 3 model 120B → 20B → Qwen, nhìn nguyên câu nên chuẩn nghĩa hơn Live dịch tới đâu nói tới đó); KHÔNG qua Gemini dịch — Groq hết lượt thì câu đó báo lỗi, không rơi về Gemini; đọc bằng giọng tiếng Việt của máy. Câu dịch đầu ra chậm hơn Live vài giây (phải chờ hết câu + dịch + đọc). Nếu bật cả nút này và “Ép dùng Groq” thì nút này thắng. Chỉ cần key Groq (Whisper + dịch). Tắt: về như cũ — Gemini Live trước, Groq dự phòng.</string>
+    <string name="settings_accurate_mode">Chế độ dịch chuẩn (Whisper → Gemini dịch → giọng máy đọc)</string>
+    <string name="settings_accurate_mode_hint">Bật: bỏ qua Gemini Live, đi đường vòng — Whisper nghe hết câu, Gemini dịch chữ trước (tắt thinking, nhìn nguyên câu nên chuẩn nghĩa hơn Live dịch tới đâu nói tới đó), Groq chỉ là dự phòng khi Gemini hết lượt; đọc bằng giọng tiếng Việt của máy. Câu dịch đầu ra chậm hơn Live vài giây (phải chờ hết câu + dịch + đọc). Nếu bật cả nút này và “Ép dùng Groq” thì nút này thắng. Cần key Groq (Whisper) và key Gemini (dịch). Tắt: về như cũ — Gemini Live trước, Groq dự phòng.</string>
     <string name="settings_elevenlabs_key">Key ElevenLabs (sắp có — để trống lúc này)</string>
     <string name="settings_source_lang">Ngôn ngữ nguồn</string>
     <string name="settings_whole_sentence">Dịch nguyên câu hoàn chỉnh (chờ hết câu)</string>

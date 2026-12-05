@@ -34,6 +34,11 @@
         <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:text="@string/settings_accurate_mode_hint" android:textSize="12sp" />
 
+        <CheckBox android:id="@+id/subtitleModeCheck" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:text="@string/settings_subtitle_mode" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="@string/settings_subtitle_mode_hint" android:textSize="12sp" />
+
         <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:text="@string/settings_elevenlabs_key" />
         <EditText android:id="@+id/elevenLabsKeyInput" android:layout_width="match_parent"

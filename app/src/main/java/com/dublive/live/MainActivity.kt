@@ -281,6 +281,62 @@ class MainActivity : AppCompatActivity() {
             Log.i(TAG, "tap status: $status")
         }
 
+        /** v1.0.38 — subtitle mode (SubtitleJs): one new cue from
+         * the video's textTracks. Forwarded to the service, which
+         * merges, translates and speaks it. */
+        @JavascriptInterface
+        fun onSubtitleCue(text: String?, startSec: Double, endSec: Double, source: String?) {
+            if (text.isNullOrBlank()) return
+            try {
+                val intent = Intent(this@MainActivity, DubbingService::class.java).apply {
+                    action = DubbingService.ACTION_SUBTITLE_CUE
+                    putExtra(DubbingService.EXTRA_SUB_TEXT, text)
+                    putExtra(DubbingService.EXTRA_SUB_START, startSec)
+                    putExtra(DubbingService.EXTRA_SUB_END, endSec)
+                    putExtra(DubbingService.EXTRA_SUB_SOURCE, source.orEmpty())
+                }
+                startService(intent)
+            } catch (_: Exception) {
+            }
+        }
+
+        /** v1.0.38 — subtitle mode (SubtitleJs): a whole cue list
+         * fetched in-page (YouTube timedtext / Bilibili subtitle
+         * JSON). The JSON is an array of {text, start, end}. */
+        @JavascriptInterface
+        fun onSubtitleList(source: String?, json: String?) {
+            if (json.isNullOrBlank()) return
+            try {
+                val intent = Intent(this@MainActivity, DubbingService::class.java).apply {
+                    action = DubbingService.ACTION_SUBTITLE_LIST
+                    putExtra(DubbingService.EXTRA_SUB_SOURCE, source.orEmpty())
+                    putExtra(DubbingService.EXTRA_SUB_JSON, json)
+                }
+                startService(intent)
+            } catch (_: Exception) {
+            }
+        }
+
+        /** v1.0.38 — subtitle mode (SubtitleJs): the video's clock
+         * (every ~0.5 s while it moves) + page info, so the service
+         * can schedule a fetched cue list and tell a page with a
+         * subtitle track apart from one without (fallback timing). */
+        @JavascriptInterface
+        fun onSubtitleTime(timeSec: Double, paused: Boolean, url: String?, hasTrack: Boolean, source: String?) {
+            try {
+                val intent = Intent(this@MainActivity, DubbingService::class.java).apply {
+                    action = DubbingService.ACTION_SUBTITLE_TIME
+                    putExtra(DubbingService.EXTRA_SUB_TIME_SEC, timeSec)
+                    putExtra(DubbingService.EXTRA_SUB_PAUSED, paused)
+                    putExtra(DubbingService.EXTRA_SUB_URL, url.orEmpty())
+                    putExtra(DubbingService.EXTRA_SUB_HAS_TRACK, hasTrack)
+                    putExtra(DubbingService.EXTRA_SUB_SOURCE, source.orEmpty())
+                }
+                startService(intent)
+            } catch (_: Exception) {
+            }
+        }
+
         /** v1.0.13 — the delay canvas could not capture frames
          * (page blocks frame capture): the picture delay is off,
          * the original video is shown instead, so tell the user
@@ -589,6 +645,17 @@ class MainActivity : AppCompatActivity() {
                 // needed here (the service keeps running through a
                 // reload — only the page side restarts).
                 view?.evaluateJavascript(TapJs.INJECT, null)
+                // v1.0.38 — inject the subtitle reader too (it only
+                // SENDS cues/time while __dubLiveSubActive is true,
+                // set below when a subtitle-mode session starts).
+                view?.evaluateJavascript(SubtitleJs.INJECT, null)
+                // v1.0.38 — if a subtitle-mode session is already
+                // running (e.g. the user started it on a blank page
+                // and only now opened a film URL), arm the subtitle
+                // reader on the new page.
+                if (dubbing && tapMode && Prefs.subtitleModeEnabled(this@MainActivity)) {
+                    view?.evaluateJavascript("window.__dubLiveSubActive = true;", null)
+                }
                 // v1.0.11 — if dubbing already runs in tap mode (e.g.
                 // the user started it on a blank page and only now
                 // opened a film URL), wake the tap on the new page:
@@ -985,6 +1052,14 @@ class MainActivity : AppCompatActivity() {
         pendingTapStart = true
         lastAudioRouteLabel = ""
         currentAudioMode = DubbingService.AUDIO_MODE_MEDIA
+        // v1.0.38 — arm the in-page subtitle reader when subtitle
+        // mode is on (the service gates on the same Prefs value, so
+        // the two agree; the flag is cleared in stopDub).
+        try {
+            val subOn = Prefs.subtitleModeEnabled(this)
+            webView.evaluateJavascript("window.__dubLiveSubActive = $subOn;", null)
+        } catch (_: Exception) {
+        }
         updateVolumeHint()
         statusView.text = "Trạng thái: Đang thử lấy tiếng trong trang…"
         levelBar.progress = 0
@@ -1133,6 +1208,11 @@ class MainActivity : AppCompatActivity() {
         if (tapMode) {
             try {
                 webView.evaluateJavascript("window.DubLiveTapStop()", null)
+            } catch (_: Exception) {
+            }
+            // v1.0.38 — disarm the in-page subtitle reader.
+            try {
+                webView.evaluateJavascript("window.__dubLiveSubActive = false;", null)
             } catch (_: Exception) {
             }
             tapMode = false

@@ -169,6 +169,15 @@ object Prefs {
     fun accurateModeEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_ACCURATE_MODE, false)
 
+    /** v1.0.38 — "Chế độ phụ đề" (Settings, default OFF): translate
+     * the video's SUBTITLE TEXT (textTracks / YouTube timedtext /
+     * Bilibili) instead of listening to audio — faster and more
+     * accurate. No Whisper, no Live in subtitle mode. Falls back
+     * to the audio path automatically when no subtitle cues arrive. */
+    const val KEY_SUBTITLE_MODE = "subtitle_mode"
+    fun subtitleModeEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SUBTITLE_MODE, false)
+
     /** v1.0.29 — device-voice (TextToSpeech) choice: the Voice
      * name picked in Settings (empty = automatic: the best
      * quality Google Vietnamese voice, network/neural first).

@@ -30,6 +30,7 @@ import java.nio.ByteOrder
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
+import org.json.JSONArray
 import kotlin.math.ln
 import kotlin.math.roundToInt
 
@@ -123,6 +124,22 @@ class DubbingService : Service() {
         const val ACTION_TAP_BLOCKED = "com.dublive.live.TAP_BLOCKED"
         /** v1.0.11 — first non-silent PCM arrived through the tap. */
         const val ACTION_TAP_ALIVE = "com.dublive.live.TAP_ALIVE"
+        /** v1.0.38 — "Chế độ phụ đề": subtitle cues / lists / video
+         * clock from the WebView (SubtitleJs -> MainActivity bridge
+         * -> here). Cues are the video's subtitle TEXT; the service
+         * merges, translates (no Whisper, no Live) and speaks them. */
+        const val ACTION_SUBTITLE_CUE = "com.dublive.live.SUBTITLE_CUE"
+        const val ACTION_SUBTITLE_LIST = "com.dublive.live.SUBTITLE_LIST"
+        const val ACTION_SUBTITLE_TIME = "com.dublive.live.SUBTITLE_TIME"
+        const val EXTRA_SUB_TEXT = "sub_text"
+        const val EXTRA_SUB_START = "sub_start_sec"
+        const val EXTRA_SUB_END = "sub_end_sec"
+        const val EXTRA_SUB_SOURCE = "sub_source"
+        const val EXTRA_SUB_JSON = "sub_json"
+        const val EXTRA_SUB_TIME_SEC = "sub_time_sec"
+        const val EXTRA_SUB_PAUSED = "sub_paused"
+        const val EXTRA_SUB_URL = "sub_url"
+        const val EXTRA_SUB_HAS_TRACK = "sub_has_track"
         /** v1.0.11 — the local player started / paused (tap liveness). */
         const val ACTION_LOCAL_PLAYING = "com.dublive.live.LOCAL_PLAYING"
         const val EXTRA_PLAYING = "playing"
@@ -434,6 +451,73 @@ class DubbingService : Service() {
      * the fallback. Wins over force Groq when both are on. Read
      * once at session start, like forceGroq. */
     private var accurateMode = false
+    /** v1.0.38 — "Chế độ phụ đề" state. subtitleMode is armed at
+     * session start (WebView tap + Prefs on); subtitleActive means
+     * cues are flowing (the audio path is gated — see onSpeechEnd);
+     * subtitleFallback means we fell back to the audio path (no
+     * cues for a while) and switch back as soon as a cue arrives.
+     * subtitleSource is the cue source for the status/diag line
+     * ("track" / "YouTube" / "Bilibili"). subtitlePageSource is
+     * the page type from the video clock ("" / "YouTube" /
+     * "Bilibili") — a fetchable page gets the full 30 s no-cue
+     * grace, a page with neither a track nor a fetchable source
+     * gets a fast 10 s fallback. The fetched cue list
+     * (YouTube/Bilibili) is scheduled by the video clock
+     * (subtitleVideoTimeSec) and pre-translated a few cues ahead,
+     * so the voice is ready when the subtitle appears. */
+    private var subtitleMode = false
+    @Volatile private var subtitleActive = false
+    @Volatile private var subtitleFallback = false
+    private var subtitleSource = ""
+    private var subtitlePageSource = ""
+    private var subtitleHasTrack = false
+    @Volatile private var subtitleEverCued = false
+    @Volatile private var lastSubtitleCueAtMs = 0L
+    @Volatile private var subtitleCueCount = 0
+    @Volatile private var subtitleTranslatedCount = 0
+    private var subtitleVideoTimeSec = -1.0
+    private var subtitleVideoPaused = false
+    /** Wall time of the last video-clock report (onSubtitleTime):
+     * converts a cue's video startTime into the wall time it
+     * appeared, so the segment hold (uttStart + D) lands on the
+     * delayed picture. */
+    private var lastSubtitleTimeWallMs = 0L
+    private val subtitleFetchedCues = ArrayList<SubtitleCue>()
+    private var subtitleFetchedIdx = 0
+    private var subtitleFetchedSource = ""
+    private val subtitlePreTranslated = HashMap<Int, String>()
+    private val subtitlePending = ArrayList<SubtitleCue>()
+    private var subtitleFlushRunnable: Runnable? = null
+    private data class SubtitleCue(val text: String, val startSec: Double, val endSec: Double, val source: String, val arrivalWallMs: Long = 0L)
+
+    /** v1.0.38 — no-cue watchdog (every 5 s): if subtitle mode
+     * is on and cues have stopped, fall back to the audio path
+     * so dubbing keeps working (e.g. Hồng Quả, whose subtitles
+     * are burned into the picture). Switches back automatically
+     * when a cue arrives (see onSubtitleCue). */
+    private val subtitleWatchdog = object : Runnable {
+        override fun run() {
+            if (!capturing || !subtitleMode) return
+            if (subtitleActive && !subtitleFallback) {
+                val now = System.currentTimeMillis()
+                val sinceCue = now - lastSubtitleCueAtMs
+                // Fast fallback (10 s) when the page has no track
+                // and no fetchable source and never had a cue;
+                // otherwise the full 30 s (a quiet scene in a
+                // subtitled video must not trigger a fallback).
+                val threshold = if (!subtitleEverCued && !subtitleHasTrack &&
+                    subtitlePageSource != "YouTube" && subtitlePageSource != "Bilibili"
+                ) 10_000L else 30_000L
+                if (sinceCue > threshold) {
+                    subtitleActive = false
+                    subtitleFallback = true
+                    setStatus("Không tìm thấy phụ đề — đang nghe tiếng")
+                    Log.i(TAG, "subtitle: no cues for ${sinceCue / 1000}s (threshold ${threshold / 1000}s), falling back to audio mode")
+                }
+            }
+            mainHandler.postDelayed(this, 5_000L)
+        }
+    }
     /** v1.0.33 — status label for the text pipeline: "Dịch chuẩn"
      * in accurate mode, "Groq" otherwise (forced Groq / Live
      * fallback). Keeps the status/error lines honest about which
@@ -906,6 +990,33 @@ class DubbingService : Service() {
                     onTapAlive()
                     return START_NOT_STICKY
                 }
+                // v1.0.38 — subtitle mode: a cue / a cue list / the
+                // video clock from the WebView (SubtitleJs). These
+                // arrive as plain intents (the bridge forwards them),
+                // so they must not restart the service — they are
+                // ignored unless a subtitle-mode session is running.
+                ACTION_SUBTITLE_CUE -> {
+                    val text = intent?.getStringExtra(EXTRA_SUB_TEXT).orEmpty()
+                    val start = intent?.getDoubleExtra(EXTRA_SUB_START, 0.0) ?: 0.0
+                    val end = intent?.getDoubleExtra(EXTRA_SUB_END, 0.0) ?: 0.0
+                    val src = intent?.getStringExtra(EXTRA_SUB_SOURCE).orEmpty()
+                    if (text.isNotBlank()) onSubtitleCue(text, start, end, src)
+                    return START_NOT_STICKY
+                }
+                ACTION_SUBTITLE_LIST -> {
+                    val src = intent?.getStringExtra(EXTRA_SUB_SOURCE).orEmpty()
+                    val json = intent?.getStringExtra(EXTRA_SUB_JSON).orEmpty()
+                    if (json.isNotBlank()) onSubtitleList(src, json)
+                    return START_NOT_STICKY
+                }
+                ACTION_SUBTITLE_TIME -> {
+                    val t = intent?.getDoubleExtra(EXTRA_SUB_TIME_SEC, -1.0) ?: -1.0
+                    val paused = intent?.getBooleanExtra(EXTRA_SUB_PAUSED, false) ?: false
+                    val hasTrack = intent?.getBooleanExtra(EXTRA_SUB_HAS_TRACK, false) ?: false
+                    val src = intent?.getStringExtra(EXTRA_SUB_SOURCE).orEmpty()
+                    onSubtitleTime(t, paused, hasTrack, src)
+                    return START_NOT_STICKY
+                }
                 ACTION_LOCAL_PLAYING -> {
                     localPlaying = intent?.getBooleanExtra(EXTRA_PLAYING, false) == true
                     return START_NOT_STICKY
@@ -1180,9 +1291,43 @@ class DubbingService : Service() {
         // through to Groq and says so on the status line).
         val forceGroq = Prefs.forceGroqEnabled(this)
         accurateMode = Prefs.accurateModeEnabled(this)
+        // v1.0.38 — "Chế độ phụ đề": armed only for a WebView tap
+        // session (tapMode + SOURCE_WEB — the subtitle reader lives
+        // in the WebView). Local-file / mic / capture sessions have
+        // no WebView subtitle track, so they run the audio path.
+        // Reset all subtitle state for a fresh session.
+        subtitleMode = Prefs.subtitleModeEnabled(this) && tapMode && source == SOURCE_WEB
+        subtitleActive = false
+        subtitleFallback = false
+        subtitleSource = ""
+        subtitlePageSource = ""
+        subtitleHasTrack = false
+        subtitleEverCued = false
+        lastSubtitleCueAtMs = 0L
+        subtitleCueCount = 0
+        subtitleTranslatedCount = 0
+        subtitleVideoTimeSec = -1.0
+        subtitleVideoPaused = false
+        subtitleFetchedCues.clear()
+        subtitleFetchedIdx = 0
+        subtitleFetchedSource = ""
+        subtitlePreTranslated.clear()
+        synchronized(subtitlePending) { subtitlePending.clear() }
+        subtitleFlushRunnable?.let { mainHandler.removeCallbacks(it) }
+        subtitleFlushRunnable = null
         val keys = Prefs.geminiKeys(this)
-        if (keys.isEmpty() && !forceGroq && !accurateMode) {
+        if (keys.isEmpty() && !forceGroq && !accurateMode && !subtitleMode) {
             broadcast(TYPE_ERROR, message = getString(R.string.need_key_first))
+            broadcast(TYPE_STATE, state = STATE_STOPPED)
+            stopForegroundSafely()
+            try { stopSelf() } catch (_: Exception) { }
+            return
+        }
+        // v1.0.38 — subtitle mode needs at least one translation
+        // key (Gemini first, Groq as backup). Fail fast here
+        // instead of starting a session that can never translate.
+        if (subtitleMode && keys.isEmpty() && Prefs.groqKey(this).isEmpty()) {
+            broadcast(TYPE_ERROR, message = "Chế độ phụ đề cần key Gemini (dịch) hoặc key Groq (dự phòng) — nhập key trong Cài đặt rồi bắt đầu lại.")
             broadcast(TYPE_STATE, state = STATE_STOPPED)
             stopForegroundSafely()
             try { stopSelf() } catch (_: Exception) { }
@@ -1472,7 +1617,24 @@ class DubbingService : Service() {
         // pipeline (useGroqOnly, no Live socket), but Gemini
         // translates first — see GroqFallback geminiFirst. When
         // both toggles are off, behaviour is exactly v1.0.32.
-        if (accurateMode) {
+        // v1.0.38 — subtitle mode wins over both: no Live socket
+        // (like accurate mode); translation comes from the subtitle
+        // text path (geminiFirst). The Groq text pipeline stays
+        // armed as the fallback when no subtitle cues arrive.
+        // useGroqOnly is set directly (NOT switchToGroq — that
+        // errors when the Groq key is missing, but subtitle mode
+        // only needs a Gemini key; the Groq key is only for the
+        // Whisper fallback). The watchdog's Live branches are all
+        // guarded by useGroqOnly, so Live can never come back
+        // mid-session.
+        if (subtitleMode) {
+            useGroqOnly = true
+            subtitleActive = true
+            subtitleFallback = false
+            lastSubtitleCueAtMs = System.currentTimeMillis()
+            setStatus("Phụ đề: đang chờ phụ đề…")
+            mainHandler.postDelayed(subtitleWatchdog, 5_000L)
+        } else if (accurateMode) {
             switchToGroq("Chế độ dịch chuẩn theo Cài đặt")
             // switchToGroq already set the "Dịch chuẩn" status (or
             // the error status when the Groq key is missing) — do
@@ -2171,6 +2333,348 @@ class DubbingService : Service() {
         }
     }
 
+    // ================================================================
+    // v1.0.38 — "Chế độ phụ đề" (subtitle mode) pipeline.
+    // Input: subtitle TEXT from the WebView (SubtitleJs), three
+    // sources — textTracks cues (onSubtitleCue), a whole cue list
+    // fetched in-page (onSubtitleList: YouTube timedtext /
+    // Bilibili subtitle JSON), and the video clock
+    // (onSubtitleTime). Translation reuses the existing text path
+    // (GroqFallback.translateText, geminiFirst=true — no Whisper,
+    // no Live) and speaking reuses the segment queue + VoicePlayer
+    // (phone Google TTS), so D is measured through the same
+    // noteTtsReadStart/Done path as accurate mode. The D cap (20 s),
+    // stretch cap and picture-delay canvas are NOT touched.
+    // ================================================================
+
+    /** Display label for a subtitle source ("track" / "YouTube" /
+     * "Bilibili" / a track language like "zh"). */
+    private fun subtitleSourceLabel(source: String): String = when {
+        source.isBlank() -> "phụ đề"
+        source.equals("track", ignoreCase = true) -> "track"
+        source.equals("YouTube", ignoreCase = true) -> "YouTube"
+        source.equals("Bilibili", ignoreCase = true) -> "Bilibili"
+        else -> source
+    }
+
+    /** v1.0.38 — one cue arrived from the video's textTracks. */
+    private fun onSubtitleCue(text: String, startSec: Double, endSec: Double, source: String) {
+        if (!capturing || !subtitleMode) return
+        subtitleEverCued = true
+        lastSubtitleCueAtMs = System.currentTimeMillis()
+        subtitleCueCount++
+        // Switch back from the audio fallback as soon as cues flow again.
+        if (subtitleFallback) {
+            subtitleFallback = false
+            subtitleActive = true
+            subtitleSource = source
+            setStatus("Phụ đề: ${subtitleSourceLabel(source)}")
+            Log.i(TAG, "subtitle: cues resumed, back to subtitle mode (source=$source)")
+        }
+        if (!subtitleActive) return
+        subtitleSource = source
+        synchronized(subtitlePending) {
+            subtitlePending.add(
+                SubtitleCue(text, startSec, endSec, source, System.currentTimeMillis())
+            )
+        }
+        scheduleSubtitleFlush()
+    }
+
+    /** v1.0.38 — a whole cue list fetched in-page (YouTube timedtext
+     * / Bilibili subtitle JSON). Merged up front into translatable
+     * sentences, then scheduled by the video clock. Replaces any
+     * previous list (a re-send after a seek-back re-derives the
+     * release index from the current video time). */
+    private fun onSubtitleList(source: String, json: String) {
+        if (!capturing || !subtitleMode) return
+        subtitleEverCued = true
+        lastSubtitleCueAtMs = System.currentTimeMillis()
+        subtitleSource = source
+        if (subtitleFallback) {
+            subtitleFallback = false
+            subtitleActive = true
+            setStatus("Phụ đề: ${subtitleSourceLabel(source)}")
+            Log.i(TAG, "subtitle: list arrived, back to subtitle mode (source=$source)")
+        }
+        try {
+            val raw = parseSubtitleListJson(json, source)
+            if (raw.isEmpty()) return
+            val merged = mergeSubtitleCues(raw)
+            subtitleFetchedCues.clear()
+            subtitleFetchedCues.addAll(merged)
+            subtitleFetchedSource = source
+            subtitlePreTranslated.clear()
+            // Release from the first cue at/after the current video
+            // time (a fresh list mid-video must not replay old cues).
+            val vt = subtitleVideoTimeSec
+            subtitleFetchedIdx = if (vt >= 0.0) {
+                val i = subtitleFetchedCues.indexOfFirst { it.startSec >= vt - 0.5 }
+                if (i < 0) subtitleFetchedCues.size else i
+            } else 0
+            subtitleCueCount += merged.size
+            Log.i(TAG, "subtitle: list $source, ${raw.size} cues -> ${merged.size} sentences, resume at idx $subtitleFetchedIdx (video $vt)")
+            if (subtitleActive) {
+                releaseFetchedCues()
+                preTranslateFetchedCues()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "subtitle: list parse failed ($source)", e)
+        }
+    }
+
+    /** v1.0.38 — the video clock (every ~0.5 s while it moves) +
+     * page info. Drives the fetched-list scheduler and the
+     * fallback timing (hasTrack / page source). */
+    private fun onSubtitleTime(timeSec: Double, paused: Boolean, hasTrack: Boolean, source: String) {
+        if (!capturing || !subtitleMode) return
+        subtitleVideoTimeSec = timeSec
+        subtitleVideoPaused = paused
+        subtitleHasTrack = hasTrack
+        lastSubtitleTimeWallMs = System.currentTimeMillis()
+        if (source.isNotBlank()) subtitlePageSource = source
+        if (subtitleActive && !subtitleFallback && !paused) {
+            releaseFetchedCues()
+            preTranslateFetchedCues()
+        }
+    }
+
+    /** Parse a fetched cue list (JSON array of {text, start, end}). */
+    private fun parseSubtitleListJson(json: String, source: String): List<SubtitleCue> {
+        val out = ArrayList<SubtitleCue>()
+        val arr = JSONArray(json)
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val text = o.optString("text").trim()
+            if (text.isEmpty()) continue
+            val start = o.optDouble("start", 0.0)
+            val end = o.optDouble("end", start + 1.0)
+            out.add(SubtitleCue(text, start, end, source))
+        }
+        out.sortBy { it.startSec }
+        return out
+    }
+
+    /** Merge nearby cues into translatable sentences: a new group
+     * starts when the gap from the previous cue's end exceeds 1.5 s,
+     * or the group's span exceeds ~7.5 s, or its text exceeds
+     * ~40 chars. Within a group the texts are joined with a space
+     * (harmless in Chinese, correct in Latin scripts). The merged
+     * sentence keeps the FIRST cue's arrival wall time (the
+     * segment hold target). */
+    private fun mergeSubtitleCues(cues: List<SubtitleCue>): List<SubtitleCue> {
+        if (cues.isEmpty()) return cues
+        val out = ArrayList<SubtitleCue>()
+        var groupStart = cues[0]
+        var groupText = StringBuilder(cues[0].text)
+        var groupEnd = cues[0].endSec
+        var groupSource = cues[0].source
+        var groupArrival = cues[0].arrivalWallMs
+        fun flush() {
+            out.add(SubtitleCue(groupText.toString().trim(), groupStart.startSec, groupEnd, groupSource, groupArrival))
+        }
+        for (i in 1 until cues.size) {
+            val c = cues[i]
+            val gap = c.startSec - groupEnd
+            val span = c.endSec - groupStart.startSec
+            val len = groupText.length + 1 + c.text.length
+            if (gap > 1.5 || span > 7.5 || len > 40) {
+                flush()
+                groupStart = c
+                groupText = StringBuilder(c.text)
+                groupEnd = c.endSec
+                groupSource = c.source
+                groupArrival = c.arrivalWallMs
+            } else {
+                groupText.append(' ').append(c.text)
+                if (c.endSec > groupEnd) groupEnd = c.endSec
+            }
+        }
+        flush()
+        return out
+    }
+
+    /** Schedule the merge flush for live textTracks cues (1 s after
+     * the first cue of a group; a running timer is not rescheduled,
+     * so a group flushes at most 1 s after its first cue). */
+    private fun scheduleSubtitleFlush() {
+        if (subtitleFlushRunnable != null) return
+        val r = Runnable {
+            subtitleFlushRunnable = null
+            flushSubtitlePending()
+        }
+        subtitleFlushRunnable = r
+        mainHandler.postDelayed(r, 1000L)
+    }
+
+    /** Flush the pending live cues as merged sentence(s). */
+    private fun flushSubtitlePending() {
+        val cues: List<SubtitleCue>
+        synchronized(subtitlePending) {
+            if (subtitlePending.isEmpty()) return
+            cues = subtitlePending.toList()
+            subtitlePending.clear()
+        }
+        if (!capturing || !subtitleMode || !subtitleActive) return
+        val merged = mergeSubtitleCues(cues)
+        for (sentence in merged) {
+            submitSubtitleSentence(sentence)
+        }
+    }
+
+    /** Release fetched-list cues whose startTime has arrived (video
+     * clock): speak the pre-translated text at once (near-zero lag),
+     * or translate it now if it was not pre-translated. */
+    private fun releaseFetchedCues() {
+        if (!capturing || !subtitleMode || !subtitleActive) return
+        if (subtitleFetchedCues.isEmpty()) return
+        val vt = subtitleVideoTimeSec
+        if (vt < 0.0 || subtitleVideoPaused) return
+        while (subtitleFetchedIdx < subtitleFetchedCues.size) {
+            val cue = subtitleFetchedCues[subtitleFetchedIdx]
+            if (cue.startSec > vt + 0.25) break
+            val idx = subtitleFetchedIdx
+            val pre = subtitlePreTranslated[idx]
+            if (pre != null && pre.isEmpty()) {
+                // Pre-translation still in flight (""): do not
+                // advance and do not submit a duplicate — the next
+                // video-clock update (~0.5 s) releases it as soon
+                // as the text lands. (A failure removes the key, so
+                // the next update submits a fresh translation.)
+                break
+            }
+            subtitleFetchedIdx++
+            lastSubtitleCueAtMs = System.currentTimeMillis()
+            // Wall time this cue appeared in the original video
+            // (the segment hold target = this + D).
+            val appearWall = if (lastSubtitleTimeWallMs > 0L) {
+                (lastSubtitleTimeWallMs + ((cue.startSec - vt) * 1000).toLong())
+                    .coerceAtMost(System.currentTimeMillis())
+            } else {
+                System.currentTimeMillis()
+            }
+            if (pre != null) {
+                // Pre-translated: speak it now. The seq is taken at
+                // release time, in cue order, so the drain keeps the
+                // sentences in order even if a later cue translated
+                // faster. Arrival latency is 0 (the translation was
+                // ready before the cue appeared).
+                val (segSeq, segGen) = takeSegmentSeq()
+                recordSubtitleTranslation(pre, cue.source)
+                enqueueSegment(
+                    QueuedSegment(segSeq, segGen, pre, appearWall, appearWall, 0L)
+                )
+            } else {
+                submitSubtitleSentence(cue.copy(arrivalWallMs = appearWall))
+            }
+        }
+    }
+
+    /** Pre-translate the next few fetched cues (starting within the
+     * next ~10 s, up to 3 ahead) so the voice is ready when the
+     * subtitle appears. Results are stored by index; a failure is
+     * silent (the cue is translated on release instead). */
+    private fun preTranslateFetchedCues() {
+        if (!capturing || !subtitleMode || !subtitleActive) return
+        if (subtitleFetchedCues.isEmpty()) return
+        val vt = subtitleVideoTimeSec
+        if (vt < 0.0 || subtitleVideoPaused) return
+        var ahead = 0
+        var i = subtitleFetchedIdx
+        while (i < subtitleFetchedCues.size && ahead < 3) {
+            val cue = subtitleFetchedCues[i]
+            if (cue.startSec > vt + 10.0) break
+            if (!subtitlePreTranslated.containsKey(i)) {
+                // Placeholder ("") = in flight; a real translation
+                // replaces it, a failure removes the key.
+                subtitlePreTranslated[i] = ""
+                val idx = i
+                val client = groq ?: return
+                client.updateKeys(Prefs.groqKey(this), Prefs.geminiKeys(this))
+                client.translateText(cue.text, object : GroqFallback.Listener {
+                    override fun onTranslated(text: String) { onTranslated(text, "Gemini") }
+                    override fun onTranslated(text: String, engine: String) {
+                        if (capturing && subtitleMode) {
+                            subtitlePreTranslated[idx] = text
+                        }
+                    }
+                    override fun onError(message: String) {
+                        subtitlePreTranslated.remove(idx)
+                    }
+                    override fun onProgress(message: String) {}
+                    override fun onGeminiFailed(note: String) {}
+                }, geminiFirst = true)
+                ahead++
+            }
+            i++
+        }
+    }
+
+    /** Submit one subtitle sentence for translation, then speak it
+     * via the segment queue (same path as accurate mode: the TTS
+     * read feeds the delay tracker, so D is measured). */
+    private fun submitSubtitleSentence(cue: SubtitleCue) {
+        if (!capturing || !subtitleMode || !subtitleActive) return
+        val client = groq ?: return
+        client.updateKeys(Prefs.groqKey(this), Prefs.geminiKeys(this))
+        val (segSeq, segGen) = takeSegmentSeq()
+        // uttStart = when this subtitle appeared in the original
+        // video (the segment hold target is uttStart + D, so the
+        // voice lands on the delayed picture). Live cues carry
+        // their arrival wall time; fetched cues get it from the
+        // video clock at release time.
+        val uttStart = if (cue.arrivalWallMs > 0L) cue.arrivalWallMs else System.currentTimeMillis()
+        client.translateText(cue.text, object : GroqFallback.Listener {
+            override fun onTranslated(text: String) { onTranslated(text, "Gemini") }
+            override fun onTranslated(text: String, engine: String) {
+                // The session may have fallen back to the audio path
+                // while this translation was in flight — do not speak
+                // a stale subtitle over the audio dub. Skip the
+                // segment so later ones are not blocked behind it.
+                if (!capturing || !subtitleMode || !subtitleActive) {
+                    skipSegment(segSeq, segGen)
+                    return
+                }
+                val readyMs = System.currentTimeMillis()
+                val arrivalLatencyMs = (readyMs - uttStart).coerceAtLeast(0L)
+                subtitleTranslatedCount++
+                recordSubtitleTranslation(text, cue.source)
+                // uttEnd = translation-ready time (a subtitle has no
+                // audio end — the read is a point in time, not a span).
+                enqueueSegment(
+                    QueuedSegment(segSeq, segGen, text, uttStart, readyMs, arrivalLatencyMs)
+                )
+            }
+            override fun onError(message: String) {
+                Log.w(TAG, "subtitle translate failed: $message")
+                lastTranslateError = message
+                lastTranslateErrorAtMs = System.currentTimeMillis()
+                translateErrorCount++
+                skipSegment(segSeq, segGen)
+            }
+            override fun onProgress(message: String) {
+                setStatus("Đang dịch phụ đề…")
+            }
+            override fun onGeminiFailed(note: String) {
+                lastGeminiFallbackNote = note
+                lastGeminiFallbackAtMs = System.currentTimeMillis()
+                setStatus("Dịch phụ đề: $note")
+            }
+        }, geminiFirst = true)
+    }
+
+    /** Record a subtitle translation for the "Dịch: …" diag line
+     * and restore the steady subtitle status (a "Đang dịch phụ đề…"
+     * progress line must not stick after the sentence is out). */
+    private fun recordSubtitleTranslation(text: String, source: String) {
+        lastTranslatedText = text
+        lastTranslatedAtMs = System.currentTimeMillis()
+        lastOutputAtMs = lastTranslatedAtMs
+        lastTranslateError = null
+        if (subtitleSource.isBlank()) subtitleSource = source
+        setStatus("Phụ đề: ${subtitleSourceLabel(subtitleSource.ifBlank { source })}")
+    }
+
     private fun minBufferSize(): Int {
         val minBuf = try {
             AudioRecord.getMinBufferSize(
@@ -2504,6 +3008,18 @@ class DubbingService : Service() {
                     val uttEnd = System.currentTimeMillis()
                     lastUtteranceEndMs = uttEnd
                     currentUtteranceStartMs = 0L
+                    // v1.0.38 — subtitle mode is speaking: the audio
+                    // turn is discarded (the subtitle pipeline is
+                    // the dub voice now). The VAD state above is
+                    // already reset, and the Live socket was never
+                    // connected in subtitle mode (useGroqOnly), so
+                    // there is nothing to endTurn. The gate re-opens
+                    // automatically when the no-cue watchdog falls
+                    // back to the audio path (subtitleActive=false).
+                    if (subtitleMode && subtitleActive) {
+                        Log.i(TAG, "subtitle mode: skipping audio turn (subtitle is speaking)")
+                        return
+                    }
                     // v1.0.33 — the "translating…" status names the
                     // mode, so the user sees Dịch chuẩn working
                     // instead of a generic Groq line.
@@ -3170,6 +3686,31 @@ class DubbingService : Service() {
         try { mainHandler.removeCallbacks(watchdog) } catch (_: Exception) { }
         try { mainHandler.removeCallbacks(levelTicker) } catch (_: Exception) { }
         try { mainHandler.removeCallbacks(duckTicker) } catch (_: Exception) { }
+        // v1.0.38 — subtitle mode: stop the no-cue watchdog + the
+        // merge flush, and clear all subtitle state (a fresh
+        // session starts clean; the segment queue is generation-
+        // guarded separately, so in-flight translations are
+        // dropped by their gen, not by this reset).
+        try { mainHandler.removeCallbacks(subtitleWatchdog) } catch (_: Exception) { }
+        subtitleFlushRunnable?.let { try { mainHandler.removeCallbacks(it) } catch (_: Exception) { } }
+        subtitleFlushRunnable = null
+        subtitleMode = false
+        subtitleActive = false
+        subtitleFallback = false
+        subtitleSource = ""
+        subtitlePageSource = ""
+        subtitleHasTrack = false
+        subtitleEverCued = false
+        lastSubtitleCueAtMs = 0L
+        subtitleCueCount = 0
+        subtitleTranslatedCount = 0
+        subtitleVideoTimeSec = -1.0
+        subtitleVideoPaused = false
+        subtitleFetchedCues.clear()
+        subtitleFetchedIdx = 0
+        subtitleFetchedSource = ""
+        subtitlePreTranslated.clear()
+        synchronized(subtitlePending) { subtitlePending.clear() }
         // v1.0.9 — stop the delayed original audio first and bring
         // STREAM_MUSIC back (stopDelayedBackground restores the saved
         // system volumes). The duck restore below only matters in mic
@@ -3454,7 +3995,13 @@ class DubbingService : Service() {
                 // (in order, not lost — see the segment queue).
                 val waiting = synchronized(speakQueueLock) { speakQueue.size }
                 val queueNote = if (waiting > 0) " · chờ nói $waiting đoạn" else ""
-                "\nDịch: OK ${okAgeS}s trước — \"${lastTranslatedText?.take(40).orEmpty()}\" / $read$engine$queueNote$note"
+                // v1.0.38 — subtitle mode: name the subtitle source
+                // and how many cues arrived / were translated, so a
+                // screenshot shows the mode is really subtitle-driven.
+                val subNote = if (subtitleMode) {
+                    " · phụ đề ${subtitleSourceLabel(subtitleSource)} ($subtitleCueCount câu, $subtitleTranslatedCount đã dịch)"
+                } else ""
+                "\nDịch: OK ${okAgeS}s trước — \"${lastTranslatedText?.take(40).orEmpty()}\" / $read$engine$queueNote$subNote$note"
             }
             lastOutputAtMs > 0L && now - lastOutputAtMs < 60_000L -> {
                 "\nDịch: Live audio OK (${(now - lastOutputAtMs) / 1000L}s trước) — không qua đường text"

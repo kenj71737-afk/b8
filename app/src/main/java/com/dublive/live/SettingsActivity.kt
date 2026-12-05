@@ -61,6 +61,10 @@ class SettingsActivity : AppCompatActivity() {
      * translation (thinking off) -> device voice. Wins over
      * force Groq when both are on. */
     private lateinit var accurateModeCheck: CheckBox
+    /** v1.0.38 — "Chế độ phụ đề": translate the video's subtitle
+     * TEXT instead of listening to audio. Same lifecycle as
+     * accurate mode: read once at session start. */
+    private lateinit var subtitleModeCheck: CheckBox
     /** v1.0.29 — device-voice (Google TTS) picker + rate/pitch.
      * [ttsVoiceNames] parallels the spinner rows: the Voice name
      * per row ("" = automatic best voice). */
@@ -105,6 +109,7 @@ class SettingsActivity : AppCompatActivity() {
         spectralGateCheck = findViewById(R.id.spectralGateCheck)
         forceGroqCheck = findViewById(R.id.forceGroqCheck)
         accurateModeCheck = findViewById(R.id.accurateModeCheck)
+        subtitleModeCheck = findViewById(R.id.subtitleModeCheck)
         ttsVoiceSpinner = findViewById(R.id.ttsVoiceSpinner)
         ttsRateSeek = findViewById(R.id.ttsRateSeek)
         ttsRateLabel = findViewById(R.id.ttsRateLabel)
@@ -245,6 +250,10 @@ class SettingsActivity : AppCompatActivity() {
         // stop/start. Wins over force Groq when both are on.
         accurateModeCheck.isChecked = Prefs.accurateModeEnabled(this)
 
+        // v1.0.38 — subtitle mode toggle (default OFF). Same lifecycle
+        // as accurate mode: read once at session start.
+        subtitleModeCheck.isChecked = Prefs.subtitleModeEnabled(this)
+
         // v1.0.31 — dub sentence length vs the original (Live setup
         // prompt only, default Vừa ~0.85x) and the stretch ceiling
         // (default 1.35x, may be lowered to 1.20x). Both are saved
@@ -374,6 +383,8 @@ class SettingsActivity : AppCompatActivity() {
             .putBoolean(Prefs.KEY_FORCE_GROQ, forceGroqCheck.isChecked)
             // v1.0.33 — accurate mode (Whisper -> Gemini text first).
             .putBoolean(Prefs.KEY_ACCURATE_MODE, accurateModeCheck.isChecked)
+            // v1.0.38 — subtitle mode (translate subtitle TEXT).
+            .putBoolean(Prefs.KEY_SUBTITLE_MODE, subtitleModeCheck.isChecked)
             // v1.0.29 — device voice ("" = automatic best voice),
             // read rate and pitch.
             .putString(

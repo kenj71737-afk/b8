@@ -192,6 +192,25 @@ class GroqFallback(
         return words.size >= 3 && words.distinct().size <= 2
     }
 
+    /**
+     * v1.0.38 — translate TEXT directly ("Chế độ phụ đề"): the text
+     * is already available (a subtitle cue), so there is no Whisper
+     * step — this is the same translation chain as the text path
+     * (Gemini first when [geminiFirst], else Groq first), called
+     * straight from the subtitle pipeline. Fails fast with a clear
+     * message when neither a Gemini key nor a Groq key is set. */
+    fun translateText(sourceText: String, listener: Listener, geminiFirst: Boolean = true) {
+        if (sourceText.isBlank()) {
+            listener.onError("Câu phụ đề rỗng")
+            return
+        }
+        if (geminiKeys.isEmpty() && groqKey.isEmpty()) {
+            listener.onError("Chưa có key Gemini hay Groq để dịch phụ đề — nhập key trong Cài đặt rồi Dừng lồng tiếng hẳn và Bắt đầu lại")
+            return
+        }
+        translate(sourceText, listener, geminiFirst)
+    }
+
     /** Translate via Groq chat first, then Gemini text models.
      * v1.0.33 — [geminiFirst] ("Chế độ dịch chuẩn") reverses the
      * order: Gemini text first, Groq chat only when Gemini fails

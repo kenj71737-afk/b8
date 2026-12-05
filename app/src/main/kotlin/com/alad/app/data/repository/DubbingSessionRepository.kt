@@ -89,6 +89,20 @@ object DubbingSessionRepository {
         _routedDeviceBackground.value = label
     }
 
+    // FIX50: dub-voice level after normalization (peak % of the audio
+    // actually written to the track) + the notification channel volume
+    // (X/7) — so the next phone test can tell whether a quiet voice
+    // is the model level, the channel volume, or the dub slider,
+    // instead of guessing. Refreshed every second by the service
+    // while dubbing.
+    private val _dubLevelText =
+        MutableStateFlow("Mức giọng lồng: — • Kênh thông báo: —")
+    val dubLevelText: StateFlow<String> = _dubLevelText.asStateFlow()
+
+    fun setDubLevelText(text: String) {
+        _dubLevelText.value = text
+    }
+
     // Live translated subtitle text
     private val _liveSubtitleText = MutableStateFlow("")
     val liveSubtitleText: StateFlow<String> = _liveSubtitleText.asStateFlow()
@@ -139,6 +153,7 @@ object DubbingSessionRepository {
             _routingWarningBackground.value = null
             _routedDeviceDub.value = "chưa rõ"
             _routedDeviceBackground.value = "chưa rõ"
+            _dubLevelText.value = "Mức giọng lồng: — • Kênh thông báo: —"
             clearSubtitle()
         }
     }
@@ -295,6 +310,7 @@ object DubbingSessionRepository {
         _routingWarningBackground.value = null
         _routedDeviceDub.value = "chưa rõ"
         _routedDeviceBackground.value = "chưa rõ"
+        _dubLevelText.value = "Mức giọng lồng: — • Kênh thông báo: —"
         _estimatedDubbingDelayMs.value = 5000
         _selectedMediaDelayMs.value = 5000
         _autoSyncEnabled.value = true

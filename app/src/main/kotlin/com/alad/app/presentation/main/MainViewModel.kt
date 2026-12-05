@@ -32,6 +32,8 @@ class MainViewModel(private val repository: UserPreferencesRepository) : ViewMod
     // FIX48: which device each track is actually playing through.
     val routedDeviceDub: StateFlow<String> = DubbingSessionRepository.routedDeviceDub
     val routedDeviceBackground: StateFlow<String> = DubbingSessionRepository.routedDeviceBackground
+    // FIX50: normalized dub level (peak %) + notification channel volume (X/7).
+    val dubLevelText: StateFlow<String> = DubbingSessionRepository.dubLevelText
     val liveSubtitleText: StateFlow<String> = DubbingSessionRepository.liveSubtitleText
     val liveSourceSubtitleText: StateFlow<String> = DubbingSessionRepository.liveSourceSubtitleText
 

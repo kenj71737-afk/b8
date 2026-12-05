@@ -82,6 +82,8 @@ fun MainScreen(
     val routingWarningBackground by viewModel.routingWarningBackground.collectAsState()
     val routedDeviceDub by viewModel.routedDeviceDub.collectAsState()
     val routedDeviceBackground by viewModel.routedDeviceBackground.collectAsState()
+    // FIX50: normalized dub level (peak %) + notification channel volume.
+    val dubLevelText by viewModel.dubLevelText.collectAsState()
 
     val dubbingVol by viewModel.dubbingVolume.collectAsState()
     val isDubbingMuted by viewModel.isDubbingMuted.collectAsState()
@@ -560,6 +562,15 @@ fun MainScreen(
                 if (isConnected) {
                     Text(
                         text = "Giọng lồng → $routedDeviceDub • Tiếng nền → $routedDeviceBackground",
+                        color = TextSecondary,
+                        fontSize = 12.sp
+                    )
+                    // FIX50: normalized dub level (peak % of the audio
+                    // actually written) + notification channel volume
+                    // (X/7) — tells at a glance whether a quiet voice
+                    // is the model level, the channel, or the slider.
+                    Text(
+                        text = dubLevelText,
                         color = TextSecondary,
                         fontSize = 12.sp
                     )

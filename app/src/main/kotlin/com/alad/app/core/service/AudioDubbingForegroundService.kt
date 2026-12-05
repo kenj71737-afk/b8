@@ -109,6 +109,7 @@ class AudioDubbingForegroundService : Service() {
     private var settingsObservationJob: Job? = null
     private var catchUpJob: Job? = null
     private var keyWatchdogJob: Job? = null
+    private var levelWatchdogJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -951,6 +952,26 @@ class AudioDubbingForegroundService : Service() {
                     }
                 }
 
+                // FIX50: dub-level readout, every second. The level is
+                // a peak-hold meter of the audio actually written to
+                // the track (after normalization), plus the live
+                // notification channel volume — so the user can see
+                // whether a quiet voice is the model level, the
+                // channel volume, or the dub slider. Separate from the
+                // 10 s key watchdog: a level meter that only moves
+                // every 10 s would be useless as a diagnostic.
+                levelWatchdogJob?.cancel()
+                levelWatchdogJob = serviceScope.launch {
+                    while (isActive) {
+                        delay(1000L)
+                        val player = audioPlayerManager ?: continue
+                        DubbingSessionRepository.setDubLevelText(
+                            "Mức giọng lồng: ${player.dubLevelPercent()}% • " +
+                                "Kênh thông báo: ${player.notificationVolumeText()}"
+                        )
+                    }
+                }
+
                 // FIX41: switch on the delayed-background mode mid-session.
                 // The WebAudio tap can die AFTER session start (the CORS/
                 // DRM fallback fires ~2s after the video starts playing),
@@ -1151,6 +1172,8 @@ class AudioDubbingForegroundService : Service() {
         catchUpJob = null
         keyWatchdogJob?.cancel()
         keyWatchdogJob = null
+        levelWatchdogJob?.cancel()
+        levelWatchdogJob = null
 
         mediaProjection?.stop()
         mediaProjection = null

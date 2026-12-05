@@ -18,7 +18,9 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.tanh
 
 class AudioPlayerManager(private val context: Context) {
     private var audioTrack: AudioTrack? = null
@@ -183,12 +185,60 @@ class AudioPlayerManager(private val context: Context) {
         private const val SAMPLE_RATE = 24000
         private const val CHANNEL_CONFIG = AudioFormat.CHANNEL_OUT_MONO
         private const val AUDIO_FORMAT = AudioFormat.ENCODING_PCM_16BIT
+        // FIX50: dub-voice level normalization (AGC), peak-based.
+        // Peak (not RMS) was chosen because it preserves the speech
+        // dynamics — RMS normalization would compress quiet and loud
+        // syllables toward the same level. Target 0.70 FS pre-slider:
+        // at slider 1.0 (gain 1.35) the output peak is ~0.945 FS —
+        // just under the soft-limiter knee (0.95 FS), so the limiter
+        // only catches transients instead of working all the time.
+        // Max gain +12 dB: model peaks down to ~0.175 FS are lifted
+        // to target; anything quieter stays quiet (no hiss boost).
+        private const val NORM_TARGET_PEAK = 22937f // 0.70 * 32767
+        private const val NORM_MAX_GAIN = 4.0f
+        private const val NORM_ATTACK = 0.7f // raise gain fast on a quiet sentence start
+        private const val NORM_RELEASE = 0.05f // lower gain slowly — no pumping on loud passages
+        private const val NORM_SILENCE_FLOOR = 32f // ~0.001 FS: hold the gain, don't chase noise
+        private const val SOFT_LIMIT_KNEE = 31129f // 0.95 * 32767
+        private const val LEVEL_DECAY = 0.9f // peak-hold decay per chunk (HUD meter)
     }
 
     @Volatile private var currentVolume: Float = 1.0f
     @Volatile private var isDubbingMuted: Boolean = false
     @Volatile private var currentVoicePersona: String = "Puck"
     @Volatile private var currentPlaybackSpeed: Float = 1.0f
+
+    // FIX50: dub-voice level normalization (AGC) + output level meter.
+    // Gemini 4's PCM comes out quiet (peak ~0.3 FS) and the old chain
+    // had no normalization at all, so even at slider 1.0 the voice
+    // peaked at ~0.4 FS in the earphones (FIX49 phone test 05/12) —
+    // the channel was fine, the PCM was small. normGain is a smoothed
+    // per-chunk AGC gain (fast attack, slow release); normScratch
+    // holds the persona-filtered chunk so its peak is known before
+    // any gain is applied; levelEma is a peak-hold meter of the audio
+    // actually written to the track (after normalization + limiter).
+    // Both are reset in stop() so a new session starts from unity.
+    @Volatile private var normGain: Float = 1.0f
+    private var normScratch = FloatArray(0)
+    @Volatile private var levelEma: Float = 0f
+
+    /** FIX50: output peak of the dub voice, 0-100% of full scale
+     *  (peak-hold with decay, read by the service for the HUD line). */
+    fun dubLevelPercent(): Int =
+        (levelEma / 32767f * 100f).roundToInt().coerceIn(0, 100)
+
+    /** FIX50: notification channel volume the dub plays on in alarm
+     *  mode (X/7); "—" when the dub is on the assistant usage
+     *  (non-alarm mode) or the volume cannot be read. */
+    fun notificationVolumeText(): String {
+        if (!alarmMode) return "—"
+        val cur = try {
+            audioManager?.getStreamVolume(AudioManager.STREAM_NOTIFICATION)
+        } catch (e: Exception) {
+            null
+        } ?: return "—"
+        return "$cur/${maxAlarmVolume.coerceAtLeast(1)}"
+    }
 
     fun setPlaybackSpeed(speed: Float) {
         currentPlaybackSpeed = speed.coerceIn(0.75f, 1.35f)
@@ -365,16 +415,20 @@ class AudioPlayerManager(private val context: Context) {
                     val gain = (vol * vol * 1.35f)
                     val persona = currentVoicePersona
 
-                    val processedChunk = ByteArray(chunk.size)
                     val numSamples = chunk.size / 2
+                    if (normScratch.size < numSamples) normScratch = FloatArray(numSamples)
 
+                    // 1. Voice Persona Character Filtering (DSP timbre
+                    // shaping), into a scratch buffer. FIX50: the
+                    // filter changes the peak, so the chunk peak must
+                    // be measured AFTER the filter, before any gain.
+                    var chunkPeak = 0f
                     for (i in 0 until numSamples) {
                         val byteIndex = i * 2
                         val low = chunk[byteIndex].toInt() and 0xFF
                         val high = chunk[byteIndex + 1].toInt()
                         var sample = ((high shl 8) or low).toShort().toFloat()
 
-                        // 1. Voice Persona Character Filtering (DSP timbre shaping)
                         sample = when (persona) {
                             "Charon" -> {
                                 // Deep & Resonant: warm low-end boost and smooth high roll-off
@@ -402,13 +456,46 @@ class AudioPlayerManager(private val context: Context) {
                             else -> sample
                         }
                         prevSample = sample
+                        normScratch[i] = sample
+                        val a = abs(sample)
+                        if (a > chunkPeak) chunkPeak = a
+                    }
 
-                        // 2. Volume Gain Scaling with Soft Limiter
-                        val scaled = (sample * gain).coerceIn(-32767f, 32767f).toInt()
+                    // 2. FIX50: level normalization (AGC), per chunk —
+                    // no lookahead, no added delay. The smoothed gain
+                    // lifts a quiet model output (peak ~0.3 FS) to
+                    // the 0.70 FS target in ~3 chunks; on a loud
+                    // onset it is pulled down AT ONCE if the smoothed
+                    // gain would push the chunk past the limiter knee,
+                    // so the soft limiter stays a safety net instead
+                    // of doing the work (and distorting) all the time.
+                    // Never attenuates below unity; silence holds the
+                    // gain instead of chasing noise.
+                    if (chunkPeak > NORM_SILENCE_FLOOR) {
+                        val desired = (NORM_TARGET_PEAK / chunkPeak)
+                            .coerceIn(1.0f, NORM_MAX_GAIN)
+                        normGain += (desired - normGain) *
+                            if (desired > normGain) NORM_ATTACK else NORM_RELEASE
+                        val fitGain = SOFT_LIMIT_KNEE / (chunkPeak * gain)
+                        if (fitGain < normGain) normGain = fitGain.coerceAtLeast(1.0f)
+                    }
+
+                    // 3. Volume Gain Scaling with Soft Limiter
+                    val processedChunk = ByteArray(chunk.size)
+                    var outPeak = 0f
+                    for (i in 0 until numSamples) {
+                        val byteIndex = i * 2
+                        val limited = softLimit(normScratch[i] * normGain * gain)
+                        val scaled = limited.toInt()
 
                         processedChunk[byteIndex] = (scaled and 0xFF).toByte()
                         processedChunk[byteIndex + 1] = ((scaled shr 8) and 0xFF).toByte()
+                        val a = abs(limited)
+                        if (a > outPeak) outPeak = a
                     }
+                    // FIX50: peak-hold level meter of the audio
+                    // actually written (after normalization + limiter).
+                    levelEma = if (outPeak > levelEma) outPeak else levelEma * LEVEL_DECAY
 
                     audioTrack?.write(processedChunk, 0, processedChunk.size)
                 } catch (e: Exception) {
@@ -416,6 +503,21 @@ class AudioPlayerManager(private val context: Context) {
                 }
             }
         }
+    }
+
+    /**
+     * FIX50: soft limiter — replaces the old hard clamp
+     * `.coerceIn(-32767f, 32767f)`. Below the knee (0.95 FS) the
+     * sample passes through untouched; above it a tanh curve bends
+     * the peak asymptotically toward full scale, so a transient
+     * never clips flat. C1-continuous at the knee (tanh'(0) = 1).
+     */
+    private fun softLimit(x: Float): Float {
+        val absX = abs(x)
+        if (absX <= SOFT_LIMIT_KNEE) return x
+        val sign = if (x >= 0f) 1f else -1f
+        val over = (absX - SOFT_LIMIT_KNEE) / (32767f - SOFT_LIMIT_KNEE)
+        return sign * (SOFT_LIMIT_KNEE + (32767f - SOFT_LIMIT_KNEE) * tanh(over))
     }
 
     /**
@@ -577,6 +679,11 @@ class AudioPlayerManager(private val context: Context) {
             }
         }
         alarmMode = false
+
+        // FIX50: a new session starts from unity AGC gain and an
+        // empty level meter (no stale loudness carried over).
+        normGain = 1.0f
+        levelEma = 0f
 
         // FIX44: stop watching output-device changes.
         HeadphoneRouter.unregisterCallback(audioManager, deviceCallback)

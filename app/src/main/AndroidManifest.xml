@@ -11,6 +11,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <!-- v1.0.37 — file:// URIs from some pickers (CM File Manager)
+         open the raw path, which needs this on API <= 32 (on API 33+
+         READ_MEDIA_VIDEO above is the replacement). The primary fix
+         is copying file:// picks into the app-private cache dir
+         (LocalPlayerActivity.openVideo), so the player works even
+         without this permission; this entry is the backup. -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <!-- v1.0.28 — package visibility (Android 11+): without this,

@@ -29,12 +29,16 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 
 /**
  * Local-file player (ExoPlayer) with the same dub pipeline as the WebView.
@@ -118,6 +122,28 @@ class LocalPlayerActivity : AppCompatActivity(), TextureView.SurfaceTextureListe
                 startService(intent)
             } catch (_: Exception) { }
         }
+
+        /** v1.0.37 — surface open errors (e.g. EACCES on a file://
+         * pick) as a Toast instead of failing silently: the player
+         * just stays black and the user has no idea why. */
+        override fun onPlayerError(error: PlaybackException) {
+            Log.e(TAG, "player error", error)
+            Toast.makeText(
+                this@LocalPlayerActivity,
+                "Không mở được file: ${error.message}",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    /** v1.0.37 — storage permission (backup for the file:// copy
+     * fix below): request once, then open the picker either way —
+     * the copy-to-cache path works without the permission, so a
+     * denial must not block picking. */
+    private val storageLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        pickFileLauncher.launch("video/*")
     }
 
     private val pickFileLauncher = registerForActivityResult(
@@ -288,7 +314,10 @@ class LocalPlayerActivity : AppCompatActivity(), TextureView.SurfaceTextureListe
             .build()
         player?.addListener(playerListener)
         findViewById<Button>(R.id.pickFileButton).setOnClickListener {
-            pickFileLauncher.launch("video/*")
+            // v1.0.37 — ask for the storage permission first (backup
+            // for file:// picks); the picker opens either way.
+            if (hasStoragePermission()) pickFileLauncher.launch("video/*")
+            else storageLauncher.launch(storagePermissions())
         }
         findViewById<Button>(R.id.localStartDubButton).setOnClickListener { startDub() }
         findViewById<Button>(R.id.localStopDubButton).setOnClickListener { stopDub() }
@@ -296,17 +325,88 @@ class LocalPlayerActivity : AppCompatActivity(), TextureView.SurfaceTextureListe
         pumpHandler.post(pump)
     }
 
+    /**
+     * v1.0.37 — FIX for the EACCES crash on local files (diagnosed
+     * 05/12 on MEmu: ExoPlayer threw FileNotFoundException
+     * "/storage/emulated/0/Movies/xianxia-test.mp4: open failed:
+     * EACCES (Permission denied)").
+     *
+     * Root cause: some file managers (CM File Manager on MEmu) return
+     * a **file://** URI from the picker, not a content:// URI.
+     * MediaItem.fromUri(file://...) makes ExoPlayer open the raw
+     * path directly, which needs READ_EXTERNAL_STORAGE — a permission
+     * the app never declared (and READ_MEDIA_VIDEO does not exist
+     * below API 33). There is NO URI-to-path conversion in the app
+     * code; the raw path came from the picker itself.
+     *
+     * Fix (primary): a file:// pick is copied into the app-private
+     * cache dir (our own files need no permission) and the COPY is
+     * played. A content:// pick keeps the old path — straight into
+     * ExoPlayer with takePersistableUriPermission, no path
+     * conversion anywhere. If the copy fails, fall back to playing
+     * the raw URI (works if the user granted the storage permission
+     * from the new runtime request — the backup fix).
+     */
     private fun openVideo(uri: Uri) {
         currentUri = uri
-        try {
-            contentResolver.takePersistableUriPermission(
-                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
-        } catch (_: Exception) { }
-        val item = MediaItem.fromUri(uri)
+        if (uri.scheme != "file") {
+            playUri(uri)
+            return
+        }
+        Toast.makeText(this, "Đang chuẩn bị file…", Toast.LENGTH_SHORT).show()
+        Thread {
+            try {
+                val name = uri.lastPathSegment
+                    ?.substringAfterLast('/')
+                    ?.takeIf { it.isNotBlank() } ?: "video.mp4"
+                val cached = File(cacheDir, "picked-$name")
+                contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(cached).use { out -> input.copyTo(out) }
+                } ?: throw IOException("cannot open $uri")
+                runOnUiThread { playUri(Uri.fromFile(cached)) }
+            } catch (e: Exception) {
+                Log.e(TAG, "copy file:// pick to cache failed", e)
+                runOnUiThread { playUri(uri) }
+            }
+        }.start()
+    }
+
+    /** Play a URI in ExoPlayer as-is — never convert a content URI
+     * to a raw file path. currentUri (set in openVideo) keeps the
+     * ORIGINAL pick and is used only as the "a file is chosen" flag
+     * by startDub/startMicDub. */
+    private fun playUri(playUri: Uri) {
+        if (playUri.scheme == "content") {
+            try {
+                contentResolver.takePersistableUriPermission(
+                    playUri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) { }
+        }
+        val item = MediaItem.fromUri(playUri)
         player?.setMediaItem(item)
         player?.prepare()
         player?.play()
+    }
+
+    /** v1.0.37 — storage permission (backup): READ_MEDIA_VIDEO on
+     * API 33+, READ_EXTERNAL_STORAGE below. */
+    private fun hasStoragePermission(): Boolean {
+        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_VIDEO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        return ContextCompat.checkSelfPermission(this, perm) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun storagePermissions(): Array<String> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            arrayOf(Manifest.permission.READ_MEDIA_VIDEO)
+        } else {
+            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
     }
 
     private fun hasRecordAudio(): Boolean =

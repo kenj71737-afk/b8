@@ -21,6 +21,8 @@
     <string name="settings_accurate_mode_hint">Bật: bỏ qua Gemini Live, đi đường vòng — Whisper nghe hết câu, Gemini dịch chữ trước (tắt thinking, nhìn nguyên câu nên chuẩn nghĩa hơn Live dịch tới đâu nói tới đó), Groq chỉ là dự phòng khi Gemini hết lượt; đọc bằng giọng tiếng Việt của máy. Câu dịch đầu ra chậm hơn Live vài giây (phải chờ hết câu + dịch + đọc). Nếu bật cả nút này và “Ép dùng Groq” thì nút này thắng. Cần key Groq (Whisper) và key Gemini (dịch). Tắt: về như cũ — Gemini Live trước, Groq dự phòng.</string>
     <string name="settings_subtitle_mode">Chế độ phụ đề (dịch theo phụ đề, nhanh hơn)</string>
     <string name="settings_subtitle_mode_hint">Video có phụ đề (YouTube, Bilibili…) thì dịch theo chữ phụ đề — nhanh và chuẩn hơn nghe tiếng (không cần Whisper, dịch thẳng chữ). Không có phụ đề thì tự dùng chế độ nghe tiếng. Cần key Gemini (dịch) hoặc key Groq (dự phòng). Tắt: về như cũ — nghe tiếng rồi dịch.</string>
+    <string name="settings_ocr_mode">Chế độ đọc chữ từ hình (OCR)</string>
+    <string name="settings_ocr_mode_hint">Video phụ đề cháy cứng vào hình (Hồng Quả…) thì đọc chữ từ hình rồi dịch — không cần track phụ đề. App chụp màn hình (xin quyền ghi màn hình lúc bắt đầu), đọc chữ Trung bằng ML Kit ngay trên máy (không cần mạng để đọc chữ), dịch thẳng chữ rồi đọc bằng giọng máy + hiện phụ đề Việt trên hình. Không thấy chữ ~10 giây thì tự về chế độ nghe tiếng. Cần key Gemini (dịch) hoặc key Groq (dự phòng). Bật cùng “Chế độ phụ đề” thì nút này thắng.</string>
     <string name="settings_elevenlabs_key">Key ElevenLabs (sắp có — để trống lúc này)</string>
     <string name="settings_source_lang">Ngôn ngữ nguồn</string>
     <string name="settings_whole_sentence">Dịch nguyên câu hoàn chỉnh (chờ hết câu)</string>

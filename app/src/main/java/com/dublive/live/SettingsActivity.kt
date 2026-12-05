@@ -65,6 +65,10 @@ class SettingsActivity : AppCompatActivity() {
      * TEXT instead of listening to audio. Same lifecycle as
      * accurate mode: read once at session start. */
     private lateinit var subtitleModeCheck: CheckBox
+    /** v1.0.39 — "Chế độ đọc chữ từ hình (OCR)": read burned-in
+     * subtitles from the screen (ML Kit Chinese OCR) instead of a
+     * subtitle track. Same lifecycle: read once at session start. */
+    private lateinit var ocrModeCheck: CheckBox
     /** v1.0.29 — device-voice (Google TTS) picker + rate/pitch.
      * [ttsVoiceNames] parallels the spinner rows: the Voice name
      * per row ("" = automatic best voice). */
@@ -110,6 +114,7 @@ class SettingsActivity : AppCompatActivity() {
         forceGroqCheck = findViewById(R.id.forceGroqCheck)
         accurateModeCheck = findViewById(R.id.accurateModeCheck)
         subtitleModeCheck = findViewById(R.id.subtitleModeCheck)
+        ocrModeCheck = findViewById(R.id.ocrModeCheck)
         ttsVoiceSpinner = findViewById(R.id.ttsVoiceSpinner)
         ttsRateSeek = findViewById(R.id.ttsRateSeek)
         ttsRateLabel = findViewById(R.id.ttsRateLabel)
@@ -254,6 +259,10 @@ class SettingsActivity : AppCompatActivity() {
         // as accurate mode: read once at session start.
         subtitleModeCheck.isChecked = Prefs.subtitleModeEnabled(this)
 
+        // v1.0.39 — OCR mode toggle (default OFF). Same lifecycle:
+        // read once at session start. Wins over subtitle mode.
+        ocrModeCheck.isChecked = Prefs.ocrModeEnabled(this)
+
         // v1.0.31 — dub sentence length vs the original (Live setup
         // prompt only, default Vừa ~0.85x) and the stretch ceiling
         // (default 1.35x, may be lowered to 1.20x). Both are saved
@@ -385,6 +394,8 @@ class SettingsActivity : AppCompatActivity() {
             .putBoolean(Prefs.KEY_ACCURATE_MODE, accurateModeCheck.isChecked)
             // v1.0.38 — subtitle mode (translate subtitle TEXT).
             .putBoolean(Prefs.KEY_SUBTITLE_MODE, subtitleModeCheck.isChecked)
+            // v1.0.39 — OCR mode (read burned-in subtitles from the screen).
+            .putBoolean(Prefs.KEY_OCR_MODE, ocrModeCheck.isChecked)
             // v1.0.29 — device voice ("" = automatic best voice),
             // read rate and pitch.
             .putString(

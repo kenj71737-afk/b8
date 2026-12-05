@@ -178,6 +178,21 @@ object Prefs {
     fun subtitleModeEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_SUBTITLE_MODE, false)
 
+    /** v1.0.39 — "Chế độ đọc chữ từ hình (OCR)" (Settings, default
+     * OFF): for videos whose subtitles are BURNED into the picture
+     * (Hồng Quả — no subtitle track). Reads the subtitle text from
+     * the screen with ML Kit OCR (Chinese, bundled model, on-device,
+     * no Play services), translates the TEXT (same path as subtitle
+     * mode: Gemini lite -> flash -> Groq, no Whisper, no Live) and
+     * speaks it + shows it on the subtitle overlay. Needs a
+     * screen-capture token (the frame feed comes from
+     * MediaProjection, not the WebView canvas — CORS cannot block
+     * it). Falls back to the audio path when no text is read for
+     * ~10 s. Wins over subtitle mode when both are on. */
+    const val KEY_OCR_MODE = "ocr_mode"
+    fun ocrModeEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_OCR_MODE, false)
+
     /** v1.0.29 — device-voice (TextToSpeech) choice: the Voice
      * name picked in Settings (empty = automatic: the best
      * quality Google Vietnamese voice, network/neural first).

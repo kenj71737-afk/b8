@@ -11,8 +11,8 @@ android {
         applicationId = "com.dublive.live"
         minSdk = 26
         targetSdk = 34
-        versionCode = 39
-        versionName = "1.0.38"
+        versionCode = 40
+        versionName = "1.0.39"
     }
 
     buildTypes {
@@ -44,4 +44,13 @@ dependencies {
     implementation("androidx.media3:media3-common:1.3.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.squareup.okio:okio:3.6.0")
+    // v1.0.39 — ML Kit Text Recognition v2, CHINESE script, BUNDLED
+    // variant (com.google.mlkit group): the model ships inside the
+    // APK, so OCR runs on-device and offline with NO Google Play
+    // services model download. (The play-services-mlkit group is the
+    // UNBUNDLED thin client — it downloads the model on first use
+    // and fails on a phone without Play services, e.g. a China-ROM
+    // device. Do NOT swap this for the play-services artifact.)
+    // ~4 MB per ABI. Used by OcrCapture for burned-in subtitles.
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
 }

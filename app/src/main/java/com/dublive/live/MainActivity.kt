@@ -133,6 +133,13 @@ class MainActivity : AppCompatActivity() {
     /** v1.0.11 — the tap died and the projection dialog is out: the
      * result is a tap -> capture fallback, not a fresh start. */
     private var fallbackPending = false
+    /** v1.0.39 — OCR mode is on and the projection dialog is out for
+     * the OCR frame feed (NOT a capture fallback): the result starts
+     * a TAP session carrying the token + the WebView rect, so the
+     * service can feed video frames to OCR. If the user denies, the
+     * session starts as a plain tap (audio path — the service falls
+     * back from OCR on its own, see DubbingService.startOcrCapture). */
+    private var ocrProjectionPending = false
     /** v1.0.11 — last audio-route label from the service, shown on the
      * status line next to the status text. */
     private var lastAudioRouteLabel = ""
@@ -167,34 +174,59 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
-            val intent = Intent(this, DubbingService::class.java).apply {
-                action = DubbingService.ACTION_START
-                putExtra(DubbingService.EXTRA_RESULT_CODE, result.resultCode)
-                putExtra(DubbingService.EXTRA_RESULT_DATA, result.data)
-                // v1.0.11 — this token is a tap -> capture fallback:
-                // the service switches in place (keeps Live + D).
-                putExtra(DubbingService.EXTRA_FALLBACK, fallbackPending)
-                putExtra(DubbingService.EXTRA_SOURCE, DubbingService.SOURCE_WEB)
-            }
-            fallbackPending = false
-            if (tapMode) {
-                // The capture path replays the original audio itself
-                // (DelayedBackgroundPlayer), so the tap's delayed audio
-                // must go quiet — bypass its DelayNode at once.
-                try {
-                    webView.evaluateJavascript("window.DubLiveTapStop()", null)
-                } catch (_: Exception) {
+            // v1.0.39 — OCR start: the token is for the OCR frame
+            // feed, NOT a capture session. Start a TAP session
+            // carrying the token + the WebView rect (the service
+            // creates the VirtualDisplay for OcrCapture; the film
+            // audio still comes from the WebAudio tap).
+            if (ocrProjectionPending) {
+                ocrProjectionPending = false
+                val intent = Intent(this, DubbingService::class.java).apply {
+                    action = DubbingService.ACTION_START_TAP
+                    putExtra(DubbingService.EXTRA_RESULT_CODE, result.resultCode)
+                    putExtra(DubbingService.EXTRA_RESULT_DATA, result.data)
+                    putExtra(DubbingService.EXTRA_OCR_RECT, webViewRectFractions())
                 }
-                tapMode = false
-                tapActive = false
+                startTapDubInternal(intent)
+            } else {
+                val intent = Intent(this, DubbingService::class.java).apply {
+                    action = DubbingService.ACTION_START
+                    putExtra(DubbingService.EXTRA_RESULT_CODE, result.resultCode)
+                    putExtra(DubbingService.EXTRA_RESULT_DATA, result.data)
+                    // v1.0.11 — this token is a tap -> capture fallback:
+                    // the service switches in place (keeps Live + D).
+                    putExtra(DubbingService.EXTRA_FALLBACK, fallbackPending)
+                    putExtra(DubbingService.EXTRA_SOURCE, DubbingService.SOURCE_WEB)
+                }
+                fallbackPending = false
+                if (tapMode) {
+                    // The capture path replays the original audio itself
+                    // (DelayedBackgroundPlayer), so the tap's delayed audio
+                    // must go quiet — bypass its DelayNode at once.
+                    try {
+                        webView.evaluateJavascript("window.DubLiveTapStop()", null)
+                    } catch (_: Exception) {
+                    }
+                    tapMode = false
+                    tapActive = false
+                }
+                startProjectionService(intent, isRetry = false)
             }
-            startProjectionService(intent, isRetry = false)
         } else {
-            // v1.0.11 — the user denied the capture dialog during a
-            // tap fallback: dub through the microphone instead of
-            // dying. The tap's delayed audio goes quiet first (the
-            // phone's speakers now play the film directly).
-            if (fallbackPending) {
+            // v1.0.39 — the user denied the capture dialog for an
+            // OCR start: do NOT switch to mic (the film is already
+            // playing in the WebView). Start a plain tap session
+            // instead — the service arms OCR, finds no token, and
+            // falls back to the audio path on its own.
+            if (ocrProjectionPending) {
+                ocrProjectionPending = false
+                Toast.makeText(this, "Chế độ đọc chữ từ hình cần cho phép ghi màn hình — bắt đầu lại bằng đường nghe tiếng", Toast.LENGTH_LONG).show()
+                startTapDub()
+            } else if (fallbackPending) {
+                // v1.0.11 — the user denied the capture dialog during a
+                // tap fallback: dub through the microphone instead of
+                // dying. The tap's delayed audio goes quiet first (the
+                // phone's speakers now play the film directly).
                 fallbackPending = false
                 try {
                     webView.evaluateJavascript("window.DubLiveTapStop()", null)
@@ -1026,6 +1058,18 @@ class MainActivity : AppCompatActivity() {
             permissionLauncher.launch(requiredPermissions())
             return
         }
+        // v1.0.39 — OCR mode needs a MediaProjection token for the
+        // frame feed, so the screen-capture dialog comes FIRST
+        // (the share tip's "share the entire screen, not a single
+        // app" matters for OCR too — a single-app share of DubLive
+        // would show the app UI, not the video). The dialog result
+        // starts the tap session carrying the token (see
+        // projectionLauncher, ocrProjectionPending).
+        if (Prefs.ocrModeEnabled(this)) {
+            ocrProjectionPending = true
+            showShareTipThenProjection()
+            return
+        }
         startTapDub()
     }
 
@@ -1034,6 +1078,13 @@ class MainActivity : AppCompatActivity() {
         val intent = Intent(this, DubbingService::class.java).apply {
             action = DubbingService.ACTION_START_TAP
         }
+        startTapDubInternal(intent)
+    }
+
+    /** v1.0.39 — start the tap session with an already-built intent
+     * (plain tap, or tap + MediaProjection token + WebView rect for
+     * OCR mode). The UI bookkeeping is identical either way. */
+    private fun startTapDubInternal(intent: Intent) {
         try {
             startForegroundService(intent)
         } catch (e: Exception) {
@@ -1072,6 +1123,35 @@ class MainActivity : AppCompatActivity() {
         // the picture and the delayed original audio wait the right
         // amount from the first second.
         applyBaseDelayToWebView()
+    }
+
+    /** v1.0.39 — the WebView rect as fractions of the screen
+     * (left, top, right, bottom, 0..1), for the OCR subtitle-band
+     * crop (OcrCapture). The WebView is full-screen in the normal
+     * layout, so this is usually ~[0, 0, 1, 1]; measured live so a
+     * layout change (keyboard, split-screen) still crops right.
+     * Falls back to the full screen when the WebView is not laid
+     * out yet. */
+    private fun webViewRectFractions(): FloatArray {
+        val dm = resources.displayMetrics
+        val sw = dm.widthPixels.toFloat()
+        val sh = dm.heightPixels.toFloat()
+        if (sw <= 0f || sh <= 0f) return floatArrayOf(0f, 0f, 1f, 1f)
+        return try {
+            val loc = IntArray(2)
+            webView.getLocationOnScreen(loc)
+            val w = webView.width.toFloat()
+            val h = webView.height.toFloat()
+            if (w <= 0f || h <= 0f) return floatArrayOf(0f, 0f, 1f, 1f)
+            floatArrayOf(
+                (loc[0] / sw).coerceIn(0f, 1f),
+                (loc[1] / sh).coerceIn(0f, 1f),
+                ((loc[0] + w) / sw).coerceIn(0f, 1f),
+                ((loc[1] + h) / sh).coerceIn(0f, 1f)
+            )
+        } catch (_: Exception) {
+            floatArrayOf(0f, 0f, 1f, 1f)
+        }
     }
 
     /** Mic mode: no screen-capture dialog, no MediaProjection token. */
@@ -1202,6 +1282,7 @@ class MainActivity : AppCompatActivity() {
         dubbing = false
         pendingTapStart = false
         fallbackPending = false
+        ocrProjectionPending = false
         // v1.0.11 — bypass the tap delay so the video's own audio
         // returns to normal at once (the service also stops, but the
         // page side must be told directly).

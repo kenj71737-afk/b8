@@ -332,7 +332,7 @@ class LocalPlayerActivity : AppCompatActivity(), TextureView.SurfaceTextureListe
      * EACCES (Permission denied)").
      *
      * Root cause: some file managers (CM File Manager on MEmu) return
-     * a **file://** URI from the picker, not a content:// URI.
+     * a file:// URI from the picker, not a content:// URI.
      * MediaItem.fromUri(file://...) makes ExoPlayer open the raw
      * path directly, which needs READ_EXTERNAL_STORAGE — a permission
      * the app never declared (and READ_MEDIA_VIDEO does not exist

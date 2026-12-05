@@ -64,7 +64,15 @@ class OcrCapture(
      * bottom, each 0..1), or null to use the full screen. */
     private val webRectF: FloatArray?,
     private val onText: (String) -> Unit,
-    private val onError: (String) -> Unit
+    private val onError: (String) -> Unit,
+    /** v1.0.41 — the VirtualDisplay is up but no frame has arrived
+     * for a while: report once (status-only, the poll keeps
+     * running — frames may still come). onFirstFrame fires when
+     * the first frame finally arrives, so the caller can clear
+     * the stall. Both default to no-op: the capture works
+     * without them, only the diagnosis is poorer. */
+    private val onStalled: (String) -> Unit = {},
+    private val onFirstFrame: () -> Unit = {}
 ) {
     companion object {
         private const val TAG = "DubLive-OCR"
@@ -84,6 +92,13 @@ class OcrCapture(
         /** Horizontal inset of the band (fractions of its width):
          * avoids edge UI / letterbox borders. */
         private const val BAND_SIDE_F = 0.03f
+        /** v1.0.41 — no frame at all for this long after start
+         * means the VirtualDisplay is not producing (the token
+         * worked, the feed did not): report the stall once
+         * instead of waiting silently forever. A frame or two of
+         * delay at start is normal (a vsync), so the threshold
+         * is far above that. */
+        private const val STALL_MS = 10_000L
     }
 
     private var thread: HandlerThread? = null
@@ -95,6 +110,12 @@ class OcrCapture(
     @Volatile private var ocrInFlight = false
     @Volatile private var lastEmittedText: String? = null
     private var ocrFailedReported = false
+    /** v1.0.41 — stall tracking (see STALL_MS / onStalled):
+     * framesSeen counts frames that actually arrived; the poll
+     * reports once when none has arrived for a while. */
+    private var startMs = 0L
+    private var framesSeen = 0
+    private var stallReported = false
 
     private val pollRunnable = object : Runnable {
         override fun run() {
@@ -111,6 +132,9 @@ class OcrCapture(
     /** Start the frame feed + the poll loop. Safe to call once. */
     fun start() {
         if (closed) return
+        startMs = System.currentTimeMillis()
+        framesSeen = 0
+        stallReported = false
         try {
             thread = HandlerThread("DubLive-OCR").apply { start() }
             handler = Handler(thread!!.looper)
@@ -146,7 +170,29 @@ class OcrCapture(
             reader.acquireLatestImage()
         } catch (e: Exception) {
             null
-        } ?: return
+        }
+        if (image == null) {
+            // v1.0.41 — no frame yet: at start this is normal for a
+            // vsync or two, but no frame at all for >10 s means the
+            // VirtualDisplay is not producing (the token worked, the
+            // feed did not). Report once so the status says so;
+            // keep polling — frames may still arrive (video was
+            // paused, display was off).
+            if (!stallReported && framesSeen == 0 &&
+                System.currentTimeMillis() - startMs > STALL_MS
+            ) {
+                stallReported = true
+                Log.w(TAG, "ocr stalled: no frame in ${STALL_MS / 1000}s")
+                try {
+                    onStalled("OCR: đã có quyền nhưng chưa đọc được khung hình nào (sau ${STALL_MS / 1000} s) — kiểm tra video có đang phát không")
+                } catch (_: Exception) { }
+            }
+            return
+        }
+        if (framesSeen == 0) {
+            try { onFirstFrame() } catch (_: Exception) { }
+        }
+        framesSeen++
         try {
             val bitmap = imageToBitmap(image) ?: return
             try {

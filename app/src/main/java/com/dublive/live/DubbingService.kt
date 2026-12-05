@@ -264,6 +264,11 @@ class DubbingService : Service() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var mediaProjection: MediaProjection? = null
+    /** v1.0.41 — WHY the last MediaProjection setup failed (for the
+     * OCR status line, so a screenshot shows the failing step
+     * instead of a generic "không lấy được hình"). Null = no
+     * failure recorded (setup worked, or none was attempted). */
+    private var lastProjectionError: String? = null
     private var projectionCallback: MediaProjection.Callback? = null
     private var audioRecord: AudioRecord? = null
     @Volatile private var capturing = false
@@ -554,6 +559,14 @@ class DubbingService : Service() {
     @Volatile private var lastOcrSubmittedText: String? = null
     private var ocrCapture: OcrCapture? = null
     private var ocrWebRectF: FloatArray? = null
+    /** v1.0.41 — the OCR frame feed is up but no frame has arrived
+     * for a while (VirtualDisplay alive, ImageReader empty): the
+     * stall reason is shown on the status line instead of the
+     * generic waiting line, until the first frame arrives (then
+     * onFirstFrame clears it). Never stops the feed — frames may
+     * still come (video was paused, display was off). */
+    @Volatile private var ocrStalled = false
+    @Volatile private var ocrStallMsg: String? = null
     /** v1.0.39 — no-OCR-text watchdog (every 5 s).
      * v1.0.40 — OCR is EXCLUSIVE, so there is NO fallback to the
      * audio path any more: when the scene has no subtitle for a
@@ -565,10 +578,18 @@ class DubbingService : Service() {
         override fun run() {
             if (!capturing || !ocrMode) return
             if (ocrActive) {
-                val sinceText = System.currentTimeMillis() - lastOcrTextAtMs
-                if (sinceText > 10_000L) {
-                    setStatus("OCR: đang chờ chữ…")
-                    Log.i(TAG, "ocr: no text for ${sinceText / 1000}s, still waiting (no audio fallback)")
+                // v1.0.41 — while the feed is stalled (no frame at
+                // all), keep the stall reason visible instead of
+                // overwriting it with the generic waiting line; the
+                // first frame clears the stall (onFirstFrame).
+                if (ocrStalled) {
+                    ocrStallMsg?.let { setStatus(it) }
+                } else {
+                    val sinceText = System.currentTimeMillis() - lastOcrTextAtMs
+                    if (sinceText > 10_000L) {
+                        setStatus("OCR: đang chờ chữ…")
+                        Log.i(TAG, "ocr: no text for ${sinceText / 1000}s, still waiting (no audio fallback)")
+                    }
                 }
             }
             mainHandler.postDelayed(this, 5_000L)
@@ -1247,7 +1268,20 @@ class DubbingService : Service() {
      * error broadcast instead of a SecurityException.
      */
     private fun foregroundTypeForMode(hasProjectionToken: Boolean): Int {
-        return if (audioMode == AudioMode.CAPTURE && hasProjectionToken) {
+        // v1.0.41 — an OCR tap session ALSO carries a MediaProjection
+        // token (dialog result): from Android 14 getMediaProjection()
+        // throws SecurityException unless the service is foreground
+        // with the mediaProjection type — exactly like CAPTURE. The
+        // old code only allowed the type for CAPTURE, so every OCR
+        // tap started MICROPHONE-only and getMediaProjection()
+        // failed silently; mediaProjection stayed null and OCR
+        // reported "không lấy được hình" even though the user had
+        // allowed screen recording. (v1.0.39 had the same bug,
+        // hidden by the audio fallback; v1.0.40 removed the
+        // fallback, so it surfaced.) A plain tap never carries a
+        // token (resultData == null), so it still starts
+        // MICROPHONE-only as before.
+        return if (hasProjectionToken && (audioMode == AudioMode.CAPTURE || audioMode == AudioMode.TAP_WEB)) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
         } else {
@@ -1378,6 +1412,8 @@ class DubbingService : Service() {
         // for a fresh session.
         ocrMode = Prefs.ocrModeEnabled(this) && tapMode && source == SOURCE_WEB
         ocrActive = false
+        ocrStalled = false
+        ocrStallMsg = null
         ocrEverSeen = false
         lastOcrTextAtMs = 0L
         ocrTextCount = 0
@@ -1671,6 +1707,14 @@ class DubbingService : Service() {
         // v1.0.39 — OCR mode (tap) also needs the projection token,
         // for the frame feed (OcrCapture's VirtualDisplay). A plain
         // tap session carries no token, so nothing changes there.
+        // v1.0.41 — record WHY there is no token: setupMediaProjection
+        // is skipped entirely when resultData == null, so it cannot
+        // record it — startOcrCapture needs the reason for the
+        // status line.
+        lastProjectionError = null
+        if (ocrMode && resultData == null) {
+            lastProjectionError = "chưa có quyền ghi màn hình (hộp thoại bị từ chối)"
+        }
         if (!micOnly && resultData != null && (!tapMode || ocrMode)) {
             if (!setupMediaProjection(resultCode, resultData)) {
                 mediaProjection = null
@@ -2852,7 +2896,13 @@ class DubbingService : Service() {
         if (proj == null) {
             Log.w(TAG, "ocr: no MediaProjection token, OCR cannot capture (no audio fallback)")
             ocrActive = false
-            setStatus("OCR: không lấy được hình — Dừng rồi Bắt đầu lại và cho phép ghi màn hình")
+            // v1.0.41 — say WHY, not just that it failed: the reason
+            // was recorded by setupMediaProjection (or by startDub
+            // when no token arrived at all), so a screenshot shows
+            // the failing step (denied dialog vs. system refusal
+            // vs. empty token) instead of one generic line.
+            val reason = lastProjectionError ?: "chưa có quyền ghi màn hình"
+            setStatus("OCR: không lấy được hình ($reason) — Dừng rồi Bắt đầu lại và cho phép ghi màn hình")
             return
         }
         try {
@@ -2875,6 +2925,28 @@ class DubbingService : Service() {
                             setStatus(msg.ifBlank { "OCR: lỗi đọc hình — Dừng rồi bắt đầu lại" })
                         }
                     }
+                },
+                // v1.0.41 — the feed is up but no frame arrives:
+                // status-only (never kills the feed, frames may
+                // still come); the first frame clears the stall.
+                onStalled = { msg ->
+                    Log.w(TAG, "ocr stalled: $msg")
+                    mainHandler.post {
+                        if (capturing && ocrMode && ocrActive) {
+                            ocrStalled = true
+                            ocrStallMsg = msg
+                            setStatus(msg)
+                        }
+                    }
+                },
+                onFirstFrame = {
+                    mainHandler.post {
+                        if (ocrStalled) {
+                            ocrStalled = false
+                            ocrStallMsg = null
+                            if (capturing && ocrMode && ocrActive) setStatus("OCR: đang chờ chữ…")
+                        }
+                    }
                 }
             )
             ocrCapture = cap
@@ -2882,7 +2954,10 @@ class DubbingService : Service() {
         } catch (e: Exception) {
             Log.e(TAG, "ocr start failed", e)
             ocrActive = false
-            setStatus("OCR: không khởi động được — Dừng rồi bắt đầu lại")
+            // v1.0.41 — include the exception, so the failing step
+            // is visible (VirtualDisplay / ImageReader / recognizer).
+            val msg = (e.message ?: "").replace(Regex("\\s+"), " ").trim().take(70)
+            setStatus("OCR: không khởi động được" + (if (msg.isNotEmpty()) " ($msg)" else "") + " — Dừng rồi bắt đầu lại")
         }
     }
 
@@ -2901,6 +2976,11 @@ class DubbingService : Service() {
         if (!capturing || !ocrMode) return
         val clean = text.trim()
         if (clean.isEmpty()) return
+        // v1.0.41 — text arrived, so frames are flowing: clear any
+        // earlier "no frame" stall (onFirstFrame already does this
+        // for the first frame; this is the belt-and-braces copy).
+        ocrStalled = false
+        ocrStallMsg = null
         ocrEverSeen = true
         lastOcrTextAtMs = System.currentTimeMillis()
         lastOcrText = clean
@@ -3671,14 +3751,30 @@ class DubbingService : Service() {
      * (single-app token, OEM block): the caller falls back to the mic.
      */
     private fun setupMediaProjection(resultCode: Int, resultData: Intent?): Boolean {
-        if (resultData == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        if (resultData == null) {
+            // v1.0.41 — record WHY (was swallowed before): the OCR
+            // status line shows this, so the failing step is
+            // visible from a screenshot.
+            lastProjectionError = "chưa có quyền ghi màn hình (hộp thoại bị từ chối)"
+            return false
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            lastProjectionError = "Android quá cũ (cần Android 10 trở lên)"
+            return false
+        }
         return try {
             val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             mediaProjection = mgr.getMediaProjection(resultCode, resultData)
             if (mediaProjection == null) {
-                broadcast(TYPE_FALLBACK, message = getString(R.string.projection_failed))
+                lastProjectionError = "hệ thống trả về token rỗng"
+                // v1.0.41 — in an OCR session there is NO mic
+                // fallback (v1.0.40 exclusivity), so do not broadcast
+                // the "switched to mic" line: the OCR status is the
+                // single source of truth.
+                if (!ocrMode) broadcast(TYPE_FALLBACK, message = getString(R.string.projection_failed))
                 false
             } else {
+                lastProjectionError = null
                 val cb = object : MediaProjection.Callback() {
                     override fun onStop() {
                         // User (or OriginOS) stopped sharing mid-session.
@@ -3703,10 +3799,27 @@ class DubbingService : Service() {
         } catch (e: Exception) {
             // Single-app token (user picked DubLive itself), OriginOS
             // blocking the capture, or an expired token: fall back to mic.
+            // v1.0.41 — record WHY instead of swallowing it.
+            lastProjectionError = projectionFailureReason(e)
             Log.w(TAG, "getMediaProjection failed, falling back to mic", e)
             mediaProjection = null
-            broadcast(TYPE_FALLBACK, message = getString(R.string.projection_failed))
+            if (!ocrMode) broadcast(TYPE_FALLBACK, message = getString(R.string.projection_failed))
             false
+        }
+    }
+
+    /** v1.0.41 — one short human-readable reason for a
+     * getMediaProjection() failure, for the OCR status line (the
+     * full exception stays in the log). A SecurityException on
+     * Android 14+ almost always means the foreground service was
+     * not started with the mediaProjection type when the token
+     * was used. */
+    private fun projectionFailureReason(e: Exception): String {
+        val msg = (e.message ?: "").replace(Regex("\\s+"), " ").trim().take(70)
+        return if (e is SecurityException) {
+            "bị hệ thống từ chối (thiếu quyền mediaProjection)" + if (msg.isNotEmpty()) ": $msg" else ""
+        } else {
+            "lỗi ${e.javaClass.simpleName}" + if (msg.isNotEmpty()) ": $msg" else ""
         }
     }
 
@@ -4033,6 +4146,8 @@ class DubbingService : Service() {
         try { ocrCapture?.close() } catch (_: Exception) { }
         ocrCapture = null
         ocrActive = false
+        ocrStalled = false
+        ocrStallMsg = null
         ocrMode = false
         ocrEverSeen = false
         lastOcrTextAtMs = 0L

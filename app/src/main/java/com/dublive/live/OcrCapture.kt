@@ -245,10 +245,14 @@ class OcrCapture(
                 // A missing/broken model fails every poll — report
                 // once and stop polling instead of spamming the log
                 // and the status line.
+                // v1.0.40 — OCR is exclusive: the error must NOT
+                // promise an audio fallback (there is none any
+                // more); the service shows this message as the OCR
+                // status and waits.
                 if (!ocrFailedReported) {
                     ocrFailedReported = true
                     Log.w(TAG, "ocr recognizer failed", e)
-                    onError("OCR: đọc chữ lỗi (${e.message}) — đang nghe tiếng")
+                    onError("OCR: đọc chữ lỗi (${e.message})")
                     try { handler?.removeCallbacks(pollRunnable) } catch (_: Exception) { }
                 }
             }

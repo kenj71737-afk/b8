@@ -69,6 +69,9 @@ class SettingsActivity : AppCompatActivity() {
      * subtitles from the screen (ML Kit Chinese OCR) instead of a
      * subtitle track. Same lifecycle: read once at session start. */
     private lateinit var ocrModeCheck: CheckBox
+    /** v1.0.40 — OCR exclusivity hint: shown when OCR is on (the
+     * other modes are disabled while OCR is the only source). */
+    private lateinit var ocrExclusiveHint: TextView
     /** v1.0.29 — device-voice (Google TTS) picker + rate/pitch.
      * [ttsVoiceNames] parallels the spinner rows: the Voice name
      * per row ("" = automatic best voice). */
@@ -115,6 +118,7 @@ class SettingsActivity : AppCompatActivity() {
         accurateModeCheck = findViewById(R.id.accurateModeCheck)
         subtitleModeCheck = findViewById(R.id.subtitleModeCheck)
         ocrModeCheck = findViewById(R.id.ocrModeCheck)
+        ocrExclusiveHint = findViewById(R.id.ocrExclusiveHint)
         ttsVoiceSpinner = findViewById(R.id.ttsVoiceSpinner)
         ttsRateSeek = findViewById(R.id.ttsRateSeek)
         ttsRateLabel = findViewById(R.id.ttsRateLabel)
@@ -262,6 +266,12 @@ class SettingsActivity : AppCompatActivity() {
         // v1.0.39 — OCR mode toggle (default OFF). Same lifecycle:
         // read once at session start. Wins over subtitle mode.
         ocrModeCheck.isChecked = Prefs.ocrModeEnabled(this)
+        // v1.0.40 — OCR is EXCLUSIVE: while it is on, the other
+        // translation modes (subtitle / accurate / force Groq) are
+        // disabled in the UI (and ignored by the service even if
+        // they were saved on). The hint explains why they are grey.
+        updateOcrExclusivity()
+        ocrModeCheck.setOnCheckedChangeListener { _, _ -> updateOcrExclusivity() }
 
         // v1.0.31 — dub sentence length vs the original (Live setup
         // prompt only, default Vừa ~0.85x) and the stretch ceiling
@@ -372,6 +382,21 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun fmtPitch(pitch: Float): String =
         "%.2f".format(pitch).replace('.', ',')
+
+    /** v1.0.40 — OCR exclusivity in the UI: when OCR is checked,
+     * the other translation modes cannot be used (the service
+     * ignores them while OCR is on), so grey them out and show
+     * the hint; when OCR is off they work normally again. A
+     * disabled CheckBox keeps its saved value — it is just not
+     * tappable — so unchecking OCR restores the previous choices
+     * exactly. */
+    private fun updateOcrExclusivity() {
+        val ocrOn = ocrModeCheck.isChecked
+        subtitleModeCheck.isEnabled = !ocrOn
+        accurateModeCheck.isEnabled = !ocrOn
+        forceGroqCheck.isEnabled = !ocrOn
+        ocrExclusiveHint.visibility = if (ocrOn) android.view.View.VISIBLE else android.view.View.GONE
+    }
 
     private fun save() {
         val langLabel = sourceLangSpinner.selectedItem as String

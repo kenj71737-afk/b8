@@ -137,8 +137,10 @@ class MainActivity : AppCompatActivity() {
      * the OCR frame feed (NOT a capture fallback): the result starts
      * a TAP session carrying the token + the WebView rect, so the
      * service can feed video frames to OCR. If the user denies, the
-     * session starts as a plain tap (audio path — the service falls
-     * back from OCR on its own, see DubbingService.startOcrCapture). */
+     * session still starts as a plain tap, but OCR cannot capture
+     * (v1.0.40 — OCR is exclusive, there is NO audio fallback:
+     * the service waits on "OCR: …" and translates nothing until
+     * the user restarts and allows screen recording). */
     private var ocrProjectionPending = false
     /** v1.0.11 — last audio-route label from the service, shown on the
      * status line next to the status text. */
@@ -217,10 +219,12 @@ class MainActivity : AppCompatActivity() {
             // OCR start: do NOT switch to mic (the film is already
             // playing in the WebView). Start a plain tap session
             // instead — the service arms OCR, finds no token, and
-            // falls back to the audio path on its own.
+            // (v1.0.40) waits without translating (NO audio
+            // fallback): the user must stop, restart and allow
+            // screen recording for OCR to work.
             if (ocrProjectionPending) {
                 ocrProjectionPending = false
-                Toast.makeText(this, "Chế độ đọc chữ từ hình cần cho phép ghi màn hình — bắt đầu lại bằng đường nghe tiếng", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Chế độ đọc chữ từ hình cần cho phép ghi màn hình — Dừng rồi Bắt đầu lại và chọn \"Toàn bộ màn hình\"", Toast.LENGTH_LONG).show()
                 startTapDub()
             } else if (fallbackPending) {
                 // v1.0.11 — the user denied the capture dialog during a

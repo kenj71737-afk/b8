@@ -43,6 +43,9 @@
             android:layout_height="wrap_content" android:text="@string/settings_ocr_mode" />
         <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:text="@string/settings_ocr_mode_hint" android:textSize="12sp" />
+        <TextView android:id="@+id/ocrExclusiveHint" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:text="@string/settings_ocr_exclusive_hint"
+            android:textSize="12sp" android:textStyle="bold" android:visibility="gone" />
 
         <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:text="@string/settings_elevenlabs_key" />

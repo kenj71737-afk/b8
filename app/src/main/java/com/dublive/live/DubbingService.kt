@@ -525,19 +525,24 @@ class DubbingService : Service() {
     /** v1.0.39 — "Chế độ đọc chữ từ hình (OCR)" state. ocrMode is
      * armed at session start (WebView tap + Prefs on, and a
      * screen-capture token for the frame feed); ocrActive means
-     * OCR text is flowing (the audio path is gated — see
-     * onSpeechEnd); ocrFallback means we fell back to the audio
-     * path (no OCR text for ~10 s) and switch back as soon as
-     * text is read again. OCR wins over subtitle mode (a hardsub
+     * the OCR frame feed is running (the audio path is gated —
+     * see onSpeechEnd). OCR wins over subtitle mode (a hardsub
      * video has no track cues, so subtitle mode would fall back
      * to audio while OCR reads the burned-in text). ocrCapture
      * owns the VirtualDisplay + ImageReader + ML Kit recognizer;
      * it must be closed BEFORE mediaProjection.stop() (see
      * stopDub). ocrWebRectF is the WebView rect (fractions of
-     * the screen) for the subtitle-band crop. */
+     * the screen) for the subtitle-band crop.
+     * v1.0.40 — OCR is EXCLUSIVE: there is NO fallback to the
+     * audio path any more (the old ocrFallback flag is gone).
+     * When OCR is on, OCR is the ONLY translation source — the
+     * audio turns are always dropped (onSpeechEnd gates on
+     * ocrMode alone), Live never connects, and the status never
+     * shows a Groq/Live/audio line. If no text is read, the
+     * session just waits ("OCR: đang chờ chữ…") and translates
+     * nothing. */
     private var ocrMode = false
     @Volatile private var ocrActive = false
-    @Volatile private var ocrFallback = false
     @Volatile private var ocrEverSeen = false
     @Volatile private var lastOcrTextAtMs = 0L
     @Volatile private var ocrTextCount = 0
@@ -549,20 +554,21 @@ class DubbingService : Service() {
     @Volatile private var lastOcrSubmittedText: String? = null
     private var ocrCapture: OcrCapture? = null
     private var ocrWebRectF: FloatArray? = null
-    /** v1.0.39 — no-OCR-text watchdog (every 5 s): if OCR mode is
-     * on and no text has been read for ~10 s, fall back to the
-     * audio path (the scene has no subtitle right now). Switches
-     * back automatically when OCR reads text again (onOcrText). */
+    /** v1.0.39 — no-OCR-text watchdog (every 5 s).
+     * v1.0.40 — OCR is EXCLUSIVE, so there is NO fallback to the
+     * audio path any more: when the scene has no subtitle for a
+     * while, the status just goes back to "OCR: đang chờ chữ…"
+     * and the session keeps waiting for the next OCR line
+     * (translating nothing). The audio gate (onSpeechEnd) stays
+     * closed the whole session (it gates on ocrMode alone). */
     private val ocrWatchdog = object : Runnable {
         override fun run() {
             if (!capturing || !ocrMode) return
-            if (ocrActive && !ocrFallback) {
+            if (ocrActive) {
                 val sinceText = System.currentTimeMillis() - lastOcrTextAtMs
                 if (sinceText > 10_000L) {
-                    ocrActive = false
-                    ocrFallback = true
-                    setStatus("Không thấy chữ phụ đề — đang nghe tiếng")
-                    Log.i(TAG, "ocr: no text for ${sinceText / 1000}s, falling back to audio mode")
+                    setStatus("OCR: đang chờ chữ…")
+                    Log.i(TAG, "ocr: no text for ${sinceText / 1000}s, still waiting (no audio fallback)")
                 }
             }
             mainHandler.postDelayed(this, 5_000L)
@@ -812,7 +818,11 @@ class DubbingService : Service() {
                 }
             }
             // Silence diagnosis: capturing but nothing heard for a while.
-            if (lastOutputAtMs == 0L && lastHeardAtMs > 0L &&
+            // v1.0.40 — OCR is exclusive: the dub does not depend on
+            // audio, so an audio-silence diagnosis must never
+            // overwrite the OCR status. (The audio path still needs
+            // this diagnosis when OCR is off.)
+            if (!ocrMode && lastOutputAtMs == 0L && lastHeardAtMs > 0L &&
                 now - lastHeardAtMs > 15_000L
             ) {
                 setStatus("Không nghe thấy tiếng — kiểm tra video có phát tiếng không")
@@ -1368,7 +1378,6 @@ class DubbingService : Service() {
         // for a fresh session.
         ocrMode = Prefs.ocrModeEnabled(this) && tapMode && source == SOURCE_WEB
         ocrActive = false
-        ocrFallback = false
         ocrEverSeen = false
         lastOcrTextAtMs = 0L
         ocrTextCount = 0
@@ -1652,7 +1661,12 @@ class DubbingService : Service() {
         lastStatus = ""
         synchronized(pendingChunks) { pendingChunks.clear() }
         pendingBytes = 0
-        setStatus("Đang nối Gemini Live…")
+        // v1.0.40 — OCR is exclusive: never flash a Live status in
+        // an OCR session (the mode branch below sets "OCR: đang
+        // chờ chữ…" instead). The other modes keep the old line.
+        if (!ocrMode) {
+            setStatus("Đang nối Gemini Live…")
+        }
 
         // v1.0.39 — OCR mode (tap) also needs the projection token,
         // for the frame feed (OcrCapture's VirtualDisplay). A plain
@@ -1693,7 +1707,10 @@ class DubbingService : Service() {
             if (source == SOURCE_LOCAL) {
                 broadcastAudioRoute(AUDIO_MODE_MEDIA, "Âm thanh: phương tiện")
                 setStatus("Đang lồng tiếng file local qua âm thanh phương tiện")
-            } else {
+            } else if (!ocrMode) {
+                // v1.0.40 — OCR is exclusive: do not flash an audio
+                // status in an OCR session (the mode branch below
+                // sets "OCR: đang chờ chữ…" instead).
                 setStatus("Đang thử lấy tiếng trong trang…")
             }
         } else {
@@ -1728,20 +1745,22 @@ class DubbingService : Service() {
         // v1.0.39 — OCR mode wins over subtitle mode, accurate
         // mode and forced Groq: no Live socket (like subtitle
         // mode); translation comes from the OCR text path
-        // (geminiFirst). The Groq text pipeline stays armed as the
-        // fallback when no OCR text is read. useGroqOnly is set
-        // directly (NOT switchToGroq — that errors when the Groq
-        // key is missing, but OCR only needs a Gemini key; the
-        // Groq key is only for the Whisper fallback). The
-        // watchdog's Live branches are all guarded by useGroqOnly,
-        // so Live can never come back mid-session. If the frame
-        // feed cannot start (no usable token), the session falls
-        // back to the audio path in place (startOcrCapture sets
-        // ocrFallback) — the VAD/Whisper pipeline is already armed.
+        // (geminiFirst). useGroqOnly is set directly (NOT
+        // switchToGroq — that errors when the Groq key is
+        // missing, but OCR only needs a Gemini key; the Groq key
+        // is only for the Whisper fallback). The watchdog's Live
+        // branches are all guarded by useGroqOnly, so Live can
+        // never come back mid-session.
+        // v1.0.40 — OCR is EXCLUSIVE: there is NO audio fallback
+        // any more. If the frame feed cannot start (no usable
+        // token), the session still starts but OCR waits and the
+        // audio gate stays closed (startOcrCapture says so on the
+        // status line) — the VAD/Whisper pipeline never takes
+        // over. If no text is read, the OCR watchdog only puts
+        // the status back to "OCR: đang chờ chữ…".
         if (ocrMode) {
             useGroqOnly = true
             ocrActive = true
-            ocrFallback = false
             lastOcrTextAtMs = System.currentTimeMillis()
             setStatus("OCR: đang chờ chữ…")
             startOcrCapture()
@@ -1826,8 +1845,11 @@ class DubbingService : Service() {
         // handleLiveError / watchdog are all guarded by useGroqOnly).
         // v1.0.33 — same for accurate mode: it runs on the text
         // pipeline only, Live must never come back mid-session.
-        if (Prefs.forceGroqEnabled(this) || Prefs.accurateModeEnabled(this)) {
-            Log.w(TAG, "connectLive blocked: force Groq / accurate mode is ON")
+        // v1.0.40 — same for OCR mode: OCR is the ONLY translation
+        // source, Live must never open (useGroqOnly is already true
+        // in an OCR session, but this stops a direct call too).
+        if (Prefs.forceGroqEnabled(this) || Prefs.accurateModeEnabled(this) || Prefs.ocrModeEnabled(this)) {
+            Log.w(TAG, "connectLive blocked: force Groq / accurate / OCR mode is ON")
             return
         }
         val keys = Prefs.geminiKeys(this)
@@ -2817,18 +2839,20 @@ class DubbingService : Service() {
     // ================================================================
 
     /** Start the OCR frame feed. Requires a MediaProjection token
-     * (mediaProjection != null). On failure (no token / the
-     * VirtualDisplay or recognizer cannot start), fall back to the
-     * audio path in place: ocrActive=false, ocrFallback=true, and
-     * the VAD/Whisper pipeline (already armed, useGroqOnly) takes
-     * over. The user restarts the session to retry OCR. */
+     * (mediaProjection != null).
+     * v1.0.40 — OCR is EXCLUSIVE: on failure (no token / the
+     * VirtualDisplay or recognizer cannot start) there is NO
+     * fallback to the audio path. ocrActive goes false, the
+     * status says OCR cannot capture (so the user knows to stop,
+     * restart and allow screen recording), and the audio gate
+     * (onSpeechEnd, on ocrMode alone) stays closed — the session
+     * translates nothing until OCR works. */
     private fun startOcrCapture() {
         val proj = mediaProjection
         if (proj == null) {
-            Log.w(TAG, "ocr: no MediaProjection token, falling back to audio mode")
+            Log.w(TAG, "ocr: no MediaProjection token, OCR cannot capture (no audio fallback)")
             ocrActive = false
-            ocrFallback = true
-            setStatus("OCR: không lấy được hình — đang nghe tiếng")
+            setStatus("OCR: không lấy được hình — Dừng rồi Bắt đầu lại và cho phép ghi màn hình")
             return
         }
         try {
@@ -2848,8 +2872,7 @@ class DubbingService : Service() {
                     mainHandler.post {
                         if (capturing && ocrMode && ocrActive) {
                             ocrActive = false
-                            ocrFallback = true
-                            setStatus("Không thấy chữ phụ đề — đang nghe tiếng")
+                            setStatus(msg.ifBlank { "OCR: lỗi đọc hình — Dừng rồi bắt đầu lại" })
                         }
                     }
                 }
@@ -2859,18 +2882,21 @@ class DubbingService : Service() {
         } catch (e: Exception) {
             Log.e(TAG, "ocr start failed", e)
             ocrActive = false
-            ocrFallback = true
-            setStatus("OCR: không khởi động được — đang nghe tiếng")
+            setStatus("OCR: không khởi động được — Dừng rồi bắt đầu lại")
         }
     }
 
     /** v1.0.39 — one NEW subtitle line read from the screen
-     * (OcrCapture already deduped identical text). Switches back
-     * from the audio fallback, shows the recognised Chinese on the
-     * status line, and submits it for translation. A
-     * near-duplicate of the last submitted line (OCR noise: a
-     * trailing punctuation mark, one changed character) is skipped
-     * so the same line is not spoken twice. */
+     * (OcrCapture already deduped identical text). Shows the
+     * recognised Chinese on the status line and submits it for
+     * translation. A near-duplicate of the last submitted line
+     * (OCR noise: a trailing punctuation mark, one changed
+     * character) is skipped so the same line is not spoken
+     * twice.
+     * v1.0.40 — no fallback to switch back from: OCR is the only
+     * source for the whole session, so a line arriving just
+     * means OCR is working (ocrActive may be false only if the
+     * feed died — then the line is dropped). */
     private fun onOcrText(text: String) {
         if (!capturing || !ocrMode) return
         val clean = text.trim()
@@ -2879,11 +2905,6 @@ class DubbingService : Service() {
         lastOcrTextAtMs = System.currentTimeMillis()
         lastOcrText = clean
         ocrTextCount++
-        if (ocrFallback) {
-            ocrFallback = false
-            ocrActive = true
-            Log.i(TAG, "ocr: text resumed, back to OCR mode")
-        }
         if (!ocrActive) return
         val prev = lastOcrSubmittedText
         if (prev != null && prev.length >= 4 && clean.length >= 4) {
@@ -2915,10 +2936,11 @@ class DubbingService : Service() {
         client.translateText(text, object : GroqFallback.Listener {
             override fun onTranslated(text: String) { onTranslated(text, "Gemini") }
             override fun onTranslated(text: String, engine: String) {
-                // The session may have fallen back to the audio path
-                // while this translation was in flight — do not speak
-                // a stale OCR line over the audio dub. Skip the
-                // segment so later ones are not blocked behind it.
+                // v1.0.40 — no audio fallback any more, but the
+                // guard stays: if OCR stopped (feed died / session
+                // stopped) while this translation was in flight,
+                // do not speak a stale OCR line. Skip the segment
+                // so later ones are not blocked behind it.
                 if (!capturing || !ocrMode || !ocrActive) {
                     skipSegment(segSeq, segGen)
                     return
@@ -2926,6 +2948,14 @@ class DubbingService : Service() {
                 val readyMs = System.currentTimeMillis()
                 val arrivalLatencyMs = (readyMs - uttStart).coerceAtLeast(0L)
                 ocrTranslatedCount++
+                // v1.0.40 — record WHICH engine translated this OCR
+                // line (the text paths never set this before, so the
+                // "Dịch:" line showed a stale engine). A fresh
+                // Gemini success clears the sticky Gemini-failed
+                // note; a Groq rescue keeps it (mirrors the audio
+                // path, v1.0.35 fix #2).
+                lastTranslateEngine = engine
+                if (engine == "Gemini") lastGeminiFallbackNote = null
                 recordSubtitleTranslation(text, "OCR")
                 enqueueSegment(
                     QueuedSegment(segSeq, segGen, text, uttStart, readyMs, arrivalLatencyMs)
@@ -3164,7 +3194,14 @@ class DubbingService : Service() {
                     // Groq. Name the engine (Whisper); the translate
                     // phase already says "Đang dịch chuẩn
                     // (Whisper → Gemini)…".
-                    setStatus(if (accurateMode) "Đang nghe câu nói (Whisper)…" else if (useGroqOnly) "Đang nghe bằng Groq…" else "Đang nghe câu nói…")
+                    // v1.0.40 — OCR is exclusive: a VAD turn starting
+                    // must never overwrite the OCR status with a
+                    // Groq/audio line (the turn is dropped in
+                    // onSpeechEnd anyway). The VAD itself keeps
+                    // running for the delay tracker.
+                    if (!ocrMode) {
+                        setStatus(if (accurateMode) "Đang nghe câu nói (Whisper)…" else if (useGroqOnly) "Đang nghe bằng Groq…" else "Đang nghe câu nói…")
+                    }
                     if (liveConnected) {
                         flushPendingAudio()
                         try { liveClient?.sendAudio(bytes) } catch (e: Exception) {
@@ -3292,9 +3329,14 @@ class DubbingService : Service() {
                     // back to the audio path (subtitleActive=false).
                     // v1.0.39 — OCR mode is the same: while OCR text
                     // is flowing, the audio turn is discarded (the
-                    // OCR pipeline is the dub voice now). Re-opens
-                    // when the OCR watchdog falls back (ocrActive=false).
-                    if ((subtitleMode && subtitleActive) || (ocrMode && ocrActive)) {
+                    // OCR pipeline is the dub voice now).
+                    // v1.0.40 — OCR is EXCLUSIVE: the gate is on
+                    // ocrMode ALONE, not ocrActive. It NEVER
+                    // re-opens mid-session — no OCR text, a dead
+                    // frame feed, nothing re-arms the audio path.
+                    // The VAD turns are dropped for the whole
+                    // session; only OCR lines translate.
+                    if ((subtitleMode && subtitleActive) || ocrMode) {
                         Log.i(TAG, "text mode: skipping audio turn (subtitle/OCR is speaking)")
                         return
                     }
@@ -3831,7 +3873,13 @@ class DubbingService : Service() {
         if (tapDead) return
         tapDead = true
         Log.w(TAG, "Tap dead: $reason")
-        setStatus("Trang chặn lấy tiếng, đang chuyển sang đường cuộc gọi…")
+        // v1.0.40 — OCR is exclusive: an audio-route status must
+        // never overwrite the OCR status (the tap death does not
+        // stop OCR — it reads the screen, not the tap). The audio
+        // route label still updates via broadcastAudioRoute.
+        if (!ocrMode) {
+            setStatus("Trang chặn lấy tiếng, đang chuyển sang đường cuộc gọi…")
+        }
         broadcast(TYPE_NEED_PROJECTION, message = reason)
         if (!fallbackMicArmed) {
             fallbackMicArmed = true
@@ -3843,7 +3891,11 @@ class DubbingService : Service() {
         if (stopped || !capturing) return
         if (audioMode != AudioMode.TAP_WEB) return
         broadcastAudioRoute(AUDIO_MODE_MEDIA, "Âm thanh: phương tiện")
-        setStatus("Đã nhận tiếng trong trang — lồng tiếng qua âm thanh phương tiện")
+        // v1.0.40 — OCR is exclusive: do not overwrite the OCR
+        // status with an audio-route status.
+        if (!ocrMode) {
+            setStatus("Đã nhận tiếng trong trang — lồng tiếng qua âm thanh phương tiện")
+        }
     }
 
     /** 90 s after a tap death with no projection token: use the mic. */
@@ -3914,7 +3966,11 @@ class DubbingService : Service() {
             broadcast(TYPE_ERROR, message = "Không thu được tiếng: ${e.message}")
         }
         broadcastAudioRoute(AUDIO_MODE_CALL, "Âm thanh: cuộc gọi (trang chặn lấy tiếng)")
-        setStatus("Đã chuyển sang đường cuộc gọi — lồng tiếng tiếp tục")
+        // v1.0.40 — OCR is exclusive: do not overwrite the OCR
+        // status with an audio-route status.
+        if (!ocrMode) {
+            setStatus("Đã chuyển sang đường cuộc gọi — lồng tiếng tiếp tục")
+        }
     }
 
     /**
@@ -3941,7 +3997,11 @@ class DubbingService : Service() {
         }
         try { applyDubStreamVolume() } catch (_: Exception) { }
         broadcastAudioRoute(AUDIO_MODE_MIC, "Âm thanh: micro (trang chặn lấy tiếng — để điện thoại gần loa)")
-        setStatus("Trang chặn lấy tiếng, đang nghe bằng micro — để điện thoại gần loa")
+        // v1.0.40 — OCR is exclusive: do not overwrite the OCR
+        // status with an audio-route status.
+        if (!ocrMode) {
+            setStatus("Trang chặn lấy tiếng, đang nghe bằng micro — để điện thoại gần loa")
+        }
         switchCaptureToMic()
     }
 
@@ -3973,7 +4033,6 @@ class DubbingService : Service() {
         try { ocrCapture?.close() } catch (_: Exception) { }
         ocrCapture = null
         ocrActive = false
-        ocrFallback = false
         ocrMode = false
         ocrEverSeen = false
         lastOcrTextAtMs = 0L
@@ -4298,11 +4357,11 @@ class DubbingService : Service() {
                     " · phụ đề ${subtitleSourceLabel(subtitleSource)} ($subtitleCueCount câu, $subtitleTranslatedCount đã dịch)"
                 } else ""
                 // v1.0.39 — OCR mode: same note, so a screenshot
-                // shows the mode is really OCR-driven (and whether
-                // it fell back to the audio path).
+                // shows the mode is really OCR-driven.
+                // v1.0.40 — no "đang nghe tiếng" suffix any more:
+                // OCR never falls back to the audio path.
                 val ocrNote = if (ocrMode) {
-                    val fb = if (ocrFallback) " · đang nghe tiếng" else ""
-                    " · OCR ($ocrTextCount chữ, $ocrTranslatedCount đã dịch)$fb"
+                    " · OCR ($ocrTextCount chữ, $ocrTranslatedCount đã dịch)"
                 } else ""
                 "\nDịch: OK ${okAgeS}s trước — \"${lastTranslatedText?.take(40).orEmpty()}\" / $read$engine$queueNote$subNote$ocrNote$note"
             }

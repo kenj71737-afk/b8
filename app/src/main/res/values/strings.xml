@@ -22,7 +22,8 @@
     <string name="settings_subtitle_mode">Chế độ phụ đề (dịch theo phụ đề, nhanh hơn)</string>
     <string name="settings_subtitle_mode_hint">Video có phụ đề (YouTube, Bilibili…) thì dịch theo chữ phụ đề — nhanh và chuẩn hơn nghe tiếng (không cần Whisper, dịch thẳng chữ). Không có phụ đề thì tự dùng chế độ nghe tiếng. Cần key Gemini (dịch) hoặc key Groq (dự phòng). Tắt: về như cũ — nghe tiếng rồi dịch.</string>
     <string name="settings_ocr_mode">Chế độ đọc chữ từ hình (OCR)</string>
-    <string name="settings_ocr_mode_hint">Video phụ đề cháy cứng vào hình (Hồng Quả…) thì đọc chữ từ hình rồi dịch — không cần track phụ đề. App chụp màn hình (xin quyền ghi màn hình lúc bắt đầu), đọc chữ Trung bằng ML Kit ngay trên máy (không cần mạng để đọc chữ), dịch thẳng chữ rồi đọc bằng giọng máy + hiện phụ đề Việt trên hình. Không thấy chữ ~10 giây thì tự về chế độ nghe tiếng. Cần key Gemini (dịch) hoặc key Groq (dự phòng). Bật cùng “Chế độ phụ đề” thì nút này thắng.</string>
+    <string name="settings_ocr_mode_hint">Video phụ đề cháy cứng vào hình (Hồng Quả…) thì đọc chữ từ hình rồi dịch — không cần track phụ đề. App chụp màn hình (xin quyền ghi màn hình lúc bắt đầu, chọn “Toàn bộ màn hình”), đọc chữ Trung bằng ML Kit ngay trên máy (không cần mạng để đọc chữ), dịch thẳng chữ rồi đọc bằng giọng máy + hiện phụ đề Việt trên hình. Bật nút này thì các chế độ khác (phụ đề / dịch chuẩn / ép Groq) tạm tắt — chỉ đọc chữ từ hình, không dùng đường nghe tiếng. Không thấy chữ thì chờ, không tự về đường nghe tiếng. Cần key Gemini (dịch) hoặc key Groq (dự phòng).</string>
+    <string name="settings_ocr_exclusive_hint">Đang bật OCR: chỉ dùng đọc chữ từ hình, các chế độ khác tạm tắt.</string>
     <string name="settings_elevenlabs_key">Key ElevenLabs (sắp có — để trống lúc này)</string>
     <string name="settings_source_lang">Ngôn ngữ nguồn</string>
     <string name="settings_whole_sentence">Dịch nguyên câu hoàn chỉnh (chờ hết câu)</string>

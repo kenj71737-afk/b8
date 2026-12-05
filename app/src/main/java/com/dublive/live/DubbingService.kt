@@ -368,6 +368,46 @@ class DubbingService : Service() {
     @Volatile private var lastTranslateEngine: String? = null
     @Volatile private var lastGeminiFallbackNote: String? = null
     @Volatile private var lastGeminiFallbackAtMs: Long = 0L
+    /**
+     * v1.0.35 — fix #3b (user 10:50): PER-SEGMENT dubbing, in order.
+     * Every VAD turn submitted for translation is one SEGMENT with
+     * a monotonically increasing sequence number (assigned at submit
+     * time, i.e. in turn order — a natural end or a 25 s cap cut).
+     * Translations finish OUT of order: a 25 s cap-cut segment takes
+     * ~5–10 s through Whisper + Gemini (both keys, then Groq) while
+     * the next short segment takes ~1–2 s, and the old code spoke
+     * each translation the moment it landed — so in capture mode
+     * (waitMs = 0) the later segment was read BEFORE the earlier one
+     * whenever the earlier one was slow, and in WebView mode the
+     * per-segment postDelayed(waitMs) could do the same. The queue
+     * below holds translated segments and speaks them strictly in
+     * segment order: a segment speaks only when every earlier
+     * segment has been spoken or has failed. A failed segment is
+     * SKIPPED (never blocks the queue); segments are never merged —
+     * one segment = one translate call = one speakText call, each
+     * spoken as soon as its turn comes, never held for a later
+     * segment. The hold (WebView: voice at utterance start + D;
+     * capture: on arrival, holdApplies) is computed at SPEAK time,
+     * not at translation-arrival time, so a segment that waited for
+     * a slow predecessor does not wait twice. [speakQueueGen] is
+     * bumped on every fresh session so a stale translation from a
+     * previous session can neither speak nor block the new one.
+     */
+    private val speakQueueLock = Any()
+    private var nextSegmentSeq = 0L
+    private var nextSpeakSeq = 0L
+    private var speakQueueGen = 0L
+    private val speakQueue = ArrayDeque<QueuedSegment>()
+    private val skippedSegments = mutableSetOf<Long>()
+
+    private data class QueuedSegment(
+        val seq: Long,
+        val gen: Long,
+        val text: String,
+        val uttStart: Long,
+        val uttEnd: Long,
+        val arrivalLatencyMs: Long
+    )
     private var startedAtMs = 0L
     private var lastLiveAttemptAtMs = 0L
     /** v1.0.31 — confirm-before-reconnect (stutter cause #5):
@@ -399,6 +439,99 @@ class DubbingService : Service() {
      * fallback). Keeps the status/error lines honest about which
      * translator is actually running. */
     private fun textPipelineLabel(): String = if (accurateMode) "Dịch chuẩn" else "Groq"
+
+    /**
+     * v1.0.35 — fix #3b: assign the next segment number at submit
+     * time (turn order). Call ONLY when a translation is actually
+     * submitted — the empty/blip/no-client early returns in
+     * onSpeechEnd must NOT consume a number, or the queue would
+     * wait forever for a segment that never arrives.
+     */
+    private fun takeSegmentSeq(): Pair<Long, Long> = synchronized(speakQueueLock) {
+        val seq = nextSegmentSeq
+        nextSegmentSeq++
+        seq to speakQueueGen
+    }
+
+    /** v1.0.35 — fix #3b: a translated segment arrived — queue it
+     * and speak everything whose turn has come, in order. A stale
+     * segment from a previous session (other generation) is dropped
+     * instead of speaking or blocking the new session. */
+    private fun enqueueSegment(segment: QueuedSegment) {
+        synchronized(speakQueueLock) {
+            if (segment.gen != speakQueueGen) {
+                Log.i(TAG, "segment #${segment.seq} dropped: stale session")
+                return
+            }
+            speakQueue.addLast(segment)
+            drainSpeakQueueLocked()
+        }
+    }
+
+    /** v1.0.35 — fix #3b: a segment will never translate (onError
+     * or the submit itself threw) — skip it so later segments are
+     * not blocked behind it, then speak what is ready. */
+    private fun skipSegment(seq: Long, gen: Long) {
+        synchronized(speakQueueLock) {
+            if (gen != speakQueueGen) return
+            skippedSegments.add(seq)
+            drainSpeakQueueLocked()
+        }
+    }
+
+    /** Must be called holding [speakQueueLock]. Speaks queued
+     * segments strictly in sequence order; stops at the first
+     * segment whose predecessor has neither arrived nor failed. */
+    private fun drainSpeakQueueLocked() {
+        while (true) {
+            if (skippedSegments.remove(nextSpeakSeq)) {
+                nextSpeakSeq++
+                continue
+            }
+            val idx = speakQueue.indexOfFirst { it.seq == nextSpeakSeq }
+            if (idx < 0) return
+            val seg = speakQueue.removeAt(idx)
+            nextSpeakSeq++
+            if (!capturing) {
+                // Session stopped while this segment waited: drop
+                // it (a fresh session starts with a cleared queue).
+                Log.i(TAG, "segment #${seg.seq} dropped: session stopped")
+                continue
+            }
+            speakSegmentNow(seg)
+        }
+    }
+
+    /** v1.0.35 — fix #3b: speak ONE segment (subtitle + voice),
+     * with the hold computed NOW (at speak time). In WebView the
+     * voice still waits until (utterance start + D) so it lands on
+     * the picture; in capture/MIC it plays at once (holdApplies,
+     * v1.0.34 fix #1). Called only from the drain, so segments
+     * always go out in segment order. One segment = one speakText
+     * call: segments are never concatenated into one long read. */
+    private fun speakSegmentNow(seg: QueuedSegment) {
+        val targetMs = seg.uttStart + (tracker?.currentDelayMs ?: 0L)
+        val nowMs = System.currentTimeMillis()
+        val waitMs = if (holdApplies()) {
+            (targetMs - nowMs).coerceAtLeast(0L)
+        } else {
+            0L
+        }
+        val lagMs = (nowMs - targetMs).coerceAtLeast(0L)
+        showSubtitle(seg.text, waitMs)
+        val run = Runnable {
+            try {
+                voicePlayer?.speakText(
+                    seg.text, lagMs, seg.uttStart, seg.uttEnd, seg.arrivalLatencyMs
+                )
+                lastReadAtMs = System.currentTimeMillis()
+            } catch (e: Exception) {
+                Log.w(TAG, "speakText failed", e)
+            }
+        }
+        if (waitMs > 0L) mainHandler.postDelayed(run, waitMs)
+        else mainHandler.post(run)
+    }
     private var liveConnected = false
     private var reconnectPending = false
     /**
@@ -1285,6 +1418,16 @@ class DubbingService : Service() {
             if (!setupMediaProjection(resultCode, resultData)) {
                 mediaProjection = null
             }
+        }
+        // v1.0.35 — fix #3b: fresh segment queue per session (and a
+        // new generation, so a stale translation from the previous
+        // session can neither speak nor block the new one).
+        synchronized(speakQueueLock) {
+            speakQueue.clear()
+            skippedSegments.clear()
+            nextSegmentSeq = 0L
+            nextSpeakSeq = 0L
+            speakQueueGen++
         }
         capturing = true
         if (tapMode) {
@@ -2398,6 +2541,12 @@ class DubbingService : Service() {
                         } catch (e: Exception) {
                             Log.w(TAG, "Groq updateKeys failed", e)
                         }
+                        // v1.0.35 — fix #3b: this turn is one SEGMENT;
+                        // take its sequence number NOW (turn order).
+                        // Assigned only here — after the empty/blip/
+                        // no-client early returns above — so a turn
+                        // that never submits consumes no number.
+                        val (segSeq, segGen) = takeSegmentSeq()
                         try {
                             // v1.0.33 — accurate mode: Gemini translates
                             // FIRST (geminiFirst=true), Groq chat only
@@ -2447,30 +2596,21 @@ class DubbingService : Service() {
                                     val readyMs = System.currentTimeMillis()
                                     val arrivalLatencyMs = (readyMs - uttStart)
                                         .coerceAtLeast(0L)
-                                    val targetMs = uttStart +
-                                        (tracker?.currentDelayMs ?: 0L)
-                                    val nowMs = System.currentTimeMillis()
-                                    val waitMs = if (holdApplies()) {
-                                        // v1.0.34 — fix #1: no wait in
-                                        // CAPTURE / MIC (see holdApplies).
-                                        (targetMs - nowMs).coerceAtLeast(0L)
-                                    } else {
-                                        0L
-                                    }
-                                    val lagMs = (nowMs - targetMs).coerceAtLeast(0L)
-                                    showSubtitle(text, waitMs)
-                                    val run = Runnable {
-                                        try {
-                                            voicePlayer?.speakText(
-                                                text, lagMs, uttStart, uttEnd, arrivalLatencyMs
-                                            )
-                                            lastReadAtMs = System.currentTimeMillis()
-                                        } catch (e: Exception) {
-                                            Log.w(TAG, "speakText failed", e)
-                                        }
-                                    }
-                                    if (waitMs > 0L) mainHandler.postDelayed(run, waitMs)
-                                    else mainHandler.post(run)
+                                    // v1.0.35 — fix #3b: do NOT speak
+                                    // here. Queue the segment and let
+                                    // the drain speak it in segment
+                                    // order (a later segment that
+                                    // translated faster must not be
+                                    // read before this one). The hold
+                                    // (WebView: utterance start + D;
+                                    // capture: at once) is computed at
+                                    // speak time inside speakSegmentNow.
+                                    enqueueSegment(
+                                        QueuedSegment(
+                                            segSeq, segGen, text,
+                                            uttStart, uttEnd, arrivalLatencyMs
+                                        )
+                                    )
                                 }
 
                                 override fun onError(message: String) {
@@ -2486,6 +2626,11 @@ class DubbingService : Service() {
                                     translateErrorCount++
                                     setStatus("Lỗi ${textPipelineLabel()}: $message")
                                     broadcast(TYPE_ERROR, message = message)
+                                    // v1.0.35 — fix #3b: this segment
+                                    // will never translate — skip it
+                                    // so later segments are not
+                                    // blocked behind it.
+                                    skipSegment(segSeq, segGen)
                                 }
 
                                 override fun onGeminiFailed(note: String) {
@@ -2514,6 +2659,10 @@ class DubbingService : Service() {
                             translateErrorCount++
                             setStatus("Lỗi ${textPipelineLabel()}: ${e.message}")
                             broadcast(TYPE_ERROR, message = "Lỗi ${textPipelineLabel()}: ${e.message}")
+                            // v1.0.35 — fix #3b: the submit itself
+                            // threw — this segment will never arrive,
+                            // skip it so the queue is not blocked.
+                            skipSegment(segSeq, segGen)
                         }
                     }
                 }
@@ -3300,7 +3449,12 @@ class DubbingService : Service() {
                     val ageS = (now - lastGeminiFallbackAtMs) / 1000L
                     "\nDịch: $it (${ageS}s trước)"
                 }.orEmpty()
-                "\nDịch: OK ${okAgeS}s trước — \"${lastTranslatedText?.take(40).orEmpty()}\" / $read$engine$note"
+                // v1.0.35 — fix #3b: how many translated segments
+                // are waiting for a slow predecessor to speak first
+                // (in order, not lost — see the segment queue).
+                val waiting = synchronized(speakQueueLock) { speakQueue.size }
+                val queueNote = if (waiting > 0) " · chờ nói $waiting đoạn" else ""
+                "\nDịch: OK ${okAgeS}s trước — \"${lastTranslatedText?.take(40).orEmpty()}\" / $read$engine$queueNote$note"
             }
             lastOutputAtMs > 0L && now - lastOutputAtMs < 60_000L -> {
                 "\nDịch: Live audio OK (${(now - lastOutputAtMs) / 1000L}s trước) — không qua đường text"

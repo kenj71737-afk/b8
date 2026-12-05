@@ -1,5 +1,6 @@
 package com.dublive.live
 
+import android.util.Log
 import kotlin.math.sqrt
 
 /**
@@ -161,6 +162,28 @@ class VadDetector(
      * inside an utterance (music / pause). */
     private var belowStartFrames = 0
     private var pendingHead = mutableListOf<Short>()
+    /**
+     * v1.0.35 — fix #3 (root cause of the 05/12 stall): HARD CAP on
+     * turn length. A turn only ends after 700 ms below END (240) or
+     * 300 ms of non-speech-like audio below START (600) — loud
+     * background music (RMS 300–800) passes the spectral gate as
+     * speech-like, so it holds a turn open FOREVER and Whisper never
+     * runs (user 10:27–10:28: 0 new delay samples in 76 s, unpaired
+     * speech slices 5 → 37 = 18.5 s of audio with no dub). Past
+     * [maxTurnMs] the turn is ended by force (same cleanup as a
+     * silence end) and the next loud frames open a fresh turn, so a
+     * long music-held stretch is split into several sentences for
+     * Whisper instead of one endless utterance. 25 s: long enough
+     * that no real drama line is cut (lines are a few seconds),
+     * short enough that the dub never stalls for a minute. The
+     * existing end conditions are UNCHANGED — the cap only fires
+     * when neither of them does. [turnsCapped] counts forced ends
+     * (log + diagnostics).
+     */
+    private val maxTurnMs = 25_000L
+    private var turnStartMs = 0L
+    @Volatile var turnsCapped = 0
+        private set
 
     /** v1.0.8 — live-update from Settings: the service's watchdog
      * re-reads Prefs every 10 s, so dragging the slider mid-session
@@ -203,6 +226,9 @@ class VadDetector(
     private fun processFrame(frame: ShortArray) {
         val frameRms = rms(frame)
         lastRms = frameRms
+        // v1.0.35 — fix #3: one clock for both branches (the cap
+        // below needs the same "now" as the turn-open time).
+        val nowMs = System.currentTimeMillis()
         if (!inSpeech) {
             // START (v1.0.20, v1.0.34): need [speechFramesNeeded] (4)
             // frames. A non-passing frame (quiet / gate-failing)
@@ -217,7 +243,6 @@ class VadDetector(
             // (tolerated, not a reset) and goes to pre-roll like
             // any quiet frame — it never opens an utterance on its
             // own. The gate runs only on energetic frames.
-            val nowMs = System.currentTimeMillis()
             val warmActive = lastTurnEndMs > 0L &&
                 nowMs - lastTurnEndMs < warmWindowMs
             val needNow = if (warmActive) warmStartFramesNeeded
@@ -237,6 +262,9 @@ class VadDetector(
                     quietFrames = 0
                     startFailStreak = 0
                     startWindowStartMs = 0L
+                    // v1.0.35 — fix #3: stamp the turn start for
+                    // the max-length cap below.
+                    turnStartMs = nowMs
                     turnsStarted++
                     val head = ShortArray(preRoll.size + pendingHead.size)
                     var idx = 0
@@ -299,15 +327,36 @@ class VadDetector(
             listener.onSpeechChunk(frame)
             if (quietFrames >= silenceFramesToEnd ||
                 belowStartFrames >= belowStartFramesToEnd) {
-                inSpeech = false
-                loudFrames = 0
-                quietFrames = 0
-                belowStartFrames = 0
-                startFailStreak = 0
-                lastTurnEndMs = System.currentTimeMillis()
-                listener.onSpeechEnd()
+                endTurn(nowMs)
+            } else if (nowMs - turnStartMs >= maxTurnMs) {
+                // v1.0.35 — fix #3: HARD CAP. Music that passes the
+                // spectral gate as speech-like holds the turn open
+                // forever (no silence below END, no 300 ms of
+                // non-speech-like audio) — end it by force so
+                // Whisper runs on the audio collected so far. The
+                // next loud frames open a fresh turn right away
+                // (warm start), so the stream is split into
+                // sentences instead of one endless utterance.
+                turnsCapped++
+                Log.i("DubLive-VAD", "turn capped at ${maxTurnMs / 1000} s (music held it open); forcing end so Whisper runs")
+                endTurn(nowMs)
             }
         }
+    }
+
+    /** v1.0.35 — fix #3: shared turn-end cleanup (was inline in
+     * processFrame). Used by the silence/below-START end AND by
+     * the max-length cap, so a capped turn ends exactly like a
+     * natural one (tracker turn end + transcription). */
+    private fun endTurn(nowMs: Long) {
+        inSpeech = false
+        loudFrames = 0
+        quietFrames = 0
+        belowStartFrames = 0
+        startFailStreak = 0
+        turnStartMs = 0L
+        lastTurnEndMs = nowMs
+        listener.onSpeechEnd()
     }
 
     fun reset() {
@@ -318,6 +367,8 @@ class VadDetector(
         startFailStreak = 0
         startWindowStartMs = 0L
         lastTurnEndMs = 0L
+        // v1.0.35 — fix #3: clear the cap clock too.
+        turnStartMs = 0L
         pendingHead.clear()
         preRoll.clear()
     }

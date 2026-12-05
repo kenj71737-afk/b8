@@ -50,11 +50,37 @@ import java.util.concurrent.TimeUnit
  */
 class GroqFallback(
     private var groqKey: String,
-    private var geminiKey: String,
+    // v1.0.35 — fix #4: the TEXT path now takes BOTH Gemini keys
+    // (was one key, firstOrNull() at the call sites — key 2 was
+    // never tried). A second key helps when key 1 is invalid
+    // (HTTP 400) or a different project; it does NOT add quota
+    // when both keys share one project (limits are per project
+    // per model). Keys are tried in order, lite -> flash per key,
+    // before falling back to Groq chat.
+    private var geminiKeys: List<String>,
     private val sourceLang: String
 ) {
     interface Listener {
         fun onTranslated(text: String)
+        /**
+         * v1.0.35 — fix #2: same as [onTranslated] plus WHICH engine
+         * produced it ("Gemini" / "Groq"), so diagnostics can record
+         * the real source instead of always claiming Gemini. Default
+         * delegates to the 1-arg version (old callers keep working).
+         */
+        fun onTranslated(text: String, engine: String) {
+            onTranslated(text)
+        }
+        /**
+         * v1.0.35 — fix #2/#5: Gemini text translation failed on every
+         * model (and every key) and the chain is falling back to Groq
+         * chat. [note] is a complete human sentence, e.g. "Gemini lỗi
+         * (lite 429 key 1, flash 429 key 1), đã dùng Groq". The service
+         * keeps it as a STICKY diagnostics note: a Groq success must
+         * NOT erase it, or the fallback leaves no trace (the 05/12
+         * complaint — the status kept claiming Gemini).
+         */
+        fun onGeminiFailed(note: String) {}
         fun onError(message: String)
         /** Non-fatal status update (e.g. retrying with the next model). */
         fun onProgress(message: String) {}
@@ -73,9 +99,9 @@ class GroqFallback(
         .build()
 
     /** Refresh keys from Settings (called before each use). */
-    fun updateKeys(groqKey: String, geminiKey: String) {
+    fun updateKeys(groqKey: String, geminiKeys: List<String>) {
         this.groqKey = groqKey
-        this.geminiKey = geminiKey
+        this.geminiKeys = geminiKeys
     }
 
     /** Transcribe one finished utterance (16 kHz mono PCM) then translate it.
@@ -245,7 +271,9 @@ class GroqFallback(
                             translateViaGroq(sourceText, listener, modelIndex + 1, errors, geminiAlreadyTried)
                             return
                         }
-                        listener.onTranslated(out)
+                        // v1.0.35 — fix #2: name the engine so
+                        // diagnostics record the real source.
+                        listener.onTranslated(out, "Groq")
                     } catch (e: Exception) {
                         errors.add("Dịch Groq $model không đọc được bản dịch: ${e.message}")
                         listener.onProgress("Dịch Groq $model lỗi đọc kết quả, thử ${nextGroqOrGemini(modelIndex, geminiAlreadyTried)}…")
@@ -261,6 +289,16 @@ class GroqFallback(
         else if (geminiAlreadyTried) "hết model"
         else "Gemini ${GEMINI_TEXT_MODELS[0]}"
 
+    /** v1.0.35 — fix #4: what the Gemini chain tries next after this
+     * (model, key) fails — next model on the same key, else the next
+     * key, else Groq (accurate mode) / end. Keeps the transient
+     * status line honest while rotating keys. */
+    private fun nextGeminiOrGroq(modelIndex: Int, keyIndex: Int, geminiFirst: Boolean): String =
+        if (modelIndex + 1 < GEMINI_TEXT_MODELS.size) GEMINI_TEXT_MODELS[modelIndex + 1]
+        else if (keyIndex + 1 < geminiKeys.size) "key Gemini ${keyIndex + 2}"
+        else if (geminiFirst) "Groq"
+        else "hết model"
+
     /**
      * v1.0.33 — [geminiFirst] ("Chế độ dịch chuẩn"): Gemini is the
      * PRIMARY translator; when both Gemini models fail, the chain
@@ -272,19 +310,45 @@ class GroqFallback(
      * (thinking OFF — the v1.0.30 speed fix); the HTTP-400 retry
      * sends it as false (no thinkingConfig at all).
      */
+    /** v1.0.35 — fix #5: short model names for the diagnostics
+     * summary ("lite" / "flash" instead of the full ids). */
+    private fun shortGeminiModel(model: String): String =
+        if (model == "gemini-3.5-flash-lite") "lite" else "flash"
+
+    /** v1.0.35 — fix #2/#5: compact summary of the Gemini failures
+     * recorded in [priorErrors] ("Gemini lite HTTP 429 (key 1), …"),
+     * for the sticky diagnostics note when Groq rescues the sentence.
+     * The note names the model + HTTP code + key, so one phone
+     * screenshot tells rate limit (429) from a bad key (400). */
+    private fun geminiFailureSummary(priorErrors: List<String>): String {
+        val parts = priorErrors.filter { it.startsWith("Gemini ") }
+        return if (parts.isEmpty()) "Gemini lỗi cả 2 model, đã dùng Groq"
+        else "Gemini lỗi (" + parts.joinToString(", ") + "), đã dùng Groq"
+    }
+
     private fun translateViaGemini(
         sourceText: String,
         listener: Listener,
         modelIndex: Int,
         priorErrors: MutableList<String>,
         withThinking: Boolean = true,
-        geminiFirst: Boolean = false
+        geminiFirst: Boolean = false,
+        // v1.0.35 — fix #4: which Gemini key is being tried (0-based).
+        // Every recursive call MUST pass it through, or the rotation
+        // resets to key 1 and the chain loops between keys forever.
+        keyIndex: Int = 0
     ) {
-        if (geminiKey.isEmpty()) {
+        // v1.0.35 — fix #4: the key comes from the list by index
+        // (was one fixed geminiKey field — key 2 was never tried).
+        val key = geminiKeys.getOrNull(keyIndex).orEmpty()
+        if (key.isEmpty()) {
             // v1.0.33 — accurate mode without a Gemini key: the
             // Groq fallback still translates (no crash, no dead
             // end); the user is told on the status line.
             if (geminiFirst) {
+                // v1.0.35 — fix #2: record the missing key as a
+                // sticky note, or the Groq rescue leaves no trace.
+                listener.onGeminiFailed("Chưa có key Gemini, đã dùng Groq")
                 listener.onProgress("Chế độ dịch chuẩn: chưa có key Gemini, dùng Groq dịch…")
                 translateViaGroq(sourceText, listener, 0, priorErrors, geminiAlreadyTried = true)
                 return
@@ -295,9 +359,24 @@ class GroqFallback(
             return
         }
         if (modelIndex >= GEMINI_TEXT_MODELS.size) {
+            // v1.0.35 — fix #4: both models failed on THIS key —
+            // try the next key (same lite -> flash order) before
+            // giving up on Gemini. Only helps when key 2 is a
+            // different project or key 1 is invalid (HTTP 400);
+            // a 429 on the same project fails on key 2 as well
+            // (limits are per project per model) — one extra call.
+            if (keyIndex + 1 < geminiKeys.size) {
+                listener.onProgress("Dịch Gemini key ${keyIndex + 1} lỗi cả 2 model, thử key Gemini ${keyIndex + 2}…")
+                translateViaGemini(sourceText, listener, 0, priorErrors, withThinking = true, geminiFirst = geminiFirst, keyIndex = keyIndex + 1)
+                return
+            }
             // v1.0.33 — accurate mode: both Gemini models failed,
             // fall through to Groq chat as the backup translator.
             if (geminiFirst) {
+                // v1.0.35 — fix #2/#5: keep the failure (with HTTP
+                // codes) as a STICKY note before Groq rescues —
+                // the success below must not erase it.
+                listener.onGeminiFailed(geminiFailureSummary(priorErrors))
                 listener.onProgress("Chế độ dịch chuẩn: Gemini lỗi cả 2 model, dùng Groq dịch…")
                 translateViaGroq(sourceText, listener, 0, priorErrors, geminiAlreadyTried = true)
                 return
@@ -336,13 +415,16 @@ class GroqFallback(
             }
         }
         val req = Request.Builder()
-            .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$geminiKey")
+            .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$key")
             .post(json.toString().toRequestBody("application/json".toMediaType()))
             .build()
         http.newCall(req).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                listener.onProgress("Dịch Gemini $model lỗi mạng, thử ${GEMINI_TEXT_MODELS.getOrNull(modelIndex + 1) ?: if (geminiFirst) "Groq" else "hết model"}…")
-                translateViaGemini(sourceText, listener, modelIndex + 1, priorErrors, withThinking, geminiFirst)
+                // v1.0.35 — fix #5: record the failure (with key
+                // number) so the sticky summary can name it.
+                priorErrors.add("Gemini ${shortGeminiModel(model)} lỗi mạng (key ${keyIndex + 1})")
+                listener.onProgress("Dịch Gemini $model lỗi mạng, thử ${nextGeminiOrGroq(modelIndex, keyIndex, geminiFirst)}…")
+                translateViaGemini(sourceText, listener, modelIndex + 1, priorErrors, withThinking, geminiFirst, keyIndex = keyIndex)
             }
 
             override fun onResponse(call: Call, response: Response) {
@@ -354,11 +436,14 @@ class GroqFallback(
                         // Cấu hình mới không bao giờ được làm chết đường dịch.
                         if (it.code == 400 && withThinking && model == "gemini-3.5-flash") {
                             listener.onProgress("Dịch text $model từ chối thinkingConfig, thử lại không tắt thinking…")
-                            translateViaGemini(sourceText, listener, modelIndex, priorErrors, withThinking = false, geminiFirst = geminiFirst)
+                            translateViaGemini(sourceText, listener, modelIndex, priorErrors, withThinking = false, geminiFirst = geminiFirst, keyIndex = keyIndex)
                             return
                         }
-                        listener.onProgress("Dịch text $model HTTP ${it.code}, thử ${GEMINI_TEXT_MODELS.getOrNull(modelIndex + 1) ?: if (geminiFirst) "Groq" else "hết model"}…")
-                        translateViaGemini(sourceText, listener, modelIndex + 1, priorErrors, withThinking, geminiFirst)
+                        // v1.0.35 — fix #5: record the HTTP code (429 =
+                        // rate limit, 400 = bad key) with the key number.
+                        priorErrors.add("Gemini ${shortGeminiModel(model)} HTTP ${it.code} (key ${keyIndex + 1})")
+                        listener.onProgress("Dịch text $model HTTP ${it.code}, thử ${nextGeminiOrGroq(modelIndex, keyIndex, geminiFirst)}…")
+                        translateViaGemini(sourceText, listener, modelIndex + 1, priorErrors, withThinking, geminiFirst, keyIndex = keyIndex)
                         return
                     }
                     try {
@@ -367,7 +452,8 @@ class GroqFallback(
                             .getJSONObject("content").getJSONArray("parts")
                             .getJSONObject(0).getString("text").trim()
                         if (SpeechFilter.isMeaningful(out)) {
-                            listener.onTranslated(out)
+                            // v1.0.35 — fix #2: name the engine.
+                            listener.onTranslated(out, "Gemini")
                         } else {
                             // v1.0.33 — accurate mode: an empty/meaningless
                             // Gemini answer is a failure like any other —
@@ -376,8 +462,8 @@ class GroqFallback(
                             // this stays terminal.
                             priorErrors.add("Dịch Gemini $model trả về rỗng/không có nghĩa")
                             if (geminiFirst) {
-                                listener.onProgress("Dịch Gemini $model trả về rỗng, thử ${GEMINI_TEXT_MODELS.getOrNull(modelIndex + 1) ?: "Groq"}…")
-                                translateViaGemini(sourceText, listener, modelIndex + 1, priorErrors, withThinking, geminiFirst)
+                                listener.onProgress("Dịch Gemini $model trả về rỗng, thử ${nextGeminiOrGroq(modelIndex, keyIndex, geminiFirst)}…")
+                                translateViaGemini(sourceText, listener, modelIndex + 1, priorErrors, withThinking, geminiFirst, keyIndex = keyIndex)
                             } else {
                                 listener.onError("Dịch Gemini $model trả về rỗng/không có nghĩa; " + priorErrors.joinToString("; "))
                             }
@@ -387,8 +473,8 @@ class GroqFallback(
                         // empty-answer branch above.
                         priorErrors.add("Không đọc được bản dịch Gemini $model: ${e.message}")
                         if (geminiFirst) {
-                            listener.onProgress("Không đọc được bản dịch Gemini $model, thử ${GEMINI_TEXT_MODELS.getOrNull(modelIndex + 1) ?: "Groq"}…")
-                            translateViaGemini(sourceText, listener, modelIndex + 1, priorErrors, withThinking, geminiFirst)
+                            listener.onProgress("Không đọc được bản dịch Gemini $model, thử ${nextGeminiOrGroq(modelIndex, keyIndex, geminiFirst)}…")
+                            translateViaGemini(sourceText, listener, modelIndex + 1, priorErrors, withThinking, geminiFirst, keyIndex = keyIndex)
                         } else {
                             listener.onError("Không đọc được bản dịch Gemini $model: ${e.message}; " + priorErrors.joinToString("; "))
                         }

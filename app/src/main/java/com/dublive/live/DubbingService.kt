@@ -355,6 +355,19 @@ class DubbingService : Service() {
     @Volatile private var lastTranslateError: String? = null
     @Volatile private var lastTranslateErrorAtMs: Long = 0L
     @Volatile private var translateErrorCount: Int = 0
+    /**
+     * v1.0.35 — fix #2: which engine produced the last text
+     * translation ("Gemini" / "Groq"), and the STICKY note kept when
+     * Gemini failed and Groq rescued the sentence (fix #5: the note
+     * carries the HTTP codes, e.g. "Gemini lỗi (lite 429 key 1,
+     * flash 429 key 1), đã dùng Groq"). A fresh Gemini success
+     * clears the note; a Groq rescue must NOT (the 05/12 complaint:
+     * the success wiped the trace and the status kept claiming
+     * Gemini, so the user could never tell Groq had translated).
+     */
+    @Volatile private var lastTranslateEngine: String? = null
+    @Volatile private var lastGeminiFallbackNote: String? = null
+    @Volatile private var lastGeminiFallbackAtMs: Long = 0L
     private var startedAtMs = 0L
     private var lastLiveAttemptAtMs = 0L
     /** v1.0.31 — confirm-before-reconnect (stutter cause #5):
@@ -1216,11 +1229,13 @@ class DubbingService : Service() {
             tracker = null
         }
         try {
-            // v1.0.26 — keys.firstOrNull(): in forced-Groq mode there may
-            // be no Gemini key at all (keys[0] would crash); GroqFallback
-            // already treats an empty Gemini key as "no Gemini text
+            // v1.0.26 — in forced-Groq mode there may be no Gemini
+            // key at all (keys[0] would crash); GroqFallback already
+            // treats an empty Gemini key as "no Gemini text
             // fallback", and VoicePlayer falls back to Android TTS.
-            groq = GroqFallback(Prefs.groqKey(this), keys.firstOrNull().orEmpty(), Prefs.sourceLang(this))
+            // v1.0.35 — fix #4: pass BOTH Gemini keys (was
+            // keys.firstOrNull() — the text path never tried key 2).
+            groq = GroqFallback(Prefs.groqKey(this), keys, Prefs.sourceLang(this))
         } catch (e: Exception) {
             Log.e(TAG, "GroqFallback failed", e)
             groq = null
@@ -1991,9 +2006,11 @@ class DubbingService : Service() {
         // Settings already has the key. Rebuild it here with the CURRENT
         // key (and Gemini key) so the fallback works right away.
         try {
+            // v1.0.35 — fix #4: pass both Gemini keys (was
+            // firstOrNull() — key 2 was never tried by the text path).
             groq = GroqFallback(
                 Prefs.groqKey(this),
-                Prefs.geminiKeys(this).firstOrNull().orEmpty(),
+                Prefs.geminiKeys(this),
                 Prefs.sourceLang(this)
             )
         } catch (e: Exception) {
@@ -2219,7 +2236,14 @@ class DubbingService : Service() {
                     utteranceBytes.reset()
                     val bytes = shortsToBytes(preRollAndHead)
                     utteranceBytes.write(bytes)
-                    setStatus(if (useGroqOnly) "Đang nghe bằng Groq…" else "Đang nghe câu nói…")
+                    // v1.0.35 — fix #1: in accurate mode the LISTEN
+                    // phase is Whisper (which runs on Groq), not
+                    // "Groq" the translator — the old label made
+                    // users think accurate mode still went through
+                    // Groq. Name the engine (Whisper); the translate
+                    // phase already says "Đang dịch chuẩn
+                    // (Whisper → Gemini)…".
+                    setStatus(if (accurateMode) "Đang nghe câu nói (Whisper)…" else if (useGroqOnly) "Đang nghe bằng Groq…" else "Đang nghe câu nói…")
                     if (liveConnected) {
                         flushPendingAudio()
                         try { liveClient?.sendAudio(bytes) } catch (e: Exception) {
@@ -2364,10 +2388,12 @@ class DubbingService : Service() {
                         }
                         // v1.0.3: refresh keys right before the call — a Groq
                         // key typed mid-session takes effect immediately.
+                        // v1.0.35 — fix #4: refresh BOTH Gemini keys
+                        // (was firstOrNull() — key 2 was never tried).
                         try {
                             groqClient.updateKeys(
                                 Prefs.groqKey(this@DubbingService),
-                                Prefs.geminiKeys(this@DubbingService).firstOrNull().orEmpty()
+                                Prefs.geminiKeys(this@DubbingService)
                             )
                         } catch (e: Exception) {
                             Log.w(TAG, "Groq updateKeys failed", e)
@@ -2380,12 +2406,28 @@ class DubbingService : Service() {
                             // Gemini TTS — the v1.0.27 decision.
                             groqClient.transcribeAndTranslate(pcm, object : GroqFallback.Listener {
                                 override fun onTranslated(text: String) {
+                                    // Kept for the interface contract;
+                                    // GroqFallback always calls the
+                                    // 2-arg version (fix #2), which is
+                                    // the one that records the engine.
+                                    onTranslated(text, "?")
+                                }
+
+                                override fun onTranslated(text: String, engine: String) {
                                     lastOutputAtMs = System.currentTimeMillis()
                                     // v1.0.27 — record for the "Dịch: …"
                                     // diag line; a success clears the
                                     // sticky error.
+                                    // v1.0.35 — fix #2: record WHICH
+                                    // engine translated; a fresh Gemini
+                                    // success clears the sticky
+                                    // Gemini-failed note, a Groq rescue
+                                    // keeps it (the note is the only
+                                    // trace the fallback happened).
                                     lastTranslatedText = text
                                     lastTranslatedAtMs = System.currentTimeMillis()
+                                    lastTranslateEngine = engine
+                                    if (engine == "Gemini") lastGeminiFallbackNote = null
                                     lastTranslateError = null
                                     setStatus(if (accurateMode) "Đang dùng Dịch chuẩn (Whisper → Gemini dịch → giọng máy)" else "Đang dùng dự phòng Groq")
                                     // v1.0.9 — same hold as the Live
@@ -2444,6 +2486,21 @@ class DubbingService : Service() {
                                     translateErrorCount++
                                     setStatus("Lỗi ${textPipelineLabel()}: $message")
                                     broadcast(TYPE_ERROR, message = message)
+                                }
+
+                                override fun onGeminiFailed(note: String) {
+                                    // v1.0.35 — fix #2/#5: Gemini text
+                                    // failed on every model/key and Groq
+                                    // is rescuing this sentence. Keep it
+                                    // STICKY in diagnostics (with its
+                                    // HTTP codes) — the Groq success that
+                                    // follows must NOT clear it, or the
+                                    // fallback leaves no trace. Cleared
+                                    // only by a fresh Gemini success
+                                    // (see onTranslated above).
+                                    lastGeminiFallbackNote = note
+                                    lastGeminiFallbackAtMs = System.currentTimeMillis()
+                                    setStatus("Dịch chuẩn: $note")
                                 }
 
                                 override fun onProgress(message: String) {
@@ -3234,7 +3291,16 @@ class DubbingService : Service() {
             }
             lastTranslatedAtMs > 0L -> {
                 val read = if (readAgeS >= 0L) "đọc ${readAgeS}s trước" else "chưa đọc"
-                "\nDịch: OK ${okAgeS}s trước — \"${lastTranslatedText?.take(40).orEmpty()}\" / $read"
+                // v1.0.35 — fix #2: name the engine that produced
+                // this sentence, and keep the sticky Gemini-failed
+                // note (if any) on its own line so a Groq rescue
+                // stays visible instead of being wiped by the OK.
+                val engine = lastTranslateEngine?.let { " · qua $it" }.orEmpty()
+                val note = lastGeminiFallbackNote?.let {
+                    val ageS = (now - lastGeminiFallbackAtMs) / 1000L
+                    "\nDịch: $it (${ageS}s trước)"
+                }.orEmpty()
+                "\nDịch: OK ${okAgeS}s trước — \"${lastTranslatedText?.take(40).orEmpty()}\" / $read$engine$note"
             }
             lastOutputAtMs > 0L && now - lastOutputAtMs < 60_000L -> {
                 "\nDịch: Live audio OK (${(now - lastOutputAtMs) / 1000L}s trước) — không qua đường text"

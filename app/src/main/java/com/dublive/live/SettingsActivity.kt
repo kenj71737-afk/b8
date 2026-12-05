@@ -57,6 +57,10 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var spectralGateCheck: CheckBox
     /** v1.0.26 — force Groq, Gemini only for TTS reading. */
     private lateinit var forceGroqCheck: CheckBox
+    /** v1.0.33 — "Chế độ dịch chuẩn": Whisper -> Gemini text
+     * translation (thinking off) -> device voice. Wins over
+     * force Groq when both are on. */
+    private lateinit var accurateModeCheck: CheckBox
     /** v1.0.29 — device-voice (Google TTS) picker + rate/pitch.
      * [ttsVoiceNames] parallels the spinner rows: the Voice name
      * per row ("" = automatic best voice). */
@@ -100,6 +104,7 @@ class SettingsActivity : AppCompatActivity() {
         vadThresholdLabel = findViewById(R.id.vadThresholdLabel)
         spectralGateCheck = findViewById(R.id.spectralGateCheck)
         forceGroqCheck = findViewById(R.id.forceGroqCheck)
+        accurateModeCheck = findViewById(R.id.accurateModeCheck)
         ttsVoiceSpinner = findViewById(R.id.ttsVoiceSpinner)
         ttsRateSeek = findViewById(R.id.ttsRateSeek)
         ttsRateLabel = findViewById(R.id.ttsRateLabel)
@@ -235,6 +240,11 @@ class SettingsActivity : AppCompatActivity() {
         // effect, like the keys).
         forceGroqCheck.isChecked = Prefs.forceGroqEnabled(this)
 
+        // v1.0.33 — accurate mode toggle (default OFF). Same lifecycle
+        // as force Groq: read once at session start, needs a full
+        // stop/start. Wins over force Groq when both are on.
+        accurateModeCheck.isChecked = Prefs.accurateModeEnabled(this)
+
         // v1.0.31 — dub sentence length vs the original (Live setup
         // prompt only, default Vừa ~0.85x) and the stretch ceiling
         // (default 1.35x, may be lowered to 1.20x). Both are saved
@@ -362,6 +372,8 @@ class SettingsActivity : AppCompatActivity() {
             .putInt(Prefs.KEY_VAD_THRESHOLD, (vadThresholdSeek.progress + 250).coerceIn(250, 900))
             .putBoolean(Prefs.KEY_SPECTRAL_GATE, spectralGateCheck.isChecked)
             .putBoolean(Prefs.KEY_FORCE_GROQ, forceGroqCheck.isChecked)
+            // v1.0.33 — accurate mode (Whisper -> Gemini text first).
+            .putBoolean(Prefs.KEY_ACCURATE_MODE, accurateModeCheck.isChecked)
             // v1.0.29 — device voice ("" = automatic best voice),
             // read rate and pitch.
             .putString(

@@ -359,6 +359,18 @@ class DubbingService : Service() {
     private var belowEndSentFrames = 0
     private var reconnects = 0
     private var useGroqOnly = false
+    /** v1.0.33 — "Chế độ dịch chuẩn" (Settings, default OFF): the
+     * session runs on the same text pipeline as forced Groq
+     * (useGroqOnly=true, no Live socket), but Gemini translates
+     * FIRST (GroqFallback geminiFirst=true) and Groq chat is only
+     * the fallback. Wins over force Groq when both are on. Read
+     * once at session start, like forceGroq. */
+    private var accurateMode = false
+    /** v1.0.33 — status label for the text pipeline: "Dịch chuẩn"
+     * in accurate mode, "Groq" otherwise (forced Groq / Live
+     * fallback). Keeps the status/error lines honest about which
+     * translator is actually running. */
+    private fun textPipelineLabel(): String = if (accurateMode) "Dịch chuẩn" else "Groq"
     private var liveConnected = false
     private var reconnectPending = false
     /**
@@ -970,9 +982,14 @@ class DubbingService : Service() {
         // off) and for the Gemini-text translation fallback inside
         // GroqFallback. Without this gate, forcing Groq with no Gemini
         // key would stop the service here with "need_key_first".
+        // v1.0.33 — accurate mode is the same: Gemini is the primary
+        // translator but Groq chat backs it up, so a missing Gemini
+        // key must not stop the session either (GroqFallback falls
+        // through to Groq and says so on the status line).
         val forceGroq = Prefs.forceGroqEnabled(this)
+        accurateMode = Prefs.accurateModeEnabled(this)
         val keys = Prefs.geminiKeys(this)
-        if (keys.isEmpty() && !forceGroq) {
+        if (keys.isEmpty() && !forceGroq && !accurateMode) {
             broadcast(TYPE_ERROR, message = getString(R.string.need_key_first))
             broadcast(TYPE_STATE, state = STATE_STOPPED)
             stopForegroundSafely()
@@ -1247,7 +1264,16 @@ class DubbingService : Service() {
         // is already guarded by useGroqOnly, so Live can never come
         // back mid-session. When the toggle is off, behaviour is
         // exactly v1.0.25: Gemini Live first, Groq as fallback.
-        if (forceGroq) {
+        // v1.0.33 — accurate mode wins over force Groq: same text
+        // pipeline (useGroqOnly, no Live socket), but Gemini
+        // translates first — see GroqFallback geminiFirst. When
+        // both toggles are off, behaviour is exactly v1.0.32.
+        if (accurateMode) {
+            switchToGroq("Chế độ dịch chuẩn theo Cài đặt")
+            // switchToGroq already set the "Dịch chuẩn" status (or
+            // the error status when the Groq key is missing) — do
+            // not overwrite it here.
+        } else if (forceGroq) {
             switchToGroq("Ép dùng Groq theo Cài đặt")
             if (Prefs.groqKey(this).isNotEmpty()) {
                 // switchToGroq already set the error status when the
@@ -1313,8 +1339,10 @@ class DubbingService : Service() {
         // Live socket, even if a future caller reaches here (the start
         // branch already skips connectLive, and reconnectLive /
         // handleLiveError / watchdog are all guarded by useGroqOnly).
-        if (Prefs.forceGroqEnabled(this)) {
-            Log.w(TAG, "connectLive blocked: force Groq is ON")
+        // v1.0.33 — same for accurate mode: it runs on the text
+        // pipeline only, Live must never come back mid-session.
+        if (Prefs.forceGroqEnabled(this) || Prefs.accurateModeEnabled(this)) {
+            Log.w(TAG, "connectLive blocked: force Groq / accurate mode is ON")
             return
         }
         val keys = Prefs.geminiKeys(this)
@@ -1924,7 +1952,10 @@ class DubbingService : Service() {
             setStatus("Lỗi: $reason — chưa có key Groq. Nhập key Groq trong Cài đặt, Dừng lồng tiếng hẳn rồi Bắt đầu lại.")
             broadcast(TYPE_ERROR, message = "Chưa có key Groq dự phòng — nhập key trong Cài đặt rồi Dừng lồng tiếng hẳn và Bắt đầu lại")
         } else {
-            setStatus("Đang dùng dự phòng Groq")
+            // v1.0.33 — the steady-state status names the mode that is
+            // actually running, so the user can tell Dịch chuẩn apart
+            // from forced Groq / Live fallback at a glance.
+            setStatus(if (accurateMode) "Đang dùng Dịch chuẩn (Whisper → Gemini dịch → giọng máy)" else "Đang dùng dự phòng Groq")
         }
     }
 
@@ -2254,7 +2285,10 @@ class DubbingService : Service() {
                     val uttEnd = System.currentTimeMillis()
                     lastUtteranceEndMs = uttEnd
                     currentUtteranceStartMs = 0L
-                    setStatus(if (useGroqOnly) "Đang dịch bằng Groq…" else "Đang dịch…")
+                    // v1.0.33 — the "translating…" status names the
+                    // mode, so the user sees Dịch chuẩn working
+                    // instead of a generic Groq line.
+                    setStatus(if (accurateMode) "Đang dịch chuẩn (Whisper → Gemini)…" else if (useGroqOnly) "Đang dịch bằng Groq…" else "Đang dịch…")
                     if (liveConnected) {
                         try { liveClient?.endTurn() } catch (e: Exception) {
                             Log.w(TAG, "endTurn failed", e)
@@ -2272,8 +2306,8 @@ class DubbingService : Service() {
                         }
                         val groqClient = groq
                         if (groqClient == null) {
-                            setStatus("Lỗi Groq: chưa khởi tạo được bộ dự phòng")
-                            broadcast(TYPE_ERROR, message = "Lỗi Groq: chưa khởi tạo được bộ dự phòng")
+                            setStatus("Lỗi ${textPipelineLabel()}: chưa khởi tạo được bộ dự phòng")
+                            broadcast(TYPE_ERROR, message = "Lỗi ${textPipelineLabel()}: chưa khởi tạo được bộ dự phòng")
                             return
                         }
                         // v1.0.3: refresh keys right before the call — a Groq
@@ -2287,6 +2321,11 @@ class DubbingService : Service() {
                             Log.w(TAG, "Groq updateKeys failed", e)
                         }
                         try {
+                            // v1.0.33 — accurate mode: Gemini translates
+                            // FIRST (geminiFirst=true), Groq chat only
+                            // backs it up. Reading stays the device
+                            // voice (speakText -> VoicePlayer), no
+                            // Gemini TTS — the v1.0.27 decision.
                             groqClient.transcribeAndTranslate(pcm, object : GroqFallback.Listener {
                                 override fun onTranslated(text: String) {
                                     lastOutputAtMs = System.currentTimeMillis()
@@ -2296,7 +2335,7 @@ class DubbingService : Service() {
                                     lastTranslatedText = text
                                     lastTranslatedAtMs = System.currentTimeMillis()
                                     lastTranslateError = null
-                                    setStatus("Đang dùng dự phòng Groq")
+                                    setStatus(if (accurateMode) "Đang dùng Dịch chuẩn (Whisper → Gemini dịch → giọng máy)" else "Đang dùng dự phòng Groq")
                                     // v1.0.9 — same hold as the Live
                                     // voice: subtitle + TTS start at
                                     // (utterance start + D), or at once
@@ -2349,21 +2388,21 @@ class DubbingService : Service() {
                                     lastTranslateError = message
                                     lastTranslateErrorAtMs = System.currentTimeMillis()
                                     translateErrorCount++
-                                    setStatus("Lỗi Groq: $message")
+                                    setStatus("Lỗi ${textPipelineLabel()}: $message")
                                     broadcast(TYPE_ERROR, message = message)
                                 }
 
                                 override fun onProgress(message: String) {
                                     setStatus(message)
                                 }
-                            })
+                            }, geminiFirst = accurateMode)
                         } catch (e: Exception) {
                             Log.w(TAG, "Groq fallback call failed", e)
                             lastTranslateError = e.message
                             lastTranslateErrorAtMs = System.currentTimeMillis()
                             translateErrorCount++
-                            setStatus("Lỗi Groq: ${e.message}")
-                            broadcast(TYPE_ERROR, message = "Lỗi Groq: ${e.message}")
+                            setStatus("Lỗi ${textPipelineLabel()}: ${e.message}")
+                            broadcast(TYPE_ERROR, message = "Lỗi ${textPipelineLabel()}: ${e.message}")
                         }
                     }
                 }

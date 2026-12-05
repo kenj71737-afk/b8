@@ -156,6 +156,19 @@ object Prefs {
     fun forceGroqEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_FORCE_GROQ, false)
 
+    /** v1.0.33 — "Chế độ dịch chuẩn" (Settings, default OFF): skip
+     * Gemini Live entirely and go the roundabout Whisper ->
+     * Gemini text translation (thinkingBudget=0, v1.0.30) ->
+     * device voice. Gemini translates FIRST — the most faithful
+     * to the meaning (Whisper hears the whole sentence, Gemini
+     * sees the whole sentence before translating); Groq chat is
+     * only the fallback when Gemini text fails. Wins over
+     * "Ép dùng Groq" when both are on. Reading stays the device
+     * voice (the v1.0.27 decision) — no Gemini TTS. */
+    const val KEY_ACCURATE_MODE = "accurate_mode"
+    fun accurateModeEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_ACCURATE_MODE, false)
+
     /** v1.0.29 — device-voice (TextToSpeech) choice: the Voice
      * name picked in Settings (empty = automatic: the best
      * quality Google Vietnamese voice, network/neural first).

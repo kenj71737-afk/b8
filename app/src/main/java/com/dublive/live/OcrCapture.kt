@@ -1,7 +1,7 @@
 package com.dublive.live
 
 import android.graphics.Bitmap
-import android.graphics.ImageFormat
+import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
@@ -116,7 +116,7 @@ class OcrCapture(
             handler = Handler(thread!!.looper)
             val capW = minOf(screenW, CAPTURE_W).coerceAtLeast(320)
             val capH = (capW.toDouble() * screenH / screenW).toInt().coerceAtLeast(240)
-            imageReader = ImageReader.newInstance(capW, capH, ImageFormat.RGBA_8888, 2)
+            imageReader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2)
             virtualDisplay = projection.createVirtualDisplay(
                 "DubLive-OCR", capW, capH, densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,

@@ -260,6 +260,56 @@ object TapJs {
     }
   }
 
+  // v1.0.43 — the <video> element's rect, for the OCR crop. The
+  // burned-in subtitle lives INSIDE the video, so the OCR band
+  // must be measured against the video rect, not the whole
+  // WebView (a band against the WebView lands on the player's UI
+  // bar and the app's own overlay whenever the video does not
+  // fill the WebView). Only top-document videos count: a rect
+  // inside a cross-origin iframe is relative to the iframe
+  // viewport, not the page, so it would crop wrong. Reports
+  // viewport fractions (0..1) via DubLiveAudio.onVideoRect; the
+  // native side converts them to screen fractions. Only reports
+  // when the rect actually moved (rounded to 1%) so a 1 px
+  // jitter on scroll does not spam the bridge.
+  function collectTopVideos(root, out) {
+    if (!root || !root.querySelectorAll) return;
+    try { root.querySelectorAll('video').forEach(function (v) { out.push(v); }); } catch (e) {}
+    try {
+      root.querySelectorAll('*').forEach(function (el) {
+        if (el.shadowRoot) collectTopVideos(el.shadowRoot, out);
+      });
+    } catch (e) {}
+  }
+
+  function findTopVideo() {
+    var all = [];
+    collectTopVideos(document, all);
+    var best = null, bestScore = -1;
+    for (var i = 0; i < all.length; i++) {
+      var s = scoreVideo(all[i]);
+      if (s > bestScore) { bestScore = s; best = all[i]; }
+    }
+    return best;
+  }
+
+  function reportVideoRect() {
+    var v = findTopVideo();
+    if (!v) return;
+    var r;
+    try { r = v.getBoundingClientRect(); } catch (e) { return; }
+    var iw = window.innerWidth, ih = window.innerHeight;
+    if (!r || !iw || !ih) return;
+    // The main video must cover a real part of the page; a small
+    // corner ad's rect must never become the OCR frame.
+    if (r.width * r.height < 0.20 * iw * ih) return;
+    var l = r.left / iw, t = r.top / ih, rr = r.right / iw, b = r.bottom / ih;
+    var key = [l, t, rr, b].map(function (x) { return Math.round(x * 100) / 100; }).join(',');
+    if (key === window.__dubLiveVideoRectKey) return;
+    window.__dubLiveVideoRectKey = key;
+    try { if (window.DubLiveAudio) DubLiveAudio.onVideoRect(l, t, rr, b); } catch (e) {}
+  }
+
   function scan() {
     if (!window.__dubLiveTapActive) return;
     for (var i = window.__dubLiveTapStates.length - 1; i >= 0; i--) {
@@ -289,12 +339,17 @@ object TapJs {
     window.__dubLiveTapNoVideoFired = false;
     updateBest(v);
     attachAudio(v);
+    reportVideoRect();
   }
 
   window.DubLiveTapStart = function () {
     window.__dubLiveTapActive = true;
     window.__dubLiveTapNoVideoSince = 0;
     window.__dubLiveTapNoVideoFired = false;
+    // v1.0.43 — a new session re-reports the video rect even if
+    // it is identical to the last session's (the service is a new
+    // session and its OCR frame was reset).
+    window.__dubLiveVideoRectKey = null;
     scan();
   };
   // Bypass the delay (direct sound again) but keep the context alive:

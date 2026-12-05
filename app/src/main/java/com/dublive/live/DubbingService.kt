@@ -160,6 +160,12 @@ class DubbingService : Service() {
          * screen (left, top, right, bottom, 0..1), so OcrCapture can
          * crop the subtitle band out of the screen frame. */
         const val EXTRA_OCR_RECT = "ocr_rect"
+        /** v1.0.43 — the <video> element's rect (fractions of the
+         * screen), reported by TapJs once it finds the main video:
+         * replaces EXTRA_OCR_RECT as the OCR frame, because the
+         * burned-in subtitle lives inside the video. */
+        const val ACTION_VIDEO_RECT = "com.dublive.live.VIDEO_RECT"
+        const val EXTRA_VIDEO_RECT = "video_rect"
         const val ACTION_DUB_EVENT = "com.dublive.live.DUB_EVENT"
         const val EXTRA_TYPE = "type"
         const val EXTRA_TEXT = "text"
@@ -536,8 +542,10 @@ class DubbingService : Service() {
      * to audio while OCR reads the burned-in text). ocrCapture
      * owns the VirtualDisplay + ImageReader + ML Kit recognizer;
      * it must be closed BEFORE mediaProjection.stop() (see
-     * stopDub). ocrWebRectF is the WebView rect (fractions of
-     * the screen) for the subtitle-band crop.
+     * stopDub). ocrWebRectF is the OCR frame (fractions of
+     * the screen) for the subtitle-band crop: the WebView rect
+     * at session start, replaced by the <video> element's rect
+     * once TapJs reports it (v1.0.43).
      * v1.0.40 — OCR is EXCLUSIVE: there is NO fallback to the
      * audio path any more (the old ocrFallback flag is gone).
      * When OCR is on, OCR is the ONLY translation source — the
@@ -1082,6 +1090,16 @@ class DubbingService : Service() {
                 }
                 ACTION_TAP_ALIVE -> {
                     onTapAlive()
+                    return START_NOT_STICKY
+                }
+                // v1.0.43 — the <video> element's rect from the page
+                // (TapJs -> MainActivity bridge -> here). Replaces
+                // the WebView rect as the OCR frame mid-session.
+                ACTION_VIDEO_RECT -> {
+                    val rect = intent?.getFloatArrayExtra(EXTRA_VIDEO_RECT)
+                    if (rect != null && rect.size == 4 && rect[2] > rect[0] && rect[3] > rect[1]) {
+                        onVideoRect(rect)
+                    }
                     return START_NOT_STICKY
                 }
                 // v1.0.38 — subtitle mode: a cue / a cue list / the
@@ -2881,6 +2899,19 @@ class DubbingService : Service() {
     // like a subtitle-mode sentence. The D cap (20 s), stretch cap
     // and picture-delay canvas are NOT touched.
     // ================================================================
+
+    /** v1.0.43 — the <video> element's rect arrived from the page
+     * (TapJs findTopVideo, via MainActivity). It replaces the
+     * WebView rect as the OCR frame: the burned-in subtitle lives
+     * INSIDE the video, so the band must be measured against the
+     * video, not the whole WebView. Ignored outside an OCR
+     * session. The lock is dropped (the frame moved). */
+    private fun onVideoRect(rect: FloatArray) {
+        if (!capturing || !ocrMode) return
+        ocrWebRectF = rect
+        ocrCapture?.updateRect(rect)
+        Log.i(TAG, "ocr: video rect updated: ${rect.joinToString(",")}")
+    }
 
     /** Start the OCR frame feed. Requires a MediaProjection token
      * (mediaProjection != null).

@@ -42,12 +42,22 @@ import java.util.concurrent.Executor
  *     a Chinese subtitle — translating it would echo the dub back
  *     into itself).
  *
- * The crop band is the WebView's 62%..90% height (a 28% band): the
- * burned-in subtitle of a vertical short drama sits in the lower
- * part of the video, while DubLive's own Vietnamese subtitle overlay
- * (subtitleView) lives in the bottom ~10% — the band excludes it so
- * OCR never reads the dub it just spoke. When no WebView rect is
- * supplied the band is the full screen's 62%..90% height.
+ * v1.0.43 — the band is measured against the <video> ELEMENT's
+ * rect (reported by TapJs findTopVideo via MainActivity, fractions
+ * of the screen), NOT the WebView: the burned-in subtitle lives
+ * INSIDE the video frame, so a band computed against the whole
+ * WebView lands on the player's UI bar ("本剧选集") and on the app's
+ * own Vietnamese overlay whenever the video does not fill the
+ * WebView. The band is also narrower now (70%..85% of the video
+ * height) and ADAPTIVE: the first polls search a wider band
+ * (60%..88%), and once a Chinese line is seen CHANGING (dialogue)
+ * the crop locks onto that line's vertical slot (± margin) for
+ * later polls; if the slot goes quiet the search re-opens. Two
+ * more filters run per LINE (not per block): a line with no CJK
+ * character is dropped (the app's own Vietnamese overlay /
+ * Latin UI text, even when it shares a block with real Chinese),
+ * and a line that stays byte-identical for >= 8 consecutive polls
+ * (~6.4 s) is static UI, not dialogue, and is dropped.
  *
  * v1.0.42 — ROOT CAUSE of every OCR failure so far: the bitmaps were
  * recycled before ML Kit read them. `TextRecognizer.process()` is
@@ -73,9 +83,17 @@ class OcrCapture(
     private val densityDpi: Int,
     private val screenW: Int,
     private val screenH: Int,
-    /** WebView rect as fractions of the screen (left, top, right,
-     * bottom, each 0..1), or null to use the full screen. */
-    private val webRectF: FloatArray?,
+    /** v1.0.43 — the OCR frame as fractions of the screen (left,
+     * top, right, bottom, each 0..1), or null to use the full
+     * screen. At session start this is the WebView rect (what
+     * MainActivity measured); TapJs then reports the <video>
+     * element's rect and [updateRect] replaces it — the burned-in
+     * subtitle lives INSIDE the video, so the band must be measured
+     * against the video, not the whole WebView. Volatile: the
+     * service thread writes it (video-rect intent), the OCR thread
+     * reads it in [cropSubtitleBand]. */
+    @Volatile
+    private var webRectF: FloatArray?,
     private val onText: (String) -> Unit,
     private val onError: (String) -> Unit,
     /** v1.0.41 — the VirtualDisplay is up but no frame has arrived
@@ -98,10 +116,74 @@ class OcrCapture(
          * (~30 px tall on a 1080p screen) legible for ML Kit while
          * the frame stays small enough to copy + OCR cheaply. */
         private const val CAPTURE_W = 960
-        /** Subtitle band inside the WebView rect (fractions of its
-         * height). See the class doc for why the bottom 10% is cut. */
-        private const val BAND_TOP_F = 0.62f
-        private const val BAND_BOTTOM_F = 0.90f
+        /** v1.0.43 — subtitle band inside the VIDEO rect (fractions
+         * of its height). The burned-in subtitle of a vertical short
+         * drama sits at ~70%..85% of the video; the player's UI bar
+         * ("本剧选集", episode picker) lives at ~90%+ and the app's
+         * own Vietnamese overlay sits at the very bottom, so the
+         * narrow band excludes both. This is the steady-state band
+         * (used once the bootstrap search below gives up without a
+         * lock); the adaptive lock (§ below) is narrower still.
+         * WHY 70..85 and not the old 62..90: the old band was
+         * measured against the whole WebView, so on a page where the
+         * video does not fill the WebView it reached the UI bar and
+         * the overlay — the user's 21:10 screenshot showed exactly
+         * that ("OCR: 本剧选集rgn bo phim ngắn tuyển tập"). */
+        private const val BAND_TOP_F = 0.70f
+        private const val BAND_BOTTOM_F = 0.85f
+        /** v1.0.43 — bootstrap/search band (fractions of the video
+         * height): wider than the narrow band so the subtitle line
+         * is found even when a site puts it a little higher/lower
+         * than usual. Used for the first polls of a session (and
+         * after an unlock) until the adaptive lock engages; the
+         * bottom is capped at 0.88 so the ~90%+ UI bar stays out. */
+        private const val SEARCH_TOP_F = 0.60f
+        private const val SEARCH_BOTTOM_F = 0.88f
+        /** v1.0.43 — a line that stays byte-identical across this
+         * many consecutive polls (~6.4 s at 800 ms) is static UI,
+         * not dialogue: a spoken subtitle line lasts ~2-4 s, UI
+         * text stands still for tens of seconds. The line is
+         * dropped from emission (it was already spoken once, on
+         * first sight). The counter resets the moment the line
+         * disappears, so a subtitle that legitimately repeats in
+         * a later scene is NOT blocked — it is treated as new. */
+        private const val STATIC_POLLS = 8
+        /** v1.0.43 — polls spent in the SEARCH phase before falling
+         * back to the narrow band when no subtitle line has been
+         * found to lock onto. */
+        private const val LOCK_BOOTSTRAP_POLLS = 8
+        /** v1.0.43 — consecutive polls with zero emitted lines
+         * while LOCKED before the lock is released (a real
+         * subtitle gap / scene change). */
+        private const val UNLOCK_EMPTY_POLLS = 8
+        /** v1.0.43 — consecutive silent polls in the NARROW phase
+         * before re-opening the SEARCH band (the subtitle slot
+         * may have moved while there was nothing to read). */
+        private const val NARROW_IDLE_POLLS = 20
+        /** v1.0.43 — adaptive lock: margin added above/below the
+         * locked line, as a fraction of the line's own height
+         * (each side); the locked band is never shorter than
+         * LOCK_MIN_BAND_F of the video height and never leaves
+         * [LOCK_EDGE_MIN_F, LOCK_EDGE_MAX_F]. */
+        private const val LOCK_MARGIN_F = 0.15f
+        private const val LOCK_MIN_BAND_F = 0.06f
+        private const val LOCK_EDGE_MIN_F = 0.30f
+        private const val LOCK_EDGE_MAX_F = 0.95f
+        /** v1.0.43 — two lines whose vertical centres are within
+         * this far (fractions of the video height) are the same
+         * subtitle slot; a text change at the same slot is the
+         * signature of dialogue (vs. static UI). */
+        private const val LOCK_CENTER_TOL_F = 0.12f
+        /** v1.0.43 — a lock candidate must sit in the lower part
+         * of the video (its centre at or below this fraction). */
+        private const val LOCK_CANDIDATE_MIN_F = 0.40f
+        /** v1.0.43 — a line already emitted this recently is not
+         * emitted again (the subtitle stays on screen for
+         * seconds; the service would otherwise re-translate it).
+         * 5 polls x 800 ms = 4 s: a subtitle may legitimately
+         * repeat in a later scene, but never identically for 4 s
+         * straight without changing. */
+        private const val DEDUP_WINDOW_POLLS = 5
         /** Horizontal inset of the band (fractions of its width):
          * avoids edge UI / letterbox borders. */
         private const val BAND_SIDE_F = 0.03f
@@ -112,6 +194,12 @@ class OcrCapture(
          * delay at start is normal (a vsync), so the threshold
          * is far above that. */
         private const val STALL_MS = 10_000L
+        /** v1.0.43 — adaptive-lock phases (see [phase]). Only one
+         * companion object is allowed per class, so these live
+         * here with the other constants. */
+        private const val PHASE_SEARCH = 0
+        private const val PHASE_NARROW = 1
+        private const val PHASE_LOCKED = 2
     }
 
     private var thread: HandlerThread? = null
@@ -145,6 +233,87 @@ class OcrCapture(
     private var framesSeen = 0
     private var stallReported = false
 
+    /** v1.0.43 — per-line subtitle tracking (all touched only on
+     * the OCR thread, except [updateRect] which posts the lock
+     * reset to it — see below). */
+    private data class OcrLine(val text: String, val topF: Float, val bottomF: Float) {
+        val centerF: Float get() = (topF + bottomF) / 2f
+    }
+    private data class CropResult(val bitmap: Bitmap, val bandTopF: Float, val bandBottomF: Float)
+    /** Poll counter (one per successful OCR result). */
+    private var pollIndex = 0
+    /** Adaptive-lock phase machine: SEARCH (wide band, looking for
+     * the subtitle slot) -> LOCKED (crop = the locked slot) or
+     * NARROW (fixed 70%..85% band when no slot was found). */
+    private var phase = PHASE_SEARCH
+    private var phasePolls = 0
+    /** Consecutive polls with zero emitted lines (unlock timer). */
+    private var emptyPolls = 0
+    /** Consecutive silent polls while NARROW (re-search timer). */
+    private var narrowIdlePolls = 0
+    /** Locked subtitle slot (fractions of the video height). */
+    private var lockTopF = 0f
+    private var lockBottomF = 0f
+    /** Candidate CJK lines of the previous poll (for the lock
+     * evidence: a text change at the same slot = dialogue). */
+    private var prevCandidates: List<OcrLine> = emptyList()
+    /** text -> consecutive polls it has been present (static-UI
+     * detection). An entry is removed the moment its line is
+     * absent from a poll, so a repeated subtitle is never
+     * blocked by an earlier sighting. ConcurrentHashMap: close()
+     * (service thread) may clear these while a Task completion
+     * is still running on the OCR thread — a plain HashMap
+     * would throw ConcurrentModificationException. */
+    private val lineTracks = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    /** text -> poll index it was last emitted (dedup window). */
+    private val emittedLinePolls = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    /** v1.0.43 — the <video> element moved / changed size (scroll,
+     * fullscreen, episode change): replace the OCR frame and drop
+     * the adaptive lock — the locked subtitle slot belongs to the
+     * old frame. The lock reset is posted to the OCR thread so it
+     * cannot race the next crop; the rect itself is volatile, so
+     * the next crop already uses it. Safe to call any time (also
+     * before start(): then the reset runs directly). */
+    fun updateRect(rect: FloatArray) {
+        if (rect.size != 4 || rect[2] <= rect[0] || rect[3] <= rect[1]) return
+        webRectF = rect
+        val h = handler
+        if (h != null) {
+            try {
+                h.post { resetLockState() }
+            } catch (_: Exception) {
+                resetLockState()
+            }
+        } else {
+            resetLockState()
+        }
+        Log.i(TAG, "ocr rect updated (video): ${rect.joinToString(",")}")
+    }
+
+    /** Drop the adaptive lock + restart the search (the frame
+     * moved, or the slot went quiet). Line tracks / dedup are
+     * kept: a rect change does not change which TEXT is a
+     * subtitle vs UI. Runs on the OCR thread. */
+    private fun resetLockState() {
+        phase = PHASE_SEARCH
+        phasePolls = 0
+        emptyPolls = 0
+        narrowIdlePolls = 0
+        lockTopF = 0f
+        lockBottomF = 0f
+        prevCandidates = emptyList()
+    }
+
+    /** Reset all per-line / lock state (session start / close). */
+    private fun resetOcrState() {
+        resetLockState()
+        pollIndex = 0
+        lineTracks.clear()
+        emittedLinePolls.clear()
+        lastEmittedText = null
+    }
+
     private val pollRunnable = object : Runnable {
         override fun run() {
             if (closed) return
@@ -166,6 +335,7 @@ class OcrCapture(
         ocrFailures = 0
         ocrRecognizerRecreated = false
         pendingBitmaps = null
+        resetOcrState()
         try {
             thread = HandlerThread("DubLive-OCR").apply { start() }
             handler = Handler(thread!!.looper)
@@ -234,8 +404,8 @@ class OcrCapture(
         } finally {
             try { image.close() } catch (_: Exception) { }
         } ?: return
-        val crop = cropSubtitleBand(bitmap, imgW, imgH)
-        if (crop == null) {
+        val cropped = cropSubtitleBand(bitmap, imgW, imgH)
+        if (cropped == null) {
             try { bitmap.recycle() } catch (_: Exception) { }
             return
         }
@@ -244,7 +414,10 @@ class OcrCapture(
         // callback, NOT here. Recycling them in this method's
         // finally (as v1.0.39-41 did) freed the pixels before ML
         // Kit's async pipeline read them, so every detection failed.
-        runOcr(crop, bitmap)
+        // v1.0.43 — the band fractions travel with the crop so the
+        // ML Kit line boxes can be mapped back to video-height
+        // fractions (adaptive lock).
+        runOcr(cropped.bitmap, bitmap, cropped.bandTopF, cropped.bandBottomF)
     }
 
     /** Convert an RGBA_8888 Image to a Bitmap (handles row stride
@@ -267,6 +440,18 @@ class OcrCapture(
         }
     }
 
+    /** The band (top, bottom) to crop this poll, as fractions of
+     * the video height — depends on the adaptive-lock phase:
+     * SEARCH = wide bootstrap band, LOCKED = the locked subtitle
+     * slot, NARROW = the fixed 70%..85% band. */
+    private fun currentBand(): Pair<Float, Float> {
+        return when (phase) {
+            PHASE_LOCKED -> lockTopF to lockBottomF
+            PHASE_SEARCH -> SEARCH_TOP_F to SEARCH_BOTTOM_F
+            else -> BAND_TOP_F to BAND_BOTTOM_F
+        }
+    }
+
     /** Crop the subtitle band out of a full-screen bitmap.
      * [trueW]/[trueH] are the real frame size: the bitmap from
      * [imageToBitmap] is WIDER than the frame (it keeps the Image
@@ -276,13 +461,20 @@ class OcrCapture(
      * with any row padding the crop was shifted right / too wide
      * and could include padding garbage. The band is now computed
      * against the true frame size; the crop rectangle always stays
-     * inside the true image area. Returns null when the band is
+     * inside the true image area. v1.0.43: the band comes from
+     * [currentBand] (search / locked / narrow) and the rect is the
+     * <video> element's rect when TapJs has reported it (see
+     * [updateRect]); the returned [CropResult] also carries the
+     * band fractions so ML Kit line boxes can be mapped back to
+     * video-height fractions. Returns null when the band is
      * degenerate. */
-    private fun cropSubtitleBand(bitmap: Bitmap, trueW: Int, trueH: Int): Bitmap? {
+    private fun cropSubtitleBand(bitmap: Bitmap, trueW: Int, trueH: Int): CropResult? {
         val capW = trueW
         val capH = trueH
-        // WebView rect in capture pixels (fractions of the screen,
-        // scaled by the capture size). Fall back to the full screen.
+        // Video rect in capture pixels (fractions of the screen,
+        // scaled by the capture size). Fall back to the full screen
+        // (the WebView rect, or the whole screen when nothing was
+        // supplied) until TapJs reports the <video> rect.
         val r = webRectF
         val (leftF, topF, rightF, bottomF) = if (r != null && r.size == 4 &&
             r[2] > r[0] && r[3] > r[1]
@@ -297,16 +489,17 @@ class OcrCapture(
         val viewB = (bottomF * capH).toInt()
         val viewW = (viewR - viewL).coerceAtLeast(1)
         val viewH = (viewB - viewT).coerceAtLeast(1)
+        val (bandTopF, bandBottomF) = currentBand()
         val side = (viewW * BAND_SIDE_F).toInt()
         val x = (viewL + side).coerceIn(0, capW - 1)
-        val y = (viewT + (viewH * BAND_TOP_F).toInt()).coerceIn(0, capH - 1)
+        val y = (viewT + (viewH * bandTopF).toInt()).coerceIn(0, capH - 1)
         val w = (viewW - side * 2).coerceAtLeast(1)
-        val h = (viewH * (BAND_BOTTOM_F - BAND_TOP_F)).toInt().coerceAtLeast(1)
+        val h = (viewH * (bandBottomF - bandTopF)).toInt().coerceAtLeast(1)
         val cw = minOf(w, capW - x)
         val ch = minOf(h, capH - y)
         if (cw < 20 || ch < 10) return null
         return try {
-            Bitmap.createBitmap(bitmap, x, y, cw, ch)
+            CropResult(Bitmap.createBitmap(bitmap, x, y, cw, ch), bandTopF, bandBottomF)
         } catch (e: Exception) {
             Log.w(TAG, "crop failed", e)
             null
@@ -327,8 +520,11 @@ class OcrCapture(
      * recognizer". The bitmaps now stay alive until the Task
      * completes; the completion callback recycles them in its own
      * `finally`, so they are freed on success, on failure, and
-     * even if the result handler throws. */
-    private fun runOcr(crop: Bitmap, bitmap: Bitmap) {
+     * even if the result handler throws.
+     * v1.0.43 — [bandTopF]/[bandBottomF] travel with the crop so
+     * the ML Kit line boxes can be mapped to video-height
+     * fractions (adaptive lock). */
+    private fun runOcr(crop: Bitmap, bitmap: Bitmap, bandTopF: Float, bandBottomF: Float) {
         val rec = recognizer
         if (rec == null) {
             recyclePair(crop, bitmap)
@@ -346,8 +542,13 @@ class OcrCapture(
                     ocrFailures = 0
                     if (!closed) {
                         try {
-                            val text = task.result?.text
-                            if (text != null) handleOcrResult(text)
+                            // v1.0.43 — structured lines (with boxes)
+                            // instead of one flat string, so each line
+                            // can be filtered / tracked / locked on its
+                            // own (a Latin overlay line no longer
+                            // poisons a block that also holds Chinese).
+                            val lines = extractLines(task.result, crop, bandTopF, bandBottomF)
+                            if (lines.isEmpty()) handleOcrEmpty() else handleOcrLines(lines)
                         } catch (e: Exception) {
                             Log.w(TAG, "ocr result failed", e)
                         }
@@ -443,30 +644,244 @@ class OcrCapture(
         return if (parts.isEmpty()) (e?.toString() ?: "không rõ lý do") else parts.joinToString(" ← ")
     }
 
-    /** Clean + dedup an OCR result; report it only when it is a new
-     * Chinese subtitle line. */
-    private fun handleOcrResult(raw: String) {
-        // ML Kit returns blocks in detection order, not reading
-        // order — but we asked for one cropped band, so the text
-        // is already one subtitle; just normalise whitespace.
-        val text = raw.replace(Regex("\\s+"), " ").trim()
-        if (text.length < 2) return
-        // Drop pure numbers / timestamps / punctuation (e.g. a
-        // "00:12" counter caught in the band): a real subtitle
-        // always has letters.
-        if (!text.any { it.isLetter() }) return
-        // Drop text with no CJK character at all: that is the app's
-        // own Vietnamese subtitle overlay or other Latin UI text in
-        // the crop — translating it would echo the dub back into
-        // itself (see class doc).
-        if (!text.any { isCjk(it) }) return
-        if (text == lastEmittedText) return
-        lastEmittedText = text
-        Log.i(TAG, "ocr text: $text")
+    /** v1.0.43 — pull the ML Kit result apart into lines with
+     * their vertical position (fractions of the video height).
+     * ML Kit returns blocks in detection order, not reading order,
+     * so the lines are sorted top-to-bottom. A line box is in
+     * crop-bitmap pixels; it is mapped through the band fractions
+     * (the crop covers bandTopF..bandBottomF of the video). A line
+     * without a box (or an empty block list) falls back to the
+     * whole band. */
+    private fun extractLines(
+        result: com.google.mlkit.vision.text.Text?,
+        crop: Bitmap,
+        bandTopF: Float,
+        bandBottomF: Float
+    ): List<OcrLine> {
+        val out = ArrayList<OcrLine>()
+        val bandH = (bandBottomF - bandTopF).coerceAtLeast(0.01f)
+        val cropH = crop.height.coerceAtLeast(1).toFloat()
+        fun mapBox(top: Int?, bottom: Int?): Pair<Float, Float> {
+            if (top == null || bottom == null || bottom <= top) {
+                return bandTopF to bandBottomF
+            }
+            val t = bandTopF + (top / cropH) * bandH
+            val b = bandTopF + (bottom / cropH) * bandH
+            return t.coerceIn(0f, 1f) to b.coerceIn(0f, 1f)
+        }
+        val blocks = result?.textBlocks
+        if (blocks.isNullOrEmpty()) {
+            val flat = result?.text
+            if (!flat.isNullOrBlank()) {
+                flat.split('\n').forEach { raw ->
+                    val t = raw.replace(Regex("\\s+"), " ").trim()
+                    if (t.isNotEmpty()) out.add(OcrLine(t, bandTopF, bandBottomF))
+                }
+            }
+        } else {
+            for (block in blocks) {
+                for (line in block.lines) {
+                    val t = (line.text ?: "").replace(Regex("\\s+"), " ").trim()
+                    if (t.isEmpty()) continue
+                    val box = line.boundingBox
+                    val (lt, lb) = mapBox(box?.top, box?.bottom)
+                    out.add(OcrLine(t, lt, lb))
+                }
+            }
+        }
+        out.sortBy { it.topF }
+        return out
+    }
+
+    /** v1.0.43 — clean + dedup + filter ONE poll's OCR lines and
+     * emit the surviving subtitle lines, one [onText] call each
+     * (top-to-bottom). Three filters run per LINE (the old code
+     * filtered the whole block, so one Latin overlay line poisoned
+     * a block that also held real Chinese — the user's 21:10
+     * screenshot: "OCR: 本剧选集rgn bo phim ngắn tuyển tập"):
+     *  1. Latin filter: a line with no CJK character is the app's
+     *     own Vietnamese overlay / Latin UI text — dropped, even
+     *     when it shares the crop with Chinese lines.
+     *  2. Static-UI filter: a line byte-identical across
+     *     STATIC_POLLS consecutive polls is player UI, not
+     *     dialogue — dropped (its counter resets the moment it
+     *     disappears, so a repeated subtitle is never blocked).
+     *  3. Dedup window: a line emitted within the last
+     *     DEDUP_WINDOW_POLLS polls is not re-emitted.
+     * After filtering, the surviving lines feed the adaptive lock
+     * (a text change at the same vertical slot = dialogue) and
+     * the phase machine (unlock / narrow fallback). Runs on the
+     * OCR thread; never throws (a bug here must not kill the
+     * poll loop). */
+    private fun handleOcrLines(lines: List<OcrLine>) {
+        pollIndex++
+        phasePolls++
         try {
-            onText(text)
+            // 1. Normalise, drop junk, drop Latin lines; update
+            // the static tracker for the surviving CJK lines.
+            val seenNow = HashSet<String>()
+            val cjkLines = ArrayList<OcrLine>()
+            for (line in lines) {
+                val t = line.text
+                if (t.length < 2) continue
+                if (!t.any { it.isLetter() }) continue
+                if (!t.any { isCjk(it) }) continue  // Latin filter
+                seenNow.add(t)
+                val n = (lineTracks[t] ?: 0) + 1
+                lineTracks[t] = n
+                if (n >= STATIC_POLLS) continue  // static UI
+                cjkLines.add(OcrLine(t, line.topF, line.bottomF))
+            }
+            // Lines absent from this poll stop being tracked (their
+            // static counter restarts if they reappear later).
+            val tit = lineTracks.keys.iterator()
+            while (tit.hasNext()) {
+                if (!seenNow.contains(tit.next())) tit.remove()
+            }
+            // Prune stale dedup entries (bound the map).
+            val dit = emittedLinePolls.entries.iterator()
+            while (dit.hasNext()) {
+                if (pollIndex - dit.next().value > 10) dit.remove()
+            }
+            // 2. Dedup + emit, top-to-bottom.
+            val emitted = ArrayList<OcrLine>()
+            for (line in cjkLines) {
+                val lastAt = emittedLinePolls[line.text]
+                if (lastAt != null && pollIndex - lastAt <= DEDUP_WINDOW_POLLS) continue
+                emittedLinePolls[line.text] = pollIndex
+                lastEmittedText = line.text
+                emitted.add(line)
+                Log.i(TAG, "ocr text: ${line.text}")
+                try {
+                    onText(line.text)
+                } catch (e: Exception) {
+                    Log.w(TAG, "ocr onText failed", e)
+                }
+            }
+            // 3. Adaptive lock evidence + phase machine.
+            advanceLock(cjkLines, emitted)
         } catch (e: Exception) {
-            Log.w(TAG, "ocr onText failed", e)
+            Log.w(TAG, "ocr handle lines failed", e)
+        }
+    }
+
+    /** A poll whose recognizer result held no lines at all. Counts
+     * as an empty poll for the unlock / narrow timers, and clears
+     * the static tracker (nothing was present). */
+    private fun handleOcrEmpty() {
+        pollIndex++
+        phasePolls++
+        try {
+            lineTracks.clear()
+            prevCandidates = emptyList()
+            advancePhase(emittedAny = false)
+        } catch (e: Exception) {
+            Log.w(TAG, "ocr handle empty failed", e)
+        }
+    }
+
+    /** v1.0.43 — adaptive-lock evidence + phase machine.
+     * [cjkLines] are this poll's CJK lines (post-Latin,
+     * post-static filters); [emitted] the lines actually sent
+     * for translation. Lock evidence: a line whose text CHANGED
+     * at (nearly) the same vertical slot as a line from the
+     * previous poll — that is a subtitle line being replaced by
+     * the next line of dialogue, not UI (UI never changes). On
+     * lock, the crop narrows to the two lines' union ± margin. */
+    private fun advanceLock(cjkLines: List<OcrLine>, emitted: List<OcrLine>) {
+        // Candidates for the lock: CJK lines in the lower part of
+        // the video (a subtitle never sits at the top).
+        val candidates = cjkLines.filter { it.centerF >= LOCK_CANDIDATE_MIN_F }
+        if (phase == PHASE_LOCKED) {
+            // The subtitle slot moved if a line now touches the
+            // locked band's edge (clipped by it): release the lock
+            // and re-search instead of reading a cut-off line.
+            val clipped = candidates.any { line ->
+                line.topF <= lockTopF + 0.01f || line.bottomF >= lockBottomF - 0.01f
+            }
+            if (clipped) {
+                Log.i(TAG, "ocr lock released: line touches band edge (slot moved)")
+                resetLockState()
+                prevCandidates = candidates
+                advancePhase(emitted.isNotEmpty())
+                return
+            }
+        } else {
+            var lockTo: Pair<Float, Float>? = null
+            outer@ for (cur in candidates) {
+                for (prev in prevCandidates) {
+                    if (prev.text != cur.text &&
+                        kotlin.math.abs(prev.centerF - cur.centerF) <= LOCK_CENTER_TOL_F
+                    ) {
+                        // The slot changed text: dialogue. Lock to
+                        // the union of the two lines (± margin); if
+                        // the union is implausibly tall, the newest
+                        // line alone is the live subtitle slot.
+                        var top = minOf(prev.topF, cur.topF)
+                        var bottom = maxOf(prev.bottomF, cur.bottomF)
+                        if (bottom - top > 0.20f) {
+                            top = cur.topF
+                            bottom = cur.bottomF
+                        }
+                        val lineH = (bottom - top).coerceAtLeast(0.01f)
+                        val margin = maxOf(LOCK_MARGIN_F * lineH, 0.015f)
+                        top = (top - margin).coerceIn(LOCK_EDGE_MIN_F, LOCK_EDGE_MAX_F)
+                        bottom = (bottom + margin).coerceIn(LOCK_EDGE_MIN_F, LOCK_EDGE_MAX_F)
+                        if (bottom - top < LOCK_MIN_BAND_F) {
+                            val mid = (top + bottom) / 2f
+                            top = (mid - LOCK_MIN_BAND_F / 2f).coerceIn(LOCK_EDGE_MIN_F, LOCK_EDGE_MAX_F)
+                            bottom = (mid + LOCK_MIN_BAND_F / 2f).coerceIn(LOCK_EDGE_MIN_F, LOCK_EDGE_MAX_F)
+                        }
+                        lockTo = top to bottom
+                        break@outer
+                    }
+                }
+            }
+            if (lockTo != null) {
+                lockTopF = lockTo.first
+                lockBottomF = lockTo.second
+                phase = PHASE_LOCKED
+                phasePolls = 0
+                emptyPolls = 0
+                Log.i(TAG, "ocr lock engaged: band $lockTopF..$lockBottomF")
+            }
+        }
+        prevCandidates = candidates
+        advancePhase(emitted.isNotEmpty())
+    }
+
+    /** Phase timers. [emittedAny] = this poll sent at least one line
+     * for translation. */
+    private fun advancePhase(emittedAny: Boolean) {
+        if (emittedAny) {
+            emptyPolls = 0
+            narrowIdlePolls = 0
+        } else {
+            emptyPolls++
+            if (phase == PHASE_NARROW) narrowIdlePolls++
+        }
+        when (phase) {
+            PHASE_LOCKED -> {
+                if (emptyPolls >= UNLOCK_EMPTY_POLLS) {
+                    Log.i(TAG, "ocr lock released: no subtitle for $UNLOCK_EMPTY_POLLS polls")
+                    resetLockState()
+                }
+            }
+            PHASE_SEARCH -> {
+                if (phasePolls >= LOCK_BOOTSTRAP_POLLS) {
+                    phase = PHASE_NARROW
+                    phasePolls = 0
+                }
+            }
+            PHASE_NARROW -> {
+                if (narrowIdlePolls >= NARROW_IDLE_POLLS) {
+                    // Silent for a while: the subtitle slot may have
+                    // moved — re-open the search band.
+                    phase = PHASE_SEARCH
+                    phasePolls = 0
+                    narrowIdlePolls = 0
+                }
+            }
         }
     }
 
@@ -489,6 +904,7 @@ class OcrCapture(
         imageReader = null
         try { recognizer?.close() } catch (_: Exception) { }
         recognizer = null
+        resetOcrState()
         // v1.0.42 — a Task may still be in flight (its completion
         // callback may never run once the thread is quit): free its
         // bitmaps here too. recycle() is idempotent, so a race with

@@ -317,6 +317,41 @@ class MainActivity : AppCompatActivity() {
             Log.i(TAG, "tap status: $status")
         }
 
+        /** v1.0.43 — the <video> element's rect from TapJs
+         * (viewport fractions, 0..1). Converted to screen
+         * fractions (the OCR frame) via the WebView's on-screen
+         * rect and forwarded to the service, which swaps the OCR
+         * crop from the WebView rect to the video rect. Throttled:
+         * only forwarded when it moved by >= 1% in any component
+         * (the JS already throttles to 1%; this is the second gate
+         * for float noise). Runs on the WebView thread, so the
+         * conversion (getLocationOnScreen) hops to the UI thread. */
+        @JavascriptInterface
+        fun onVideoRect(left: Double, top: Double, right: Double, bottom: Double) {
+            try {
+                runOnUiThread {
+                    val screenRect = videoRectScreenFractions(
+                        left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat()
+                    ) ?: return@runOnUiThread
+                    val prev = lastVideoRectSent
+                    if (prev != null && (0..3).all { i ->
+                            kotlin.math.abs(prev[i] - screenRect[i]) < 0.01f
+                        }
+                    ) return@runOnUiThread
+                    lastVideoRectSent = screenRect
+                    try {
+                        val intent = Intent(this@MainActivity, DubbingService::class.java).apply {
+                            action = DubbingService.ACTION_VIDEO_RECT
+                            putExtra(DubbingService.EXTRA_VIDEO_RECT, screenRect)
+                        }
+                        startService(intent)
+                    } catch (_: Exception) {
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+
         /** v1.0.38 — subtitle mode (SubtitleJs): one new cue from
          * the video's textTracks. Forwarded to the service, which
          * merges, translates and speaks it. */
@@ -1105,6 +1140,9 @@ class MainActivity : AppCompatActivity() {
         tapMode = true
         tapActive = false
         pendingTapStart = true
+        // v1.0.43 — a new session re-reports the <video> rect even
+        // if it is identical to the last session's.
+        lastVideoRectSent = null
         lastAudioRouteLabel = ""
         currentAudioMode = DubbingService.AUDIO_MODE_MEDIA
         // v1.0.38 — arm the in-page subtitle reader when subtitle
@@ -1127,6 +1165,38 @@ class MainActivity : AppCompatActivity() {
         // the picture and the delayed original audio wait the right
         // amount from the first second.
         applyBaseDelayToWebView()
+    }
+
+    /** v1.0.43 — the last <video> rect forwarded to the service
+     * (screen fractions). Reset on every tap-session start so a
+     * new session re-reports even an unchanged rect. */
+    private var lastVideoRectSent: FloatArray? = null
+
+    /** v1.0.43 — convert a rect in WebView-viewport fractions
+     * (0..1, from TapJs getBoundingClientRect / innerWidth) to
+     * screen fractions, using the WebView's on-screen rect (same
+     * math as [webViewRectFractions]). Returns null when the
+     * WebView is not laid out yet. */
+    private fun videoRectScreenFractions(l: Float, t: Float, r: Float, b: Float): FloatArray? {
+        val dm = resources.displayMetrics
+        val sw = dm.widthPixels.toFloat()
+        val sh = dm.heightPixels.toFloat()
+        if (sw <= 0f || sh <= 0f) return null
+        return try {
+            val loc = IntArray(2)
+            webView.getLocationOnScreen(loc)
+            val w = webView.width.toFloat()
+            val h = webView.height.toFloat()
+            if (w <= 0f || h <= 0f) return null
+            floatArrayOf(
+                ((loc[0] + l * w) / sw).coerceIn(0f, 1f),
+                ((loc[1] + t * h) / sh).coerceIn(0f, 1f),
+                ((loc[0] + r * w) / sw).coerceIn(0f, 1f),
+                ((loc[1] + b * h) / sh).coerceIn(0f, 1f)
+            )
+        } catch (_: Exception) {
+            null
+        }
     }
 
     /** v1.0.39 — the WebView rect as fractions of the screen

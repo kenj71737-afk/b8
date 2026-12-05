@@ -16,6 +16,7 @@ import android.graphics.RectF
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -109,6 +110,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var regionCancelButton: Button
     /** v1.0.44 — true while the region picker is open. */
     private var selectingRegion = false
+    /** v1.0.45 — this pick session auto-entered app fullscreen
+     * ("Chọn vùng phụ đề" grows the video first, so the frame is
+     * drawn on the BIG subtitle): cancelling the pick leaves
+     * fullscreen again, saving keeps it (the region is only exact
+     * in the mode it was picked in). */
+    private var regionSelectAutoFullscreen = false
+    /** v1.0.45 — the auto-entered fullscreen layout has not settled
+     * yet; the picker is shown once it has (see runAfterNextLayout). */
+    private var regionSelectPendingFs = false
     /** v1.0.6 — true while the app's own fullscreen ("Phóng to") is on:
      * only the WebView + subtitle + HUD + fullscreen bar stay visible,
      * the delay canvas keeps running inside the WebView, so picture and
@@ -709,6 +719,10 @@ class MainActivity : AppCompatActivity() {
         subtitleToggleButton = findViewById(R.id.subtitleToggleButton)
         expandButton = findViewById(R.id.expandButton)
         collapseButton = findViewById(R.id.collapseButton)
+        // v1.0.45 — pick the subtitle region while already in the
+        // app's fullscreen (the "Chọn vùng phụ đề" row is hidden
+        // there, so this button in the fullscreen bar is the way in).
+        findViewById<Button>(R.id.fsRegionButton).setOnClickListener { enterRegionSelect() }
         fsDelayToggleButton = findViewById(R.id.fsDelayToggleButton)
         fullscreenBar = findViewById(R.id.fullscreenBar)
         urlRow = findViewById(R.id.urlRow)
@@ -1049,10 +1063,14 @@ class MainActivity : AppCompatActivity() {
      */
     private fun enterAppFullscreen() {
         if (appFullscreen || customView != null) return
-        // v1.0.44 — the picker cannot stay open under fullscreen
-        // (its Done/Cancel bar and button row are hidden there):
-        // drop the selection, keep the previously saved region.
-        if (selectingRegion) exitRegionSelect(save = false)
+        // v1.0.45 — the picker STAYS open across fullscreen now: its
+        // frame is re-derived from screen fractions after the new
+        // layout (preserveRegionFrameAcrossLayout). v1.0.44 closed
+        // it here (cancel, region lost) because the Done/Cancel bar
+        // was thought hidden — it is not: it is a child of
+        // videoFrame, which fills the screen in fullscreen, so it
+        // stays visible and usable.
+        if (selectingRegion) preserveRegionFrameAcrossLayout()
         appFullscreen = true
         urlRow.visibility = View.GONE
         dubRow.visibility = View.GONE
@@ -1064,12 +1082,28 @@ class MainActivity : AppCompatActivity() {
         fullscreenBar.visibility = View.VISIBLE
         try { supportActionBar?.hide() } catch (_: Exception) { }
         applyImmersiveFlags()
+        // v1.0.45 — a region picked in the small window sits at a
+        // different screen spot in fullscreen (the subtitle moves
+        // with the video), so it may miss — warn, unless this entry
+        // is the auto-enter for a fresh pick (the user is about to
+        // re-pick) or a pick is already open.
+        if (!regionSelectAutoFullscreen && !selectingRegion &&
+            Prefs.ocrManualRectUse(this) && !Prefs.ocrManualRectFullscreen(this)
+        ) {
+            Toast.makeText(this, R.string.ocr_region_fs_enter_hint, Toast.LENGTH_LONG).show()
+        }
     }
 
     /** v1.0.6 — leave the app's fullscreen: chrome comes back, the
      * video delay is untouched (it kept running the whole time). */
     private fun exitAppFullscreen() {
         if (!appFullscreen) return
+        // v1.0.45 — keep the picker open across the change (frame
+        // re-derived after the layout); the auto-enter flag dies
+        // with the fullscreen it entered for.
+        if (selectingRegion) preserveRegionFrameAcrossLayout()
+        regionSelectAutoFullscreen = false
+        regionSelectPendingFs = false
         appFullscreen = false
         urlRow.visibility = View.VISIBLE
         dubRow.visibility = View.VISIBLE
@@ -1081,6 +1115,13 @@ class MainActivity : AppCompatActivity() {
         fullscreenBar.visibility = View.GONE
         try { supportActionBar?.show() } catch (_: Exception) { }
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+        // v1.0.45 — a region picked in fullscreen sits at a different
+        // screen spot in the small window (the subtitle moves with
+        // the video), so it may miss — warn once, so the user knows
+        // to re-pick instead of wondering why subtitles stopped.
+        if (Prefs.ocrManualRectUse(this) && Prefs.ocrManualRectFullscreen(this)) {
+            Toast.makeText(this, R.string.ocr_region_fs_exit_hint, Toast.LENGTH_LONG).show()
+        }
     }
 
     /**
@@ -1102,8 +1143,63 @@ class MainActivity : AppCompatActivity() {
      * (the user is adjusting it), else the current automatic band
      * (70..85% of the <video> rect when known, else of the
      * WebView) so the frame already sits near the subtitle line.
+     *
+     * v1.0.45 — pick in FULLSCREEN. In the normal layout the video
+     * is a small strip at the bottom (the subtitle line is ~30 px
+     * tall), so the frame can never be drawn precisely there — the
+     * user thought it wrapped the line and it did not (22:29).
+     * Tapping "Chọn vùng phụ đề" now enters the app's fullscreen
+     * FIRST (the video + subtitle grow to fill the screen) and
+     * shows the picker over the big picture; the button in the
+     * fullscreen bar does the same when already fullscreen. A site
+     * fullscreen (the web page's own button) is left first — its
+     * custom view sits on decorView above this layout, so the
+     * picker would be hidden behind it.
      */
     private fun enterRegionSelect() {
+        if (selectingRegion || regionSelectPendingFs) return
+        // A site fullscreen puts its custom view on decorView above
+        // this layout — leave it first and use the app's fullscreen
+        // instead (the delay canvas keeps running there, unlike
+        // site fullscreen).
+        if (customView != null) {
+            try { customViewCallback?.onCustomViewHidden() } catch (_: Exception) { }
+        }
+        if (!appFullscreen) {
+            regionSelectAutoFullscreen = true
+            regionSelectPendingFs = true
+            // The initial frame must be computed against the
+            // FULLSCREEN layout; the video rect from the small
+            // layout is stale the moment the page reflows, so drop
+            // it — the picker starts from the fullscreen frame's
+            // own 70..85% band instead (TapJs re-reports the fresh
+            // video rect right after).
+            lastVideoRectSent = null
+            enterAppFullscreen()
+            // The layout has not settled yet (videoFrame still has
+            // its old size): show the picker after the next layout
+            // pass, or the frame is measured against the small frame.
+            runAfterNextLayout {
+                if (!regionSelectPendingFs || !appFullscreen || selectingRegion) {
+                    regionSelectPendingFs = false
+                    if (!appFullscreen) regionSelectAutoFullscreen = false
+                    return@runAfterNextLayout
+                }
+                regionSelectPendingFs = false
+                enterRegionSelectInner()
+            }
+            return
+        }
+        regionSelectAutoFullscreen = false
+        enterRegionSelectInner()
+    }
+
+    /** The picker itself (see [enterRegionSelect]): hide the
+     * subtitle overlay (it would cover the line being framed),
+     * open the frame at the saved region / the automatic band,
+     * and show it. Runs only once the layout it measures has
+     * settled (fullscreen or not). */
+    private fun enterRegionSelectInner() {
         if (selectingRegion) return
         selectingRegion = true
         // The app's own Vietnamese overlay sits at the bottom of
@@ -1137,32 +1233,111 @@ class MainActivity : AppCompatActivity() {
         regionSelectBar.bringToFront()
     }
 
+    /** v1.0.45 — run [action] once, right after the next layout
+     * pass (videoFrame resized by a fullscreen change). A one-shot
+     * global-layout listener fires promptly; a 600 ms posted
+     * fallback covers the case where no layout happens at all
+     * (so the picker can never get stuck waiting). */
+    private fun runAfterNextLayout(action: () -> Unit) {
+        var done = false
+        val runOnce = {
+            if (!done) {
+                done = true
+                action()
+            }
+        }
+        try {
+            val vto = videoFrame.viewTreeObserver
+            if (vto.isAlive) {
+                val listener = object : ViewTreeObserver.OnGlobalLayoutListener {
+                    override fun onGlobalLayout() {
+                        try { videoFrame.viewTreeObserver.removeOnGlobalLayoutListener(this) } catch (_: Exception) { }
+                        runOnce()
+                    }
+                }
+                vto.addOnGlobalLayoutListener(listener)
+            }
+        } catch (_: Exception) { }
+        videoFrame.postDelayed({ runOnce() }, 600)
+    }
+
+    /** v1.0.45 — the picker stays open across a fullscreen change:
+     * the frame is in videoFrame-local pixels and videoFrame
+     * resizes, so capture it as screen fractions (old geometry)
+     * and re-apply it after the new layout settles. Without this
+     * the old pixel rect would be re-clamped onto the new size
+     * and land in the wrong place. */
+    private fun preserveRegionFrameAcrossLayout() {
+        if (!selectingRegion) return
+        val fractions = try {
+            regionSelectView.getRect()?.let { frameRectToScreenFractions(it) }
+        } catch (_: Exception) { null } ?: return
+        runAfterNextLayout {
+            if (!selectingRegion) return@runAfterNextLayout
+            try { regionSelectView.setRect(screenFractionsToFrameRect(fractions)) } catch (_: Exception) { }
+        }
+    }
+
     /** v1.0.44 — leave region selection. When [save] is true the
      * drawn frame is stored in Prefs (screen fractions) and pushed
      * to the live capture; when false the previous region is kept
-     * untouched. */
+     * untouched.
+     * v1.0.45 — saving also records whether the region was picked
+     * in fullscreen (Prefs) and says WHAT was saved (screen
+     * percentages), so the user can see the frame really landed
+     * where the subtitle is. Saving keeps fullscreen (the region
+     * is only exact in the mode it was picked in, and the user
+     * picked it big to watch it big); cancelling a pick that
+     * auto-entered fullscreen leaves fullscreen again. */
     private fun exitRegionSelect(save: Boolean) {
         if (!selectingRegion) return
         selectingRegion = false
         regionSelectView.visibility = View.GONE
         regionSelectBar.visibility = View.GONE
+        val wasAutoFs = regionSelectAutoFullscreen
+        regionSelectAutoFullscreen = false
+        regionSelectPendingFs = false
         if (save) {
             val rect = regionSelectView.getRect()
             val fractions = rect?.let { frameRectToScreenFractions(it) }
             if (fractions != null) {
                 Prefs.setOcrManualRect(this, fractions)
+                Prefs.setOcrManualRectFullscreen(this, appFullscreen)
                 sendManualRectToService(fractions)
-                Toast.makeText(this, R.string.ocr_region_saved, Toast.LENGTH_SHORT).show()
+                val xl = (fractions[0] * 100).toInt()
+                val xr = (fractions[2] * 100).toInt()
+                val yt = (fractions[1] * 100).toInt()
+                val yb = (fractions[3] * 100).toInt()
+                Toast.makeText(
+                    this,
+                    getString(R.string.ocr_region_saved_fs, xl, xr, yt, yb),
+                    Toast.LENGTH_SHORT
+                ).show()
             }
+        } else if (wasAutoFs && appFullscreen) {
+            // Cancelled a pick that auto-entered fullscreen: go back
+            // to where the user was (the region is unchanged).
+            exitAppFullscreen()
         }
         updateOcrRegionStatus()
     }
 
     /** v1.0.44 — push the hand-picked region to the running service
      * (or clear it: null). No-op when nothing is dubbing — the
-     * next session reads the saved region from Prefs at startDub. */
+     * next session reads the saved region from Prefs at startDub.
+     * v1.0.45 — the "nothing is dubbing" test used this activity's
+     * `dubbing` flag, which is lost when the activity is recreated
+     * (the receiver only clears it on STOPPED, never sets it on
+     * RUNNING) — so a pick after a recreation saved to Prefs but
+     * silently did nothing live. The service is the source of
+     * truth now (DubbingService.isRunning, set in its onCreate /
+     * onDestroy); the service itself still ignores the intent
+     * unless a session is capturing (onOcrManualRect guards on
+     * capturing + ocrMode). When the service is not alive at all
+     * the intent is not sent — the region is in Prefs for the
+     * next session, and no idle service is started for it. */
     private fun sendManualRectToService(rect: FloatArray?) {
-        if (!dubbing) return
+        if (!dubbing && !DubbingService.isRunning) return
         try {
             val intent = Intent(this, DubbingService::class.java).apply {
                 action = DubbingService.ACTION_OCR_MANUAL_RECT

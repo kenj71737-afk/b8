@@ -337,6 +337,18 @@
                 android:layout_height="wrap_content"
                 android:text="@string/collapse_app" />
 
+            <!-- v1.0.45 — pick the subtitle region while already in
+                 the app's fullscreen: the "Chọn vùng phụ đề" row is
+                 hidden there, so this button in the fullscreen bar
+                 is the way in (the video + subtitle are big here,
+                 which is the whole point of picking in fullscreen). -->
+            <Button
+                android:id="@+id/fsRegionButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="8dp"
+                android:text="@string/ocr_region_button" />
+
             <Button
                 android:id="@+id/fsDelayToggleButton"
                 android:layout_width="wrap_content"

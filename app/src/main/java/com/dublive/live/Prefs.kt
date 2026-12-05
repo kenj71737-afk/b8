@@ -265,6 +265,14 @@ object Prefs {
      * band + adaptive lock. True only when a region was saved AND
      * the user wants it (Settings checkbox). */
     const val KEY_OCR_MANUAL_USE = "ocr_manual_rect_use"
+    /** v1.0.45 — was the saved region picked while the app was in
+     * fullscreen ("Phóng to")? A region is screen fractions, so it
+     * is only exact in the mode it was picked in: in fullscreen
+     * the video (and its subtitle) fills the screen, in the small
+     * window it sits at the bottom. The flag lets MainActivity
+     * warn when the user switches mode with a region picked in
+     * the other one (instead of silently reading the wrong place). */
+    const val KEY_OCR_MANUAL_FS = "ocr_manual_rect_fs"
 
     /** The saved manual region (screen fractions), or null when
      * none was saved / the saved value is invalid. */
@@ -311,9 +319,21 @@ object Prefs {
         prefs(context).edit().putBoolean(KEY_OCR_MANUAL_USE, use).apply()
     }
 
+    /** v1.0.45 — was the saved region picked in fullscreen? Set by
+     * MainActivity on "Xong" (next to setOcrManualRect); false =
+     * picked in the small window. Only meaningful when a region
+     * is saved. */
+    fun ocrManualRectFullscreen(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_OCR_MANUAL_FS, false)
+
+    fun setOcrManualRectFullscreen(context: Context, fullscreen: Boolean) {
+        prefs(context).edit().putBoolean(KEY_OCR_MANUAL_FS, fullscreen).apply()
+    }
+
     /** Delete the saved region and turn manual mode off. */
     fun clearOcrManualRect(context: Context) {
         prefs(context).edit()
-            .remove(KEY_OCR_MANUAL_RECT).putBoolean(KEY_OCR_MANUAL_USE, false).apply()
+            .remove(KEY_OCR_MANUAL_RECT).putBoolean(KEY_OCR_MANUAL_USE, false)
+            .putBoolean(KEY_OCR_MANUAL_FS, false).apply()
     }
 }

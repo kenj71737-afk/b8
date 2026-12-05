@@ -103,6 +103,18 @@ import kotlin.math.roundToInt
 class DubbingService : Service() {
 
     companion object {
+        /** v1.0.45 — true while this service exists (set in
+         * onCreate, cleared in onDestroy). MainActivity reads it
+         * before sending a mid-session intent (e.g. a new manual
+         * subtitle region): its own `dubbing` flag is lost when
+         * the activity is recreated, and the receiver only clears
+         * it on STOPPED, never sets it on RUNNING — so a pick
+         * after a recreation silently did nothing live. The
+         * service itself still ignores the intent unless a
+         * session is capturing (onOcrManualRect guards on
+         * capturing + ocrMode). Same process, so a static is
+         * reliable. */
+        @Volatile var isRunning = false
         const val ACTION_START = "com.dublive.live.START"
         const val ACTION_START_MIC = "com.dublive.live.START_MIC"
         const val ACTION_STOP = "com.dublive.live.STOP"
@@ -4677,7 +4689,15 @@ class DubbingService : Service() {
         return buf.array()
     }
 
+    override fun onCreate() {
+        super.onCreate()
+        // v1.0.45 — see isRunning above.
+        isRunning = true
+    }
+
     override fun onDestroy() {
+        // v1.0.45 — see isRunning above.
+        isRunning = false
         try {
             if (capturing) stopDub()
         } catch (_: Exception) { }

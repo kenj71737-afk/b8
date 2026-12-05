@@ -251,6 +251,13 @@ class OcrCapture(
      * stopped. */
     private var ocrFailures = 0
     private var ocrRecognizerRecreated = false
+    /** v1.0.45 — log the manual crop's pixel rect once per set
+     * (see [cropSubtitleBand]): the frame the user sees and the
+     * crop OCR uses must be the same rectangle, and the only way
+     * to prove it on a phone is a log line with the real numbers.
+     * Reset in [setManualRect]; only the OCR thread writes it
+     * (setManualRect posts the reset there too — see below). */
+    @Volatile private var manualCropLogged = false
     /** v1.0.41 — stall tracking (see STALL_MS / onStalled):
      * framesSeen counts frames that actually arrived; the poll
      * reports once when none has arrived for a while. */
@@ -304,6 +311,9 @@ class OcrCapture(
     fun setManualRect(rect: FloatArray?) {
         if (rect != null && (rect.size != 4 || rect[2] <= rect[0] || rect[3] <= rect[1])) return
         manualRectF = rect
+        // v1.0.45 — a new crop deserves a fresh one-time crop log
+        // (the pixel rect proves the frame and the crop agree).
+        manualCropLogged = false
         val h = handler
         if (h != null) {
             try {
@@ -539,6 +549,14 @@ class OcrCapture(
             val cw = minOf(w, capW - x)
             val ch = minOf(h, capH - y)
             if (cw < 20 || ch < 10) return null
+            // v1.0.45 — one-time proof log: the crop OCR actually
+            // uses, in capture pixels (the frame the user drew is
+            // fractions; this is what those fractions become — if
+            // the frame and the crop disagree, this line shows it).
+            if (!manualCropLogged) {
+                manualCropLogged = true
+                Log.i(TAG, "ocr manual crop: ${cw}x${ch} @ ($x,$y) of ${capW}x${capH} (fractions ${m.joinToString(",")})")
+            }
             val r = webRectF
             val (bandTopF, bandBottomF) =
                 if (r != null && r.size == 4 && r[3] > r[1]) {

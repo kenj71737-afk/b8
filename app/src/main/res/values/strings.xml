@@ -33,6 +33,9 @@
     <string name="ocr_region_done">Xong</string>
     <string name="ocr_region_cancel">Hủy</string>
     <string name="ocr_region_saved">Đã lưu vùng phụ đề tay chọn — OCR chỉ đọc trong khung đó</string>
+    <string name="ocr_region_saved_fs">Đã lưu vùng phụ đề (x %1$d–%2$d%%, y %3$d–%4$d%% màn hình) — OCR chỉ đọc trong khung đó</string>
+    <string name="ocr_region_fs_enter_hint">Vùng phụ đề tay chọn được chọn lúc xem thường — có thể lệch khi phóng to. Bấm “Chọn vùng phụ đề” để khoanh lại cho đúng.</string>
+    <string name="ocr_region_fs_exit_hint">Đã thoát phóng to — vùng phụ đề tay chọn được chọn lúc phóng to, có thể lệch ở cửa sổ nhỏ. Bấm “Chọn vùng phụ đề” để khoanh lại nếu phụ đề không hiện.</string>
     <string name="ocr_region_cleared">Đã xóa vùng tay chọn — về chế độ tự động</string>
     <string name="settings_ocr_manual_use">Dùng vùng phụ đề đã chọn tay</string>
     <string name="settings_ocr_manual_hint">Khi bật, OCR chỉ đọc trong khung bạn đã khoanh (thay cho tự động tìm phụ đề). Tắt để về tự động. Khoanh khung bằng nút “Chọn vùng phụ đề” ở màn hình chính, lúc video đang phát.</string>

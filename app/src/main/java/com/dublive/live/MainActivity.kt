@@ -797,20 +797,27 @@ class MainActivity : AppCompatActivity() {
      * the WebView canvas. Used on page load and when dubbing starts, so
      * the canvas never sits on a stale seed while the tracker is still
      * waiting for its first FIFO sample.
+     * v1.0.36 — while a session runs, re-push the CURRENT delay
+     * (lastAppliedDelayMs), not the seed: a page reload mid-session
+     * used to reset the canvas to the 5 s seed while the tracker
+     * kept its (larger) D, and the canvas only caught up on the
+     * next D change. Before any session (and at startDub, where
+     * lastAppliedDelayMs IS the seed) this is identical to before.
      */
     private fun applyBaseDelayToWebView() {
-        val seed = try { Prefs.baseDelayMs(this) } catch (_: Exception) { 5000L }
-        lastAppliedDelayMs = seed
-        hudView.text = "Trễ hình: %.1f s".format(seed / 1000.0)
+        val ms = if (dubbing) lastAppliedDelayMs
+            else try { Prefs.baseDelayMs(this) } catch (_: Exception) { 5000L }
+        lastAppliedDelayMs = ms
+        hudView.text = "Trễ hình: %.1f s".format(ms / 1000.0)
         try {
-            webView.evaluateJavascript("window.DubLiveSetDelay($seed)", null)
+            webView.evaluateJavascript("window.DubLiveSetDelay($ms)", null)
         } catch (_: Exception) {
         }
         // v1.0.11 — the same seed drives the tap's DelayNode, so the
         // delayed original audio matches the canvas from the start.
         if (tapMode) {
             try {
-                webView.evaluateJavascript("window.DubLiveTapSetDelay(${seed / 1000.0})", null)
+                webView.evaluateJavascript("window.DubLiveTapSetDelay(${ms / 1000.0})", null)
             } catch (_: Exception) {
             }
         }

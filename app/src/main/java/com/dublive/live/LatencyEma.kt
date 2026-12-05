@@ -45,6 +45,14 @@ class LatencyEma(
     private val maxDelayMs: Long = 20000L,
     private val creepMs: Long = 250L
 ) {
+    companion object {
+        /** v1.0.36 — max D rise per accepted sample (see [sample]).
+         * 2000 ms matches the DelayJs buffer slack (delay + 2 s):
+         * a rise of at most 2 s is displayable at once, because
+         * the canvas already holds a frame that old. */
+        const val MAX_RISE_MS = 2000L
+    }
+
     private var emaMs: Long? = null
 
     /** v1.0.17 — dynamic margin (pipeline + jitter, 500–2000 ms),
@@ -92,13 +100,32 @@ class LatencyEma(
      * upward creep below the deadband is dropped, like the sim's
      * LatencyEma31 (only the downward creep remains): D rises only
      * through the capped jump path, never by creep.
+     *
+     * v1.0.36 — ADAPTIVE RISE: the flat +250 ms cap above made D
+     * take ~1 hour to climb from the 5 s seed to the 20 s cap when
+     * the accurate-mode pipeline lags ~25 s (~1 accepted sample
+     * per ~18 s VAD turn). The upward jump is now capped at
+     * max(250 ms, gap/4), at most [MAX_RISE_MS] (2000 ms) per
+     * accepted sample — D closes a quarter of the gap per sample,
+     * so it converges in ~10 samples (~3 min at 1 sample per
+     * turn; ~10 min at the slowest observed 1 sample/60 s).
+     * 2000 ms is no accident: the DelayJs buffer keeps delay +
+     * 2 s of frames, so a rise of at most 2 s is displayable at
+     * once (a frame that old is already in the queue); a larger
+     * single jump would flash the picture live while the buffer
+     * refills. The v1.0.24 guard still holds — a single wrong
+     * sample moves D at most 2 s, and the S-b trial budget
+     * (±500 ms at the caller) still bounds D during trials.
+     * Small gaps behave exactly as before (250 ms floor).
      */
     fun sample(latencyMs: Long, currentDelayMs: Long, deadbandMs: Long = 500L): Int? {
         val sample = latencyMs.coerceIn(0L, maxDelayMs - marginMs)
         emaMs = if (emaMs == null) sample else (emaMs!! * 7 + sample * 3) / 10
         val newDelay = (emaMs!! + marginMs).coerceIn(minDelayMs, maxDelayMs)
         if (newDelay - currentDelayMs >= deadbandMs) {
-            return minOf(newDelay, currentDelayMs + creepMs).toInt()
+            val gap = newDelay - currentDelayMs
+            val riseCap = minOf(MAX_RISE_MS, maxOf(creepMs, gap / 4))
+            return minOf(newDelay, currentDelayMs + riseCap).toInt()
         }
         if (kotlin.math.abs(newDelay - currentDelayMs) >= deadbandMs) {
             return newDelay.toInt()

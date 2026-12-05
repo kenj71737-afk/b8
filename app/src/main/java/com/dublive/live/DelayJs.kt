@@ -231,6 +231,20 @@ object DelayJs {
     for (var i = frames.length - 1; i >= 0; i--) {
       if (frames[i].t <= wanted) { chosen = frames[i].c; break; }
     }
+    if (!chosen && frames.length) {
+      // v1.0.36 — no frame is old enough yet (buffer still filling
+      // after start/seek/video change, or D just grew past the
+      // buffered history): show the OLDEST frame instead of the
+      // live video, so the picture is already on the delayed path
+      // and the delay grows smoothly to D as the buffer fills —
+      // never a live flash while the delay is on. Before this,
+      // the picture stayed live for the first D seconds of every
+      // session (and flashed live on every D jump over 2 s),
+      // which read as "the seed never reaches the picture".
+      // A rise of at most 2 s needs no ramp at all: the buffer
+      // keeps delay + 2 s, so a frame that old is already there.
+      chosen = frames[0].c;
+    }
     if (chosen) {
       var vw = v.videoWidth || r.width, vh = v.videoHeight || r.height;
       var scale = Math.min(r.width / Math.max(1, vw), r.height / Math.max(1, vh));

@@ -250,9 +250,17 @@ class DubDelayTracker(
         const val MAX_SLICES = 120
         /** Aggregation window per source-audio segment, ms. */
         const val WINDOW_MS = 4000L
-        /** Valid latency sample range, ms. */
+        /** Valid latency sample range, ms.
+         * v1.0.36 — MAX 20 s → 30 s: the accurate-mode pipeline
+         * (long VAD turn ~18 s + Whisper + Gemini + TTS) lags
+         * ~25 s, and every sample above 20 s was discarded at
+         * [noteTtsReadStart], so D could never learn the real
+         * lag. 30 s admits the ~25 s samples; the EMA still
+         * clamps its input to maxDelayMs − margin (see
+         * [LatencyEma.sample]), so the target never exceeds
+         * the 20 s D cap. */
         const val MIN_SAMPLE_MS = 500L
-        const val MAX_SAMPLE_MS = 20000L
+        const val MAX_SAMPLE_MS = 30000L
         /** No new speech slice for this long = stalled, stop measuring. */
         const val STALL_MS = 10_000L
         /** A sample counts as "recent" for the 60 s counter window. */
@@ -332,8 +340,20 @@ class DubDelayTracker(
          * the fallback IS the recovery). */
         const val SEED_FB_D_CHECK_MS = 2500L
         /** v1.0.19 — hard D cap: the device lag maxed at 8.3 s;
-         * D must never chase a runaway backlog again. */
-        const val MAX_DELAY_CAP_MS = 8000L
+         * D must never chase a runaway backlog again.
+         * v1.0.36 — 8 s → 20 s: the accurate-mode pipeline
+         * lags ~25 s (long VAD turn + Whisper + Gemini + TTS),
+         * so the 8 s cap pinned D far below the real lag and
+         * the dub stayed ~20 s behind the picture. 20 s
+         * matches the user-facing maximum (Settings "Trễ tối
+         * đa", [Prefs.maxDelayMs] default 20 s, manual ±1 s
+         * buttons clamp to the same 20 s), so the auto cap,
+         * the manual cap and the seed range now coincide.
+         * Residual lip offset at the cap is ~5 s instead of
+         * ~20 s; 25 s was not chosen because it would exceed
+         * the Settings range and delay the picture 25 s
+         * behind live. */
+        const val MAX_DELAY_CAP_MS = 20000L
         /** v1.0.19 — time-stretch ceiling (error-driven path only).
          * v1.0.24: 1.35x (was 1.5x — user 28/11 12:11 "Giọng bị
          * méo khi bắt kịp" at sustained 1.5x; the distortion
@@ -1060,7 +1080,7 @@ class DubDelayTracker(
     }
 
     /** v1.0.19 — hard D cap: a delay set from a measurement is
-     * clamped to [MAX_DELAY_CAP_MS] (8000 ms) as well as
+     * clamped to [MAX_DELAY_CAP_MS] (v1.0.36: 20000 ms) as well as
      * [maxDelayMs]. The device lag maxed at 8.3 s; D must never
      * chase a runaway backlog again. NOT used by [adjustManual]
      * (the user's explicit ±1 s button stays uncapped up to
@@ -3807,7 +3827,7 @@ class DubDelayTracker(
      * means only the slice pairing is running.
      */
     @Synchronized
-    fun diagnostics(nowMs: Long): String {
+    fun diagnostics(nowMs: Long, accurateMode: Boolean = false): String {
         while (sampleTimes60s.isNotEmpty() &&
             nowMs - sampleTimes60s.first() > SAMPLES_WINDOW_MS
         ) {
@@ -4008,11 +4028,20 @@ class DubDelayTracker(
         } else {
             ""
         }
+        // v1.0.36 — in accurate mode (TTS path) the Live-path
+        // measurements ("khung hình", "phát", "cặp mốc", "chờ N
+        // lát") are never fed, so they show "—"/0 by design — not
+        // a bug and not evidence the canvas is dead. Say so
+        // plainly so a screenshot is not misread as a canvas
+        // failure (as happened on 05/12).
+        val modeNote = if (accurateMode)
+            " · (dịch chuẩn: khung hình/phát/cặp mốc/chờ lát là số đo đường Live, không áp dụng)"
+        else ""
         return "D %s s · %s · %d mẫu/60 s · cặp mốc %d/60 s · chờ %d lát · hold %.1f s · %s%s%s%s%s%s%s%s%s%s".format(
             delaySec, samplePart, sampleTimes60s.size, turnPairTimes60s.size,
             speechSlices.size, lastHoldMs / 1000.0, vadPart, droppedPart,
             syncPart, pipePart, ratioPart, framePart, rejectPart, markerPart, diag21Part, sbPart
-        )
+        ) + modeNote
     }
 
     /** v1.0.21 (21d) — max / p90 of the absolute values. */

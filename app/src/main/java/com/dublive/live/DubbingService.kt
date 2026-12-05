@@ -644,7 +644,7 @@ class DubbingService : Service() {
                 lastDiagAtMs = now
                 try {
                     tracker?.let { tr ->
-                        broadcast(TYPE_DIAG, message = tr.diagnostics(now) + vadDiagPart(now) + dropDiagPart(now) + voiceDiagPart() + translateDiagPart())
+                        broadcast(TYPE_DIAG, message = tr.diagnostics(now, accurateMode) + vadDiagPart(now) + dropDiagPart(now) + voiceDiagPart() + translateDiagPart())
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "diagnostics broadcast failed", e)

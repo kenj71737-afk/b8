@@ -6,7 +6,10 @@ import kotlin.math.sqrt
  * Lightweight energy-based voice activity detector for 16 kHz mono PCM.
  *
  * - Speech counts only after >= 80 ms of energy above threshold
- *   (v1.0.20: 4 frames, was 8 = 160 ms; tolerance 2 frames).
+ *   (v1.0.20: 4 frames, was 8 = 160 ms). v1.0.34: a gate-failing
+ *   frame never resets the opening counter (ALDA-style) — it only
+ *   delays opening by one block; the attempt is abandoned only
+ *   when stale (> 450 ms since its first loud frame).
  * - Keeps a ~500 ms pre-roll ring buffer so the start of a sentence is not cut.
  * - An utterance ends after ~700 ms of continuous silence, or
  *   300 ms of non-speech-like audio below the start threshold
@@ -60,13 +63,26 @@ class VadDetector(
      * false-start); only the frame count + tolerance change.
      */
     private val speechFramesNeeded = 4 // 4 x 20 ms = 80 ms
-    /** v1.0.20 — START tolerance: up to 2 consecutive
-     * non-passing frames (a quiet syllable / a gate-failing
-     * frame) inside the start window do not reset the counter.
-     * The single most important VAD change (tol 0 -> 2 lifts
-     * sent speech 24% -> 75% at need 8). */
-    private val startToleranceFrames = 2
+    /** v1.0.20 — START tolerance history: up to 2 consecutive
+     * non-passing frames inside the start window did not reset
+     * the counter (tol 0 -> 2 lifts sent speech 24% -> 75% at
+     * need 8) — but a 3rd consecutive failure DID reset it (and
+     * cleared pendingHead). v1.0.34 removes the reset entirely:
+     * see startWindowTimeoutMs below. */
     private var startFailStreak = 0
+    /** v1.0.34 — ALDA-style start window (SpeechSendGate): a
+     * gate-failing / quiet frame NEVER resets the opening counter
+     * — it only delays opening by one block. The attempt is
+     * abandoned only when it goes stale: no opening within 450 ms
+     * of the first loud frame (ALDA's 450 ms silence timeout).
+     * Before this, 3 consecutive failing frames reset loudFrames
+     * to 0 AND cleared pendingHead, so quiet drama dialogue with
+     * music under it could never open the cold gate. The 4-frame
+     * cold count is KEPT (not 3): ALDA's own open needs ~150 ms
+     * of speech span, slower than 4 frames — the reset was the
+     * defect, not the count. */
+    private val startWindowTimeoutMs = 450L
+    private var startWindowStartMs = 0L
     /**
      * v1.0.20 — WARM / SOFT START. Dialogue comes in bursts:
      * for 5 s after a turn ends, a new line needs only 3 frames
@@ -188,10 +204,12 @@ class VadDetector(
         val frameRms = rms(frame)
         lastRms = frameRms
         if (!inSpeech) {
-            // START (v1.0.20): need [speechFramesNeeded] (4)
-            // frames, with up to [startToleranceFrames] (2)
-            // consecutive non-passing frames tolerated inside the
-            // window. WARM/SOFT START: for 5 s after a turn ends
+            // START (v1.0.20, v1.0.34): need [speechFramesNeeded] (4)
+            // frames. A non-passing frame (quiet / gate-failing)
+            // only DELAYS opening by one block — it never resets the
+            // counter (ALDA SpeechSendGate); the attempt is abandoned
+            // only when stale (> 450 ms since its first loud frame).
+            // WARM/SOFT START: for 5 s after a turn ends
             // (dialogue is ongoing) only 3 frames are needed and
             // they only need to clear the END threshold (240), so
             // an all-soft line can still open a turn. A loud music
@@ -210,6 +228,7 @@ class VadDetector(
             val speechLike = !energetic || !spectralGateEnabled ||
                 spectralGate.isSpeechLike(frame)
             if (energetic && speechLike) {
+                if (loudFrames == 0) startWindowStartMs = nowMs
                 startFailStreak = 0
                 loudFrames++
                 pendingHead.addAll(frame.toList())
@@ -217,6 +236,7 @@ class VadDetector(
                     inSpeech = true
                     quietFrames = 0
                     startFailStreak = 0
+                    startWindowStartMs = 0L
                     turnsStarted++
                     val head = ShortArray(preRoll.size + pendingHead.size)
                     var idx = 0
@@ -230,10 +250,20 @@ class VadDetector(
                 if (energetic) gateRejectedFrames++
                 startFailStreak++
                 for (s in frame) pushPreRoll(s)
-                if (startFailStreak > startToleranceFrames) {
+                // v1.0.34 — a failing frame only DELAYS opening by
+                // one block: it never resets loudFrames / pendingHead
+                // (ALDA: a gate-failing block is dropped — it does not
+                // open, advance or reset). The attempt is abandoned
+                // only when stale (> 450 ms since its first loud
+                // frame), which bounds accumulation without losing a
+                // real line to a run of music frames.
+                if (loudFrames > 0 &&
+                    nowMs - startWindowStartMs > startWindowTimeoutMs
+                ) {
                     loudFrames = 0
                     pendingHead.clear()
                     startFailStreak = 0
+                    startWindowStartMs = 0L
                 }
             }
         } else {
@@ -286,6 +316,7 @@ class VadDetector(
         quietFrames = 0
         belowStartFrames = 0
         startFailStreak = 0
+        startWindowStartMs = 0L
         lastTurnEndMs = 0L
         pendingHead.clear()
         preRoll.clear()

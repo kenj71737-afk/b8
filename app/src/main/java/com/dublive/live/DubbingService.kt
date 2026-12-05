@@ -220,8 +220,13 @@ class DubbingService : Service() {
         private const val STEREO_RATE = 48000
         private const val KEY_ROTATE_MS = 5 * 60 * 1000L
         private const val SILENCE_LIMIT_MS = 60_000L
-        /** No translated output at all this long after (re)connect -> retry. */
-        private const val NO_OUTPUT_LIMIT_MS = 25_000L
+        /** No translated output at all this long after (re)connect -> retry.
+         * v1.0.34 — 15 s (was 25 s, fix #5): a healthy first combo
+         * answers in 3–8 s (cold start), so 15 s still leaves margin
+         * while the user waits 10 s less per silent combo before the
+         * next combination is tried (the watchdog ticks every 10 s,
+         * so the first advance lands at ~20 s instead of ~30 s). */
+        private const val NO_OUTPUT_LIMIT_MS = 15_000L
         /**
          * v1.0.4: total reconnect budget = 6 (model, key) combinations x 2
          * attempts each. The decision to advance is driven by the
@@ -287,6 +292,16 @@ class DubbingService : Service() {
      * (delay toggle / site fullscreen): the picture is live, so the
      * background delay and the voice hold must both be 0. */
     @Volatile private var delayEnabled = true
+    /** v1.0.34 — the voice hold after D (fix #1) applies ONLY where
+     * DubLive delays the picture itself (TAP_WEB / TAP_LOCAL). In
+     * CAPTURE / MIC the picture lives in another app and nothing is
+     * delayed there, so the voice plays the moment it arrives, like
+     * ALDA's external-app mode (setInitialVoiceDelayMs(0L)).
+     * Holding after D there added ~0.8 s when healthy and 2–5 s when
+     * D was seed-poisoned (audit cause #3). Used by the Live audio
+     * hold and both TTS waits (Live text-only + Groq/accurate). */
+    private fun holdApplies(): Boolean =
+        delayEnabled && audioMode != AudioMode.CAPTURE && audioMode != AudioMode.MIC
     /** System volume saved when the delayed mode mutes STREAM_MUSIC
      * (restored on stop). -1 = not saved. */
     private var initialMusicVolume = -1
@@ -522,6 +537,21 @@ class DubbingService : Service() {
             ) {
                 setStatus("Không nghe thấy tiếng — kiểm tra video có phát tiếng không")
             }
+            // v1.0.34 — drain the pre-connect backlog on this 500 ms
+            // timer (fix #4): the backlog used to drain only when NEW
+            // speech arrived (sendAudio ticks), so a first sentence
+            // that ended before the socket was ready sat queued until
+            // the next sentence started. ALDA drains on every feed,
+            // including silent blocks. 50 blocks/tick = 50 × 20 ms =
+            // 1 s of audio per 500 ms wall = the same 2× realtime
+            // pacing as the sendAudio ticks; drainPending() is a
+            // no-op while the session is not set up yet, and stops
+            // on a congested socket (unsent blocks stay queued).
+            if (!useGroqOnly) {
+                try { liveClient?.drainPending(50) } catch (e: Exception) {
+                    Log.w(TAG, "pending drain failed", e)
+                }
+            }
             mainHandler.postDelayed(this, 500L)
         }
     }
@@ -611,6 +641,22 @@ class DubbingService : Service() {
                 }
             }
             if (!useGroqOnly) {
+                // v1.0.34 — "connected but silent" status (fix #5):
+                // the socket is up and speech was sent, but the model
+                // has answered nothing yet. This is the state the user
+                // stared at in the "rất lâu" report with no way to tell
+                // it apart from a dead network (the old status just said
+                // "Đang dịch…" forever). Shown only while still waiting
+                // for the very first output, with a 5 s grace per
+                // attempt so a healthy fast connect never flashes it;
+                // once output arrives the 60 s-silence branch below
+                // takes over. (setStatus only broadcasts on change.)
+                if (lastOutputAtMs == 0L && liveConnected &&
+                    lastSpeechSentAtMs > lastLiveAttemptAtMs &&
+                    now - lastLiveAttemptAtMs > 5_000L
+                ) {
+                    setStatus("Live đã nối nhưng model chưa trả lời…")
+                }
                 if (lastOutputAtMs > 0 && now - lastOutputAtMs > SILENCE_LIMIT_MS) {
                     // v1.0.31 — CONFIRM the socket is really dead
                     // before tearing it down (stutter cause #5):
@@ -662,9 +708,9 @@ class DubbingService : Service() {
                     // real output sets lastOutputAtMs > 0 — so the
                     // only new behaviour is for the connected-but-
                     // silent state, which now advances/reconnects
-                    // after 25 s and falls back to Groq when the
-                    // combinations run out, exactly like the
-                    // never-connected case.
+                    // after 15 s (v1.0.34, was 25 s) and falls back
+                    // to Groq when the combinations run out, exactly
+                    // like the never-connected case.
                     // v1.0.31 — same confirmation for the
                     // never-had-output branch: a socket in a quiet
                     // scene (nothing sent yet) is NOT a failure.
@@ -672,17 +718,17 @@ class DubbingService : Service() {
                     // speech and answered nothing (VAD heard 23 s,
                     // tx ok 0) — so only speech-sent-with-no-answer
                     // reconnects here. No speech sent yet: re-arm
-                    // the 25 s window and keep waiting.
+                    // the 15 s window and keep waiting.
                     if (lastSpeechSentAtMs <= lastLiveAttemptAtMs) {
-                        Log.i(TAG, "Live no output in 25s but no speech sent yet — quiet scene, re-arming")
+                        Log.i(TAG, "Live no output in 15s but no speech sent yet — quiet scene, re-arming")
                         lastLiveAttemptAtMs = now
                     } else if (!reconnectPending && reconnects < MAX_RECONNECTS && advanceAttempt()) {
                         reconnects++
-                        Log.w(TAG, "Live never connected/output in 25s, retrying ($reconnects/$MAX_RECONNECTS) with ${GeminiLiveClient.shortModelName(currentLiveModel())} key ${keyIndex + 1}")
+                        Log.w(TAG, "Live never connected/output in 15s, retrying ($reconnects/$MAX_RECONNECTS) with ${GeminiLiveClient.shortModelName(currentLiveModel())} key ${keyIndex + 1}")
                         reconnectLive()
                     } else if (!reconnectPending) {
                         Log.w(TAG, "Live never produced output, Groq fallback")
-                        recordLiveError("Không có output nào sau 25s, đã thử hết các tổ hợp — chuyển Groq")
+                        recordLiveError("Không có output nào sau 15s, đã thử hết các tổ hợp — chuyển Groq")
                         switchToGroq("Gemini Live không nối được, chuyển sang dự phòng Groq")
                     }
                 } else if (now >= rotateAtMs) {
@@ -1434,7 +1480,10 @@ class DubbingService : Service() {
                         // even with the video delay off), so it is
                         // tested BEFORE the maxOf(…, 0).
                         val dropChunk = rawHold < 0L
-                        val holdMs = if (delayEnabled) maxOf(rawHold, 0L) else 0L
+                        // v1.0.34 — fix #1: no hold in CAPTURE / MIC
+                        // (see holdApplies): the picture is live in
+                        // another app, so the voice plays on arrival.
+                        val holdMs = if (holdApplies()) maxOf(rawHold, 0L) else 0L
                         if (!dropChunk) {
                             try { voicePlayer?.setVoiceHoldMs(holdMs) } catch (e: Exception) {
                                 Log.w(TAG, "setVoiceHoldMs failed", e)
@@ -1557,7 +1606,10 @@ class DubbingService : Service() {
                             val targetMs = lastUtteranceStartMs +
                                 (tracker?.currentDelayMs ?: 0L)
                             val nowMs = System.currentTimeMillis()
-                            val waitMs = if (delayEnabled) {
+                            val waitMs = if (holdApplies()) {
+                                // v1.0.34 — fix #1: no wait in CAPTURE /
+                                // MIC (see holdApplies) — the TTS read
+                                // speaks on arrival like the Live voice.
                                 (targetMs - nowMs).coerceAtLeast(0L)
                             } else {
                                 0L
@@ -2356,7 +2408,9 @@ class DubbingService : Service() {
                                     val targetMs = uttStart +
                                         (tracker?.currentDelayMs ?: 0L)
                                     val nowMs = System.currentTimeMillis()
-                                    val waitMs = if (delayEnabled) {
+                                    val waitMs = if (holdApplies()) {
+                                        // v1.0.34 — fix #1: no wait in
+                                        // CAPTURE / MIC (see holdApplies).
                                         (targetMs - nowMs).coerceAtLeast(0L)
                                     } else {
                                         0L

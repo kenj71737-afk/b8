@@ -1624,17 +1624,27 @@ class DubDelayTracker(
         if (!firstAudioSeeded && firstAudioSentAtMs > 0L) {
             firstAudioSeeded = true
             applyDynamicMargin()
-            // v1.0.21 (21g) — seed anchored to the FIRST MARKER
-            // wall (first turn start ~= first line start — the
-            // same reference every sample uses), NOT to the first
-            // sent audio: the first sent audio can be MUSIC before
-            // the first line (~2.5 s in on the device world, so
-            // the old seed was ~7080 ms vs a true lag ~4600 ms).
-            // A wrong seed poisons every (21f) reference. Falls
-            // back to the first sent audio when no marker exists
-            // yet (e.g. a stall reset cleared them).
-            val seedRefMs = markers.firstOrNull()?.wallMs ?: firstAudioSentAtMs
-            val elapsed = (nowMs - seedRefMs).coerceIn(0L, 18000L)
+            // v1.0.34 — seed anchored to the NEWEST RECENT marker
+            // (the turn closest to this first dub arrival), NOT the
+            // oldest: the oldest marker is often a false-open
+            // (music/noise) tens of seconds before the first real
+            // line, and seeding from it shot D up to ~20 s — the
+            // first minutes then held the voice 2–5 s behind the
+            // picture (audit cause #3). Markers older than ~20 s
+            // are stale and ignored; with no recent marker the
+            // first sent audio is the anchor (the pre-v1.0.21
+            // fallback). The elapsed is also clamped tighter
+            // (10 s, was 18 s): a genuine cold-start lag is a few
+            // seconds, so a larger seed can only be contamination.
+            // (v1.0.21 21g kept the FIRST marker as "first line
+            // start", but the first OBSERVED turn is usually not
+            // the first line — seedMarker's own note says the
+            // oldest available marker is ~9 lines too old.)
+            // HOLD_SLEW_MS is NOT widened: with a clean seed the
+            // hold no longer needs a fast downward slew.
+            val seedRefMs = markers.lastOrNull { nowMs - it.wallMs <= 20_000L }?.wallMs
+                ?: firstAudioSentAtMs
+            val elapsed = (nowMs - seedRefMs).coerceIn(0L, 10_000L)
             // v1.0.18 — the seed lag (first dub arrival − first
             // line start ≈ true lag L0) is the bootstrap reference
             // for the first boundary (see seedMarker): it points at

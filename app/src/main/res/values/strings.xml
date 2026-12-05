@@ -36,6 +36,18 @@
     <string name="voice_fenrir">Fenrir (Crisp &amp; Authoritative)</string>
     <string name="voice_kore">Kore (Gentle &amp; Calm)</string>
 
+    <!-- FIX51: fixed dub voice (preset Gemini voice for the whole session) -->
+    <string name="dub_voice">Giọng lồng cố định</string>
+    <string name="dub_voice_desc">Một giọng đọc duy nhất cho mọi nhân vật — áp dụng từ phiên lồng tiếng sau</string>
+    <string name="dub_voice_hint">Mọi nhân vật trong phim đều chung một giọng đã chọn. Khi bật giọng cố định, bộ lọc giọng điệu bên dưới không còn tác dụng. Chọn “Giữ giọng diễn viên gốc” để về lại như cũ: mỗi nhân vật giữ giọng của mình.</string>
+    <string name="dub_charon">Charon — Nam trầm (mặc định)</string>
+    <string name="dub_algenib">Algenib — Nam trầm, kể chuyện kịch tính</string>
+    <string name="dub_alnilam">Alnilam — Nam trầm, dứt khoát</string>
+    <string name="dub_aoede">Aoede — Nữ vừa, dẫn chương trình</string>
+    <string name="dub_achernar">Achernar — Nữ cao, kể chuyện nhẹ nhàng</string>
+    <string name="dub_callirrhoe">Callirrhoe — Nữ vừa, thân thiện</string>
+    <string name="dub_actor_voice">Giữ giọng diễn viên gốc</string>
+
     <string name="dubbing_mode">Dubbing Mode</string>
     <string name="mode_hybrid">Voice + Subtitles</string>
     <string name="mode_audio_only">Audio Only</string>

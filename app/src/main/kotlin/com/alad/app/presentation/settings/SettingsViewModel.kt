@@ -36,6 +36,10 @@ class SettingsViewModel(private val repository: UserPreferencesRepository) : Vie
     private val _voicePersona = MutableStateFlow("Puck")
     val voicePersona: StateFlow<String> = _voicePersona.asStateFlow()
 
+    // FIX51: fixed dub voice id ("" = mirror the speaker).
+    private val _dubVoice = MutableStateFlow(UserPreferencesRepository.DEFAULT_DUB_VOICE)
+    val dubVoice: StateFlow<String> = _dubVoice.asStateFlow()
+
     private val _dubbingMode = MutableStateFlow(UserPreferencesRepository.MODE_HYBRID)
     val dubbingMode: StateFlow<String> = _dubbingMode.asStateFlow()
 
@@ -51,6 +55,7 @@ class SettingsViewModel(private val repository: UserPreferencesRepository) : Vie
                 _volumeRatio.value = repository.volumeRatioFlow.first()
                 _originalVolume.value = repository.originalVolumeFlow.first()
                 _voicePersona.value = repository.voicePersonaFlow.first()
+                _dubVoice.value = repository.dubVoiceFlow.first()
                 _dubbingMode.value = repository.dubbingModeFlow.first()
                 _showDualSubtitles.value = repository.showDualSubtitlesFlow.first()
             } catch (e: Exception) {
@@ -80,6 +85,15 @@ class SettingsViewModel(private val repository: UserPreferencesRepository) : Vie
         }
     }
 
+    // FIX51: fixed dub voice. Applies from the next dubbing session
+    // (the model voice is fixed when the session is set up).
+    fun updateDubVoice(voice: String) {
+        _dubVoice.value = voice
+        viewModelScope.launch(exceptionHandler) {
+            repository.updateDubVoice(voice)
+        }
+    }
+
     fun updateDubbingMode(mode: String) {
         _dubbingMode.value = mode
         viewModelScope.launch(exceptionHandler) {
@@ -101,6 +115,7 @@ class SettingsViewModel(private val repository: UserPreferencesRepository) : Vie
                 repository.updateApiKey(_userApiKey.value)
                 repository.updateGeminiApiKey2(_geminiApiKey2.value)
                 repository.updateVoicePersona(_voicePersona.value)
+                repository.updateDubVoice(_dubVoice.value)
                 repository.updateDubbingMode(_dubbingMode.value)
                 repository.updateShowDualSubtitles(_showDualSubtitles.value)
             } catch (e: Exception) {

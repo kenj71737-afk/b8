@@ -23,6 +23,21 @@ class UserPreferencesRepository(private val context: Context) {
         val ORIGINAL_VOLUME = floatPreferencesKey("original_volume")
         val IS_ORIGINAL_MUTED = booleanPreferencesKey("is_original_muted")
         val VOICE_PERSONA = stringPreferencesKey("voice_persona")
+        // FIX51: fixed dub voice — a preset Gemini voice sent to the
+        // Live Translate session via speech_config (see
+        // ALADWebSocketManager.sendGeminiSetup). Empty string = no
+        // speech_config, the model mirrors each speaker's own voice
+        // (the behaviour of FIX44-FIX50). The voice ids below are
+        // sent verbatim to the API; they were verified against
+        // GET /v1beta/voices?type=prebuilt on 05/12/2026 (full list,
+        // 1000 voices, no next page). Only Charon and Aoede of the
+        // classic Gemini voice names are still offered — Fenrir,
+        // Puck, Kore and Leda are NOT in the prebuilt list, so they
+        // must not be added here. There is no vi-VN voice in the
+        // list; the preset voices speak the target language
+        // (Vietnamese) with the model's own rendering — how natural
+        // that sounds in Vietnamese is a phone-test question.
+        val DUB_VOICE = stringPreferencesKey("dub_voice")
         val DUBBING_MODE = stringPreferencesKey("dubbing_mode")
         val SHOW_DUAL_SUBTITLES = booleanPreferencesKey("show_dual_subtitles")
         // FIX19: watch the video in another app (YouTube, TikTok...) instead of
@@ -60,6 +75,25 @@ class UserPreferencesRepository(private val context: Context) {
             "Fenrir",  // Crisp & Authoritative
             "Kore"     // Gentle & Calm
         )
+
+        // FIX51: fixed dub voices (id to badge). Ids are the Voices
+        // API ids, verified 05/12/2026 — see DUB_VOICE above.
+        // Default is Charon: a deep male voice, the closest to a
+        // film dub for a male lead. Empty id = keep the original
+        // speaker's voice (mirroring). One fixed voice means EVERY
+        // character in the film shares it — that trade-off is stated
+        // in the Settings hint, not hidden. Labels live in
+        // strings.xml (dub_charon, dub_algenib, ...).
+        val AVAILABLE_DUB_VOICES = listOf(
+            "charon" to "Nam trầm",
+            "algenib" to "Nam trầm · kể chuyện",
+            "alnilam" to "Nam trầm · dứt khoát",
+            "aoede" to "Nữ vừa · dẫn chương trình",
+            "achernar" to "Nữ cao · kể chuyện",
+            "callirrhoe" to "Nữ vừa · thân thiện",
+            "" to "Mirroring"
+        )
+        const val DEFAULT_DUB_VOICE = "charon"
     }
 
     val wsUrlFlow: Flow<String> = context.dataStore.data.map { it[WS_URL] ?: "ws://192.168.1.100:8000/ws/dub" }.distinctUntilChanged()
@@ -72,6 +106,9 @@ class UserPreferencesRepository(private val context: Context) {
     val originalVolumeFlow: Flow<Float> = context.dataStore.data.map { it[ORIGINAL_VOLUME] ?: 0.30f }.distinctUntilChanged()
     val isOriginalMutedFlow: Flow<Boolean> = context.dataStore.data.map { it[IS_ORIGINAL_MUTED] ?: false }.distinctUntilChanged()
     val voicePersonaFlow: Flow<String> = context.dataStore.data.map { it[VOICE_PERSONA] ?: "Puck" }.distinctUntilChanged()
+    // FIX51: fixed dub voice (preset voice id, "" = mirror the
+    // speaker). Default Charon.
+    val dubVoiceFlow: Flow<String> = context.dataStore.data.map { it[DUB_VOICE] ?: DEFAULT_DUB_VOICE }.distinctUntilChanged()
     val dubbingModeFlow: Flow<String> = context.dataStore.data.map { it[DUBBING_MODE] ?: MODE_HYBRID }.distinctUntilChanged()
     val showDualSubtitlesFlow: Flow<Boolean> = context.dataStore.data.map { it[SHOW_DUAL_SUBTITLES] ?: true }.distinctUntilChanged()
     val externalAppModeFlow: Flow<Boolean> = context.dataStore.data.map { it[EXTERNAL_APP_MODE] ?: false }.distinctUntilChanged()
@@ -91,6 +128,7 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun updateOriginalVolume(volume: Float) { context.dataStore.edit { it[ORIGINAL_VOLUME] = volume } }
     suspend fun updateOriginalMuted(muted: Boolean) { context.dataStore.edit { it[IS_ORIGINAL_MUTED] = muted } }
     suspend fun updateVoicePersona(voice: String) { context.dataStore.edit { it[VOICE_PERSONA] = voice } }
+    suspend fun updateDubVoice(voice: String) { context.dataStore.edit { it[DUB_VOICE] = voice } }
     suspend fun updateDubbingMode(mode: String) { context.dataStore.edit { it[DUBBING_MODE] = mode } }
     suspend fun updateShowDualSubtitles(show: Boolean) { context.dataStore.edit { it[SHOW_DUAL_SUBTITLES] = show } }
     suspend fun updateExternalAppMode(enabled: Boolean) { context.dataStore.edit { it[EXTERNAL_APP_MODE] = enabled } }

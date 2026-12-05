@@ -43,6 +43,8 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit = {}) {
     val geminiApiKey2 by viewModel.geminiApiKey2.collectAsState()
     val geminiActiveKey by viewModel.geminiActiveKey.collectAsState()
     val selectedVoice by viewModel.voicePersona.collectAsState()
+    // FIX51: fixed dub voice (preset Gemini voice).
+    val selectedDubVoice by viewModel.dubVoice.collectAsState()
     val selectedMode by viewModel.dubbingMode.collectAsState()
     val showDualSubtitles by viewModel.showDualSubtitles.collectAsState()
 
@@ -289,6 +291,135 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit = {}) {
                         }
                     }
                 }
+
+                // FIX51: Fixed Dub Voice Selection Card — one preset
+                // Gemini voice for the whole session, sent as
+                // speech_config in the Live setup (see
+                // ALADWebSocketManager). Applies from the next
+                // dubbing session. While a fixed voice is on, every
+                // character shares it and the persona filter in card
+                // 2 below has no effect; "Giữ giọng diễn viên gốc"
+                // (empty id) sends no speech_config and mirrors each
+                // speaker again. Voice ids are the Voices API ids,
+                // verified 05/12/2026 — Fenrir/Puck/Kore/Leda are NOT
+                // in the prebuilt list and are deliberately absent.
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(24.dp),
+                    borderColor = NeonCyan,
+                    borderAlpha = 0.25f
+                ) {
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(NeonCyan.copy(alpha = 0.15f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Mic,
+                                    contentDescription = null,
+                                    tint = NeonCyan,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.width(12.dp))
+
+                            Column {
+                                Text(
+                                    text = stringResource(R.string.dub_voice),
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    fontSize = 16.sp
+                                )
+                                Text(
+                                    text = stringResource(R.string.dub_voice_desc),
+                                    color = TextSecondary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Text(
+                            text = stringResource(R.string.dub_voice_hint),
+                            color = TextSecondary,
+                            fontSize = 12.sp
+                        )
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        val dubVoices = UserPreferencesRepository.AVAILABLE_DUB_VOICES.map { (voiceId, badge) ->
+                            Triple(voiceId, stringResource(
+                                when (voiceId) {
+                                    "charon" -> R.string.dub_charon
+                                    "algenib" -> R.string.dub_algenib
+                                    "alnilam" -> R.string.dub_alnilam
+                                    "aoede" -> R.string.dub_aoede
+                                    "achernar" -> R.string.dub_achernar
+                                    "callirrhoe" -> R.string.dub_callirrhoe
+                                    else -> R.string.dub_actor_voice
+                                }
+                            ), badge)
+                        }
+
+                        dubVoices.forEach { (voiceId, voiceLabel, badge) ->
+                            val isSelected = selectedDubVoice == voiceId
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        if (isSelected) {
+                                            Brush.horizontalGradient(
+                                                listOf(NeonCyan.copy(alpha = 0.25f), NeonBlue.copy(alpha = 0.15f))
+                                            )
+                                        } else {
+                                            Brush.horizontalGradient(
+                                                listOf(Color.White.copy(alpha = 0.04f), Color.White.copy(alpha = 0.02f))
+                                            )
+                                        }
+                                    )
+                                    .border(
+                                        BorderStroke(
+                                            1.dp,
+                                            if (isSelected) NeonCyan else Color.White.copy(alpha = 0.08f)
+                                        ),
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
+                                    .clickable { viewModel.updateDubVoice(voiceId) }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = voiceLabel,
+                                            color = if (isSelected) Color.White else Color.White.copy(alpha = 0.85f),
+                                            fontSize = 14.sp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                    }
+                                    Text(
+                                        text = badge,
+                                        color = if (isSelected) NeonCyan else TextSecondary,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
 
                 // 2. AI Voice Persona Selection Card
                 GlassCard(

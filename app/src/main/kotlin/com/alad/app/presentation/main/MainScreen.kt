@@ -68,6 +68,10 @@ fun MainScreen(
     val liveSourceSubtitleText by viewModel.liveSourceSubtitleText.collectAsState()
     val showDualSubtitles by viewModel.showDualSubtitles.collectAsState()
     val selectedVoice by viewModel.voicePersona.collectAsState()
+    // FIX51: show the fixed dub voice here while one is on (the
+    // persona DSP is skipped then); fall back to the persona name
+    // when the model mirrors the speaker.
+    val selectedDubVoice by viewModel.dubVoice.collectAsState()
     val selectedMode by viewModel.dubbingMode.collectAsState()
     val targetLang by viewModel.targetLang.collectAsState()
     val targetDialect by viewModel.targetDialect.collectAsState()
@@ -619,7 +623,7 @@ fun MainScreen(
                                 }
 
                                 Text(
-                                    text = "$selectedVoice • $selectedMode",
+                                    text = "${if (selectedDubVoice.isNotEmpty()) selectedDubVoice.replaceFirstChar { it.uppercase() } else selectedVoice} • $selectedMode",
                                     color = TextSecondary,
                                     fontSize = 11.sp
                                 )

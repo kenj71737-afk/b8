@@ -206,6 +206,15 @@ class AudioPlayerManager(private val context: Context) {
     @Volatile private var currentVolume: Float = 1.0f
     @Volatile private var isDubbingMuted: Boolean = false
     @Volatile private var currentVoicePersona: String = "Puck"
+    // FIX51: preset voice id the model is speaking with this
+    // session ("" = the model mirrors each speaker). Set once at
+    // session start, next to setVoicePersona; reset in stop().
+    // While a fixed voice is on, the persona DSP below is skipped:
+    // the filter was tuned for the mirrored actor voice, and
+    // reshaping the chosen preset voice on top would distort it
+    // (e.g. Puck's presence boost on Charon's already-low voice).
+    // FIX50 AGC + limiter + slider gain still apply either way.
+    @Volatile private var fixedDubVoice: String = ""
     @Volatile private var currentPlaybackSpeed: Float = 1.0f
 
     // FIX50: dub-voice level normalization (AGC) + output level meter.
@@ -257,6 +266,18 @@ class AudioPlayerManager(private val context: Context) {
     fun setVoicePersona(persona: String) {
         currentVoicePersona = persona
         Log.d(TAG, "Active voice persona set to: $persona")
+    }
+
+    /** FIX51: which preset voice the model is speaking with this
+     *  session ("" = mirroring the speaker). Only the session-start
+     *  value matters — the model voice is fixed when the session is
+     *  set up, so this is NOT live-collected mid-session (unlike
+     *  setVoicePersona): changing the picker mid-session takes
+     *  effect from the next session, and the DSP skip follows the
+     *  session's voice, not the latest preference. */
+    fun setFixedDubVoice(voiceId: String) {
+        fixedDubVoice = voiceId
+        Log.d(TAG, "Fixed dub voice set to: ${voiceId.ifEmpty { "(mirror speaker)" }} — persona DSP ${if (voiceId.isEmpty()) "active" else "skipped"}")
     }
 
     /**
@@ -422,6 +443,11 @@ class AudioPlayerManager(private val context: Context) {
                     // shaping), into a scratch buffer. FIX50: the
                     // filter changes the peak, so the chunk peak must
                     // be measured AFTER the filter, before any gain.
+                    // FIX51: skipped entirely while a fixed dub voice
+                    // is on — the sample passes through unchanged (the
+                    // preset voice must not be reshaped on top). The
+                    // persona filter only runs when the model mirrors
+                    // the speaker (fixedDubVoice empty).
                     var chunkPeak = 0f
                     for (i in 0 until numSamples) {
                         val byteIndex = i * 2
@@ -429,31 +455,33 @@ class AudioPlayerManager(private val context: Context) {
                         val high = chunk[byteIndex + 1].toInt()
                         var sample = ((high shl 8) or low).toShort().toFloat()
 
-                        sample = when (persona) {
-                            "Charon" -> {
-                                // Deep & Resonant: warm low-end boost and smooth high roll-off
-                                val filtered = (sample * 0.70f) + (prevSample * 0.30f)
-                                filtered * 1.08f
+                        if (fixedDubVoice.isEmpty()) {
+                            sample = when (persona) {
+                                "Charon" -> {
+                                    // Deep & Resonant: warm low-end boost and smooth high roll-off
+                                    val filtered = (sample * 0.70f) + (prevSample * 0.30f)
+                                    filtered * 1.08f
+                                }
+                                "Puck" -> {
+                                    // Energetic & Crisp: presence high-shelf boost
+                                    val diff = sample - prevSample
+                                    (sample * 0.85f) + (diff * 0.28f)
+                                }
+                                "Aoede" -> {
+                                    // Melodic & Warm: balanced harmonic warmth
+                                    (sample * 0.82f) + (prevSample * 0.18f)
+                                }
+                                "Fenrir" -> {
+                                    // Authoritative & Bold: firm dynamic presence
+                                    val diff = sample - prevSample
+                                    (sample * 0.90f) + (diff * 0.18f)
+                                }
+                                "Kore" -> {
+                                    // Gentle & Calm: gentle softening
+                                    (sample * 0.75f) + (prevSample * 0.25f)
+                                }
+                                else -> sample
                             }
-                            "Puck" -> {
-                                // Energetic & Crisp: presence high-shelf boost
-                                val diff = sample - prevSample
-                                (sample * 0.85f) + (diff * 0.28f)
-                            }
-                            "Aoede" -> {
-                                // Melodic & Warm: balanced harmonic warmth
-                                (sample * 0.82f) + (prevSample * 0.18f)
-                            }
-                            "Fenrir" -> {
-                                // Authoritative & Bold: firm dynamic presence
-                                val diff = sample - prevSample
-                                (sample * 0.90f) + (diff * 0.18f)
-                            }
-                            "Kore" -> {
-                                // Gentle & Calm: gentle softening
-                                (sample * 0.75f) + (prevSample * 0.25f)
-                            }
-                            else -> sample
                         }
                         prevSample = sample
                         normScratch[i] = sample
@@ -684,6 +712,10 @@ class AudioPlayerManager(private val context: Context) {
         // empty level meter (no stale loudness carried over).
         normGain = 1.0f
         levelEma = 0f
+
+        // FIX51: a new session starts with no fixed voice until the
+        // service sets it again (mirroring until then).
+        fixedDubVoice = ""
 
         // FIX44: stop watching output-device changes.
         HeadphoneRouter.unregisterCallback(audioManager, deviceCallback)

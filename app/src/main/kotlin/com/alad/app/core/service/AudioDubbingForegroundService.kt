@@ -215,6 +215,13 @@ class AudioDubbingForegroundService : Service() {
                 val originalVolume = repository.originalVolumeFlow.first()
                 val isOriginalMuted = repository.isOriginalMutedFlow.first()
                 val voicePersona = repository.voicePersonaFlow.first()
+                // FIX51: fixed dub voice for this session ("" =
+                // mirror the speaker). Read once at session start —
+                // the model voice is fixed when the session is set
+                // up, so changing the picker mid-session takes
+                // effect from the next dub start, like the
+                // external-app switch.
+                val dubVoice = repository.dubVoiceFlow.first()
                 val dubbingMode = repository.dubbingModeFlow.first()
                 val showDualSubtitles = repository.showDualSubtitlesFlow.first()
                 val externalAppMode = repository.externalAppModeFlow.first()
@@ -333,6 +340,10 @@ class AudioDubbingForegroundService : Service() {
                             val lang = repository.targetLangFlow.first()
                             val dialect = repository.targetDialectFlow.first()
                             val voice = repository.voicePersonaFlow.first()
+                            // FIX51: reconnects open a new session, so
+                            // the fixed voice must be re-read and
+                            // re-sent here too (same as voicePersona).
+                            val reconnectDubVoice = repository.dubVoiceFlow.first()
                             val mode = repository.dubbingModeFlow.first()
                             val whole = repository.wholeSentenceFlow.first()
                             val spectral = repository.spectralMusicFilterFlow.first()
@@ -348,6 +359,7 @@ class AudioDubbingForegroundService : Service() {
                                 sourceLang = "",
                                 targetLang = lang,
                                 voicePersona = voice,
+                                fixedDubVoice = reconnectDubVoice,
                                 dubbingMode = mode,
                                 targetDialect = dialect,
                                 wholeSentence = whole,
@@ -415,6 +427,12 @@ class AudioDubbingForegroundService : Service() {
                     // (FIX49; was the alarm stream).
                     audioPlayerManager?.start(useAlarmStream = alarmMode)
                     audioPlayerManager?.setVoicePersona(voicePersona)
+                    // FIX51: tell the player which preset voice the
+                    // model is speaking with, so it can skip the
+                    // persona DSP (set once per session, next to
+                    // setVoicePersona — NOT live-collected: the model
+                    // voice is fixed at setup).
+                    audioPlayerManager?.setFixedDubVoice(dubVoice)
                     audioPlayerManager?.setDubbingAudio(volumeRatio, isDubbingMuted)
                     audioPlayerManager?.setOriginalMediaAudio(originalVolume, isOriginalMuted)
                     applyEffectivePlaybackSpeed()
@@ -722,6 +740,7 @@ class AudioDubbingForegroundService : Service() {
                     sourceLang = "",
                     targetLang = targetLang,
                     voicePersona = voicePersona,
+                    fixedDubVoice = dubVoice,
                     dubbingMode = dubbingMode,
                     targetDialect = targetDialect,
                     wholeSentence = wholeSentence,
@@ -823,6 +842,9 @@ class AudioDubbingForegroundService : Service() {
                                 activeLang = newLang
                                 activeDialect = newDialect
                                 val currentVoice = repository.voicePersonaFlow.first()
+                                // FIX51: re-send the fixed voice on this
+                                // reconnect too (new session = new setup).
+                                val currentDubVoice = repository.dubVoiceFlow.first()
                                 val currentMode = repository.dubbingModeFlow.first()
                                 val currentWhole = repository.wholeSentenceFlow.first()
                                 val currentSpectral = repository.spectralMusicFilterFlow.first()
@@ -834,6 +856,7 @@ class AudioDubbingForegroundService : Service() {
                                     sourceLang = "",
                                     targetLang = newLang,
                                     voicePersona = currentVoice,
+                                    fixedDubVoice = currentDubVoice,
                                     dubbingMode = currentMode,
                                     targetDialect = newDialect,
                                     wholeSentence = currentWhole,

@@ -77,6 +77,13 @@ class MainViewModel(private val repository: UserPreferencesRepository) : ViewMod
     val voicePersona: StateFlow<String> = repository.voicePersonaFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "Puck")
 
+    // FIX51: fixed dub voice id ("" = mirror the speaker). Shown on
+    // the main screen instead of the persona name while a preset
+    // voice is on — the persona DSP is skipped then, so showing the
+    // persona would be wrong.
+    val dubVoice: StateFlow<String> = repository.dubVoiceFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferencesRepository.DEFAULT_DUB_VOICE)
+
     init {
         viewModelScope.launch(exceptionHandler) {
             try {

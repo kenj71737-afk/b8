@@ -47,6 +47,10 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
 
     private var isSetupComplete = false
     private var currentVoicePersona = "Puck"
+    // FIX51: fixed dub voice (preset voice id, "" = mirror the
+    // speaker). Sent as speech_config in the setup payload; the
+    // model voice only changes when a new session is set up.
+    private var currentFixedDubVoice = ""
     private var currentDubbingMode = "HYBRID"
     private var currentTargetDialect = ""
     private var currentWholeSentence = false // FIX35: chờ hết câu rồi dịch cả câu
@@ -70,12 +74,14 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
         sourceLang: String,
         targetLang: String,
         voicePersona: String = "Puck",
+        fixedDubVoice: String = "",
         dubbingMode: String = "HYBRID",
         targetDialect: String = "",
         wholeSentence: Boolean = false,
         spectralMusicFilter: Boolean = true
     ) {
         currentVoicePersona = voicePersona
+        currentFixedDubVoice = fixedDubVoice
         currentDubbingMode = dubbingMode
         currentTargetDialect = targetDialect
         currentWholeSentence = wholeSentence
@@ -93,7 +99,7 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
                 if (webSocket !== this@ALADWebSocketManager.webSocket) return
                 Log.d(TAG, "Connected to Gemini Live API")
                 onStatusChanged?.invoke("Connected")
-                sendGeminiSetup(targetLang, currentVoicePersona, currentDubbingMode, currentTargetDialect, currentWholeSentence)
+                sendGeminiSetup(targetLang, currentVoicePersona, currentFixedDubVoice, currentDubbingMode, currentTargetDialect, currentWholeSentence)
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -217,7 +223,7 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
         })
     }
 
-    private fun sendGeminiSetup(targetLang: String, voicePersona: String, dubbingMode: String, targetDialect: String, wholeSentence: Boolean) {
+    private fun sendGeminiSetup(targetLang: String, voicePersona: String, fixedDubVoice: String, dubbingMode: String, targetDialect: String, wholeSentence: Boolean) {
         val targetLangCode = targetLang.split("-")[0]
         val targetLangName = languageDisplayName(targetLangCode)
 
@@ -228,9 +234,21 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
         // FIX17: gemini-3.5-live-translate-preview is a speech-to-speech model.
         // Its only output modality is AUDIO (24 kHz PCM); the old setup asked for
         // TEXT, which this model does not produce, so the session returned no
-        // translation at all. No voiceConfig is sent either: translation mode
-        // preserves the original speaker's voice, and the local voice persona is
-        // applied by AudioPlayerManager's DSP instead.
+        // translation at all.
+        //
+        // FIX51: a fixed dub voice IS now sent, as speech_config — but
+        // only when the user picked one. speech_config is a sibling of
+        // translationConfig inside generationConfig (raw WebSocket,
+        // camelCase keys: speechConfig.voiceConfig.prebuiltVoiceConfig.
+        // voiceName), NOT nested inside translationConfig. The voice
+        // name is sent verbatim as listed by
+        // GET /v1beta/voices?type=prebuilt (verified 05/12/2026).
+        // When fixedDubVoice is empty, no speech_config is sent at
+        // all and the model mirrors each speaker's own voice (the
+        // FIX44-FIX50 behaviour). The local voice persona is applied
+        // by AudioPlayerManager's DSP only in that mirroring case —
+        // when a preset voice is on, the DSP is skipped there, so
+        // the chosen voice is not reshaped on top.
         //
         // System instructions in translation mode may only guide translation and
         // must match targetLanguageCode (Google docs, Nov 2026). Formatting
@@ -261,6 +279,20 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
                         put("targetLanguageCode", targetLangCode)
                         put("echoTargetLanguage", true)
                     })
+
+                    // FIX51: fixed dub voice (see the comment above).
+                    // One preset voice for the whole session: every
+                    // character in the film shares it — that is the
+                    // trade-off of a fixed voice, stated in Settings.
+                    if (fixedDubVoice.isNotEmpty()) {
+                        put("speechConfig", JSONObject().apply {
+                            put("voiceConfig", JSONObject().apply {
+                                put("prebuiltVoiceConfig", JSONObject().apply {
+                                    put("voiceName", fixedDubVoice)
+                                })
+                            })
+                        })
+                    }
                 })
 
                 // Always request incremental simultaneous interpretation, including default settings.
@@ -309,7 +341,7 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
             })
         }
         Log.d(TAG, "Setup message payload: $setupPayload")
-        Log.d(TAG, "Translation target=$targetLangCode voicePersona=$voicePersona (persona is local DSP only, not sent to Gemini)")
+        Log.d(TAG, "Translation target=$targetLangCode voicePersona=$voicePersona fixedDubVoice=${fixedDubVoice.ifEmpty { "(mirror speaker)" }} (persona is local DSP only, not sent to Gemini; the fixed voice, when set, is sent as speech_config)")
         webSocket?.send(setupPayload.toString())
     }
 

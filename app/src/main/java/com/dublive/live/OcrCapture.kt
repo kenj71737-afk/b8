@@ -49,6 +49,19 @@ import java.util.concurrent.Executor
  * OCR never reads the dub it just spoke. When no WebView rect is
  * supplied the band is the full screen's 62%..90% height.
  *
+ * v1.0.42 — ROOT CAUSE of every OCR failure so far: the bitmaps were
+ * recycled before ML Kit read them. `TextRecognizer.process()` is
+ * ASYNC (MobileVisionBase queues the detection on ML Kit's executor
+ * and returns a Task immediately), and `InputImage.fromBitmap()`
+ * holds the bitmap BY REFERENCE (no copy) — but `pollOnce()` recycled
+ * both bitmaps in its `finally` microseconds after `process()`
+ * returned, so the VisionKit pipeline always read a recycled bitmap
+ * and every single detection failed with "Failed to run text
+ * recognizer". The bitmaps now live until the Task completes (they
+ * are recycled exactly once, in the completion callback). The crop
+ * is also computed against the TRUE image size, not the padded
+ * bitmap width (see [cropSubtitleBand]).
+ *
  * Runs on its own HandlerThread ("DubLive-OCR"): the bitmap copy,
  * crop and the ML Kit Task callbacks all stay off the main thread.
  * The caller (DubbingService) owns the lifecycle: [start] once,
@@ -110,6 +123,21 @@ class OcrCapture(
     @Volatile private var ocrInFlight = false
     @Volatile private var lastEmittedText: String? = null
     private var ocrFailedReported = false
+    /** v1.0.42 — the bitmaps of the in-flight OCR Task. They MUST stay
+     * alive until ML Kit finishes reading them (process() is async),
+     * so they are recycled exactly once in the Task's completion
+     * callback — never in pollOnce()'s finally. Kept in a field so
+     * [close] can still free them if the callback never runs (the
+     * OCR thread was quit while a Task was in flight). */
+    @Volatile private var pendingBitmaps: Array<Bitmap>? = null
+    /** v1.0.42 — consecutive recognizer failures. A single failure no
+     * longer kills OCR for the session: the poll keeps running and
+     * the recognizer is recreated once after 2 consecutive failures
+     * (transient first-run model loading). Only after 3 consecutive
+     * failures following a recreate is the error reported + polling
+     * stopped. */
+    private var ocrFailures = 0
+    private var ocrRecognizerRecreated = false
     /** v1.0.41 — stall tracking (see STALL_MS / onStalled):
      * framesSeen counts frames that actually arrived; the poll
      * reports once when none has arrived for a while. */
@@ -135,6 +163,9 @@ class OcrCapture(
         startMs = System.currentTimeMillis()
         framesSeen = 0
         stallReported = false
+        ocrFailures = 0
+        ocrRecognizerRecreated = false
+        pendingBitmaps = null
         try {
             thread = HandlerThread("DubLive-OCR").apply { start() }
             handler = Handler(thread!!.looper)
@@ -193,23 +224,27 @@ class OcrCapture(
             try { onFirstFrame() } catch (_: Exception) { }
         }
         framesSeen++
-        try {
-            val bitmap = imageToBitmap(image) ?: return
-            try {
-                val crop = cropSubtitleBand(bitmap) ?: return
-                try {
-                    runOcr(crop)
-                } finally {
-                    if (crop !== bitmap) {
-                        try { crop.recycle() } catch (_: Exception) { }
-                    }
-                }
-            } finally {
-                try { bitmap.recycle() } catch (_: Exception) { }
-            }
+        // v1.0.42 — the true frame size (the bitmap from imageToBitmap
+        // is wider: it includes the Image row-stride padding, see
+        // below). The crop is computed against the TRUE size.
+        val imgW = image.width
+        val imgH = image.height
+        val bitmap = try {
+            imageToBitmap(image)
         } finally {
             try { image.close() } catch (_: Exception) { }
+        } ?: return
+        val crop = cropSubtitleBand(bitmap, imgW, imgH)
+        if (crop == null) {
+            try { bitmap.recycle() } catch (_: Exception) { }
+            return
         }
+        // v1.0.42 — runOcr takes OWNERSHIP of both bitmaps: they are
+        // recycled exactly once in the ML Kit Task's completion
+        // callback, NOT here. Recycling them in this method's
+        // finally (as v1.0.39-41 did) freed the pixels before ML
+        // Kit's async pipeline read them, so every detection failed.
+        runOcr(crop, bitmap)
     }
 
     /** Convert an RGBA_8888 Image to a Bitmap (handles row stride
@@ -232,11 +267,20 @@ class OcrCapture(
         }
     }
 
-    /** Crop the subtitle band out of a full-screen bitmap (capture
-     * coordinates). Returns null when the band is degenerate. */
-    private fun cropSubtitleBand(bitmap: Bitmap): Bitmap? {
-        val capW = bitmap.width
-        val capH = bitmap.height
+    /** Crop the subtitle band out of a full-screen bitmap.
+     * [trueW]/[trueH] are the real frame size: the bitmap from
+     * [imageToBitmap] is WIDER than the frame (it keeps the Image
+     * row-stride padding columns on the right, so pixel (x, y) still
+     * maps to image pixel (x, y) — see [imageToBitmap]). v1.0.42:
+     * the band used to be computed against bitmap.width/height, so
+     * with any row padding the crop was shifted right / too wide
+     * and could include padding garbage. The band is now computed
+     * against the true frame size; the crop rectangle always stays
+     * inside the true image area. Returns null when the band is
+     * degenerate. */
+    private fun cropSubtitleBand(bitmap: Bitmap, trueW: Int, trueH: Int): Bitmap? {
+        val capW = trueW
+        val capH = trueH
         // WebView rect in capture pixels (fractions of the screen,
         // scaled by the capture size). Fall back to the full screen.
         val r = webRectF
@@ -269,39 +313,134 @@ class OcrCapture(
         }
     }
 
-    /** Run the Chinese recognizer on the cropped subtitle band. */
-    private fun runOcr(crop: Bitmap) {
-        val rec = recognizer ?: return
+    /** Run the Chinese recognizer on the cropped subtitle band.
+     * Takes OWNERSHIP of [crop] and [bitmap]: they are recycled
+     * exactly once, in the Task's completion callback.
+     *
+     * v1.0.42 — WHY: `TextRecognizer.process()` is ASYNC
+     * (MobileVisionBase queues the detection on ML Kit's executor
+     * and returns a Task immediately) and `InputImage.fromBitmap()`
+     * holds the bitmap BY REFERENCE (no copy). v1.0.39-41 recycled
+     * both bitmaps in `pollOnce()`'s `finally` microseconds after
+     * `process()` returned — before ML Kit's pipeline ever read the
+     * pixels — so EVERY detection failed with "Failed to run text
+     * recognizer". The bitmaps now stay alive until the Task
+     * completes; the completion callback recycles them in its own
+     * `finally`, so they are freed on success, on failure, and
+     * even if the result handler throws. */
+    private fun runOcr(crop: Bitmap, bitmap: Bitmap) {
+        val rec = recognizer
+        if (rec == null) {
+            recyclePair(crop, bitmap)
+            return
+        }
         ocrInFlight = true
+        pendingBitmaps = arrayOf(crop, bitmap)
         val input = InputImage.fromBitmap(crop, 0)
         val exec = Executor { cmd -> handler?.post(cmd) }
-        rec.process(input)
-            .addOnSuccessListener(exec) { text ->
-                ocrInFlight = false
-                if (closed) return@addOnSuccessListener
-                try {
-                    handleOcrResult(text.text)
-                } catch (e: Exception) {
-                    Log.w(TAG, "ocr result failed", e)
+        try {
+            rec.process(input).addOnCompleteListener(exec) { task ->
+            ocrInFlight = false
+            try {
+                if (task.isSuccessful) {
+                    ocrFailures = 0
+                    if (!closed) {
+                        try {
+                            val text = task.result?.text
+                            if (text != null) handleOcrResult(text)
+                        } catch (e: Exception) {
+                            Log.w(TAG, "ocr result failed", e)
+                        }
+                    }
+                } else {
+                    val e = task.exception
+                    ocrFailures++
+                    Log.w(TAG, "ocr recognizer failed (attempt $ocrFailures)", e)
+                    if (closed) {
+                        // Session ended while the Task was in flight:
+                        // just free the bitmaps (below), no reporting.
+                    } else if (ocrFailures == 2 && !ocrRecognizerRecreated) {
+                        // Transient first-run failure (model still
+                        // loading): rebuild the recognizer once and
+                        // keep polling — do not report yet.
+                        ocrRecognizerRecreated = true
+                        ocrFailures = 0
+                        recreateRecognizer()
+                        Log.i(TAG, "ocr recognizer recreated after failures, retrying")
+                    } else if (ocrFailures >= 3) {
+                        // Still failing after a recreate: this is a
+                        // real, repeatable failure — report it (with
+                        // the full cause chain, so the status says
+                        // WHY, not just "Failed to run") and stop
+                        // polling instead of spamming the log.
+                        if (!ocrFailedReported) {
+                            ocrFailedReported = true
+                            onError("OCR: đọc chữ lỗi (${causeChain(e)})")
+                            try { handler?.removeCallbacks(pollRunnable) } catch (_: Exception) { }
+                        }
+                    }
+                    // 1st failure (or after a recreate): keep
+                    // polling — the next frame retries silently.
                 }
+            } finally {
+                // The bitmaps die here, AFTER ML Kit has read them.
+                pendingBitmaps = null
+                recyclePair(crop, bitmap)
             }
-            .addOnFailureListener(exec) { e ->
-                ocrInFlight = false
-                if (closed) return@addOnFailureListener
-                // A missing/broken model fails every poll — report
-                // once and stop polling instead of spamming the log
-                // and the status line.
-                // v1.0.40 — OCR is exclusive: the error must NOT
-                // promise an audio fallback (there is none any
-                // more); the service shows this message as the OCR
-                // status and waits.
-                if (!ocrFailedReported) {
-                    ocrFailedReported = true
-                    Log.w(TAG, "ocr recognizer failed", e)
-                    onError("OCR: đọc chữ lỗi (${e.message})")
-                    try { handler?.removeCallbacks(pollRunnable) } catch (_: Exception) { }
-                }
             }
+        } catch (e: Exception) {
+            // process() itself threw synchronously (should not
+            // happen — it returns a Task): free the bitmaps and
+            // let the next poll retry.
+            Log.w(TAG, "ocr process call failed", e)
+            ocrInFlight = false
+            pendingBitmaps = null
+            recyclePair(crop, bitmap)
+        }
+    }
+
+    /** Recycle both bitmaps of one OCR attempt. Safe to call twice
+     * (Bitmap.recycle() is idempotent) — the completion callback
+     * and [close] may both reach for the same pair. */
+    private fun recyclePair(crop: Bitmap, bitmap: Bitmap) {
+        try { if (crop !== bitmap) crop.recycle() } catch (_: Exception) { }
+        try { bitmap.recycle() } catch (_: Exception) { }
+    }
+
+    /** Rebuild the recognizer (called on the OCR thread, with no Task
+     * in flight). Used once per session after consecutive failures,
+     * in case the first recognizer instance is stuck in a bad state
+     * (e.g. its native pipeline failed to initialise). */
+    private fun recreateRecognizer() {
+        try { recognizer?.close() } catch (_: Exception) { }
+        recognizer = null
+        try {
+            recognizer = TextRecognition.getClient(
+                ChineseTextRecognizerOptions.Builder().build()
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "ocr recognizer recreate failed", e)
+            recognizer = null
+        }
+    }
+
+    /** The exception message plus its cause chain (up to 3 levels),
+     * so the status shows the REAL reason: e.g. "Failed to run text
+     * recognizer text-recognition-chinese ← VisionKit pipeline
+     * returns empty result." instead of only the top line. */
+    private fun causeChain(e: Throwable?): String {
+        val parts = ArrayList<String>()
+        var t = e
+        var depth = 0
+        while (t != null && depth < 3) {
+            val m = t.message
+            if (!m.isNullOrBlank() && (parts.isEmpty() || parts.last() != m)) {
+                parts.add(m)
+            }
+            t = t.cause
+            depth++
+        }
+        return if (parts.isEmpty()) (e?.toString() ?: "không rõ lý do") else parts.joinToString(" ← ")
     }
 
     /** Clean + dedup an OCR result; report it only when it is a new
@@ -350,6 +489,15 @@ class OcrCapture(
         imageReader = null
         try { recognizer?.close() } catch (_: Exception) { }
         recognizer = null
+        // v1.0.42 — a Task may still be in flight (its completion
+        // callback may never run once the thread is quit): free its
+        // bitmaps here too. recycle() is idempotent, so a race with
+        // the callback is harmless.
+        try {
+            val p = pendingBitmaps
+            pendingBitmaps = null
+            if (p != null && p.size == 2) recyclePair(p[0], p[1])
+        } catch (_: Exception) { }
         try { thread?.quitSafely() } catch (_: Exception) { }
         thread = null
         handler = null

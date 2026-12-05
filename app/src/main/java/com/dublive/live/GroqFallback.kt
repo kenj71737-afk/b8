@@ -36,6 +36,12 @@ import java.util.concurrent.TimeUnit
  *   Only if all three fail does it fall back to Gemini text models,
  *   in order gemini-3.5-flash-lite -> gemini-3.5-flash, never stopping
  *   at the first 404.
+ * - v1.0.35 — "Chế độ dịch chuẩn" (accurate mode) is Groq-ONLY:
+ *   the user decided 05/12 ("chuyển qua Groq luôn không qua
+ *   Gemini dịch") that this mode never calls Gemini translation.
+ *   All-3-Groq-failed is a terminal error there, never a bounce
+ *   to Gemini. The Groq-first -> Gemini-text order above is kept
+ *   ONLY for the Live-fallback path (accurateMode=false).
  * - v1.0.25 — llama-3.3-70b-versatile is GONE from the Groq free tier
  *   (removed 16/8/2026; the current key lists only 11 models, no
  *   Llama), and gemini-2.5-flash / 2.0-flash / 1.5-flash are all dead
@@ -79,19 +85,20 @@ class GroqFallback(
     }
 
     /** Transcribe one finished utterance (16 kHz mono PCM) then translate it.
-     * v1.0.33 — [geminiFirst] ("Chế độ dịch chuẩn"): Gemini text
-     * translates FIRST (most faithful to the meaning), Groq chat is
-     * only the fallback. Default false = the old order (Groq first,
-     * Gemini text fallback). */
-    fun transcribeAndTranslate(pcm16k: ByteArray, listener: Listener, geminiFirst: Boolean = false) {
+     * v1.0.35 — [accurateMode] ("Chế độ dịch chuẩn"): Groq chat
+     * translates, and it is the ONLY translator in this mode (user
+     * 05/12: no Gemini translation here). Default false = the old
+     * order (Groq first, Gemini text fallback) for the Live-
+     * fallback path. */
+    fun transcribeAndTranslate(pcm16k: ByteArray, listener: Listener, accurateMode: Boolean = false) {
         if (groqKey.isEmpty()) {
             listener.onError("Chưa có key Groq — nhập key Groq trong Cài đặt rồi Dừng lồng tiếng hẳn và Bắt đầu lại để key mới có tác dụng")
             return
         }
-        transcribeWithModel(pcm16k, listener, 0, geminiFirst)
+        transcribeWithModel(pcm16k, listener, 0, accurateMode)
     }
 
-    private fun transcribeWithModel(pcm16k: ByteArray, listener: Listener, modelIndex: Int, geminiFirst: Boolean = false) {
+    private fun transcribeWithModel(pcm16k: ByteArray, listener: Listener, modelIndex: Int, accurateMode: Boolean = false) {
         val model = WHISPER_MODELS[modelIndex]
         val wav = pcmToWav(pcm16k, 16000)
         val body = MultipartBody.Builder().setType(MultipartBody.FORM)
@@ -118,7 +125,7 @@ class GroqFallback(
                         // Model id rejected (400/404): try the Turbo model once.
                         if ((code == 400 || code == 404) && modelIndex + 1 < WHISPER_MODELS.size) {
                             listener.onProgress("Whisper $model HTTP $code, thử ${WHISPER_MODELS[modelIndex + 1]}…")
-                            transcribeWithModel(pcm16k, listener, modelIndex + 1, geminiFirst)
+                            transcribeWithModel(pcm16k, listener, modelIndex + 1, accurateMode)
                             return
                         }
                         listener.onError("Whisper HTTP $code (model $model)")
@@ -141,7 +148,7 @@ class GroqFallback(
                         listener.onError("Groq nghe được nhưng câu không có nghĩa nên bỏ qua (model $model): \"${text.take(60)}\"")
                         return
                     }
-                    translate(text, listener, geminiFirst)
+                    translate(text, listener, accurateMode)
                 }
             }
         })
@@ -166,17 +173,17 @@ class GroqFallback(
         return words.size >= 3 && words.distinct().size <= 2
     }
 
-    /** Translate via Groq chat first, then Gemini text models.
-     * v1.0.33 — [geminiFirst] ("Chế độ dịch chuẩn") reverses the
-     * order: Gemini text first, Groq chat only when Gemini fails
-     * (the faithful-translation order — Gemini sees the whole
-     * sentence). */
-    private fun translate(sourceText: String, listener: Listener, geminiFirst: Boolean = false) {
-        if (geminiFirst) {
-            translateViaGemini(sourceText, listener, 0, mutableListOf(), geminiFirst = true)
-        } else {
-            translateViaGroq(sourceText, listener, 0, mutableListOf())
-        }
+    /** Translate one transcribed sentence.
+     * v1.0.35 — [accurateMode] ("Chế độ dịch chuẩn", user chốt
+     * 05/12: "chuyển qua Groq luôn không qua Gemini dịch"): Groq
+     * chat translates and is the ONLY translator — all 3 Groq
+     * models failing is a terminal error, never a bounce to
+     * Gemini (the v1.0.33 order, Gemini first with Groq backup,
+     * is gone). Default false = the old order, kept for the
+     * Live-fallback path: Groq chat first, Gemini text only
+     * when Groq is exhausted. */
+    private fun translate(sourceText: String, listener: Listener, accurateMode: Boolean = false) {
+        translateViaGroq(sourceText, listener, 0, mutableListOf(), accurateMode = accurateMode)
     }
 
     private fun translateViaGroq(
@@ -184,15 +191,17 @@ class GroqFallback(
         listener: Listener,
         modelIndex: Int,
         errors: MutableList<String>,
-        geminiAlreadyTried: Boolean = false
+        accurateMode: Boolean = false
     ) {
         if (modelIndex >= GROQ_CHAT_MODELS.size) {
-            // v1.0.33 — in accurate mode Gemini was already tried
-            // first: do NOT call it again (it would retry the same
-            // failing models), report the combined errors instead.
-            if (geminiAlreadyTried) {
+            // v1.0.35 — accurate mode: Groq is the ONLY translator
+            // (user 05/12: no Gemini translation in this mode), so
+            // all-3-failed is terminal — report it and stop, never
+            // bounce to Gemini. Old order (accurateMode=false):
+            // Groq exhausted, fall through to Gemini text.
+            if (accurateMode) {
                 listener.onError(
-                    (errors + "Dịch Groq lỗi cả 3 model (120b, 20b, Qwen)").joinToString("; ")
+                    (errors + "Dịch Groq lỗi cả 3 model (120b, 20b, Qwen) — chế độ dịch chuẩn chỉ dùng Groq, không qua Gemini dịch (Groq hết lượt?)").joinToString("; ")
                 )
                 return
             }
@@ -223,16 +232,16 @@ class GroqFallback(
         http.newCall(req).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 errors.add("Dịch Groq $model lỗi mạng: ${e.message}")
-                listener.onProgress("Dịch Groq $model lỗi mạng, thử ${nextGroqOrGemini(modelIndex, geminiAlreadyTried)}…")
-                translateViaGroq(sourceText, listener, modelIndex + 1, errors, geminiAlreadyTried)
+                listener.onProgress("Dịch Groq $model lỗi mạng, thử ${nextGroqOrGemini(modelIndex, accurateMode)}…")
+                translateViaGroq(sourceText, listener, modelIndex + 1, errors, accurateMode)
             }
 
             override fun onResponse(call: Call, response: Response) {
                 response.use {
                     if (!it.isSuccessful) {
                         errors.add("Dịch Groq $model HTTP ${it.code}")
-                        listener.onProgress("Dịch Groq $model HTTP ${it.code}, thử ${nextGroqOrGemini(modelIndex, geminiAlreadyTried)}…")
-                        translateViaGroq(sourceText, listener, modelIndex + 1, errors, geminiAlreadyTried)
+                        listener.onProgress("Dịch Groq $model HTTP ${it.code}, thử ${nextGroqOrGemini(modelIndex, accurateMode)}…")
+                        translateViaGroq(sourceText, listener, modelIndex + 1, errors, accurateMode)
                         return
                     }
                     try {
@@ -241,67 +250,51 @@ class GroqFallback(
                             .getJSONObject("message").getString("content").trim()
                         if (out.isEmpty() || !SpeechFilter.isMeaningful(out)) {
                             errors.add("Dịch Groq $model trả về rỗng/không có nghĩa")
-                            listener.onProgress("Dịch Groq $model trả về rỗng, thử ${nextGroqOrGemini(modelIndex, geminiAlreadyTried)}…")
-                            translateViaGroq(sourceText, listener, modelIndex + 1, errors, geminiAlreadyTried)
+                            listener.onProgress("Dịch Groq $model trả về rỗng, thử ${nextGroqOrGemini(modelIndex, accurateMode)}…")
+                            translateViaGroq(sourceText, listener, modelIndex + 1, errors, accurateMode)
                             return
                         }
                         listener.onTranslated(out)
                     } catch (e: Exception) {
                         errors.add("Dịch Groq $model không đọc được bản dịch: ${e.message}")
-                        listener.onProgress("Dịch Groq $model lỗi đọc kết quả, thử ${nextGroqOrGemini(modelIndex, geminiAlreadyTried)}…")
-                        translateViaGroq(sourceText, listener, modelIndex + 1, errors, geminiAlreadyTried)
+                        listener.onProgress("Dịch Groq $model lỗi đọc kết quả, thử ${nextGroqOrGemini(modelIndex, accurateMode)}…")
+                        translateViaGroq(sourceText, listener, modelIndex + 1, errors, accurateMode)
                     }
                 }
             }
         })
     }
 
-    private fun nextGroqOrGemini(groqIndex: Int, geminiAlreadyTried: Boolean = false): String =
+    private fun nextGroqOrGemini(groqIndex: Int, accurateMode: Boolean = false): String =
         if (groqIndex + 1 < GROQ_CHAT_MODELS.size) "Groq ${GROQ_CHAT_MODELS[groqIndex + 1]}"
-        else if (geminiAlreadyTried) "hết model"
+        else if (accurateMode) "hết model"
         else "Gemini ${GEMINI_TEXT_MODELS[0]}"
 
     /**
-     * v1.0.33 — [geminiFirst] ("Chế độ dịch chuẩn"): Gemini is the
-     * PRIMARY translator; when both Gemini models fail, the chain
-     * falls through to Groq chat (geminiAlreadyTried=true, so Groq
-     * does NOT bounce back to Gemini again). [priorErrors] holds
-     * the errors collected so far (Groq errors in the old order,
-     * Gemini errors in the new order). [withThinking] is really
-     * "send the thinkingConfig": true sends thinkingBudget=0
-     * (thinking OFF — the v1.0.30 speed fix); the HTTP-400 retry
-     * sends it as false (no thinkingConfig at all).
+     * Gemini text translation — reached ONLY from the old order
+     * (translateViaGroq when all 3 Groq models fail), i.e. the
+     * Live-fallback path. v1.0.35: accurate mode ("Chế độ dịch
+     * chuẩn") never calls this — Groq is its only translator.
+     * [priorErrors] holds the Groq errors collected so far.
+     * [withThinking] is really "send the thinkingConfig": true
+     * sends thinkingBudget=0 (thinking OFF — the v1.0.30 speed
+     * fix); the HTTP-400 retry sends it as false (no
+     * thinkingConfig at all).
      */
     private fun translateViaGemini(
         sourceText: String,
         listener: Listener,
         modelIndex: Int,
         priorErrors: MutableList<String>,
-        withThinking: Boolean = true,
-        geminiFirst: Boolean = false
+        withThinking: Boolean = true
     ) {
         if (geminiKey.isEmpty()) {
-            // v1.0.33 — accurate mode without a Gemini key: the
-            // Groq fallback still translates (no crash, no dead
-            // end); the user is told on the status line.
-            if (geminiFirst) {
-                listener.onProgress("Chế độ dịch chuẩn: chưa có key Gemini, dùng Groq dịch…")
-                translateViaGroq(sourceText, listener, 0, priorErrors, geminiAlreadyTried = true)
-                return
-            }
             listener.onError(
                 (priorErrors + "Thiếu key Gemini để dịch text").joinToString("; ")
             )
             return
         }
         if (modelIndex >= GEMINI_TEXT_MODELS.size) {
-            // v1.0.33 — accurate mode: both Gemini models failed,
-            // fall through to Groq chat as the backup translator.
-            if (geminiFirst) {
-                listener.onProgress("Chế độ dịch chuẩn: Gemini lỗi cả 2 model, dùng Groq dịch…")
-                translateViaGroq(sourceText, listener, 0, priorErrors, geminiAlreadyTried = true)
-                return
-            }
             listener.onError(
                 (priorErrors + "Dịch Gemini lỗi cả 2 model (3.5-flash-lite, 3.5-flash)").joinToString("; ")
             )
@@ -325,8 +318,8 @@ class GroqFallback(
             // thinkingConfig (trả 400 INVALID_ARGUMENT, đã kiểm chứng
             // 04/12) nên chỉ gửi cho 3.5-flash; lite giữ nguyên như cũ.
             // v1.0.33 — "Gemini dịch, tắt thinking" (user chốt 05/12):
-            // thinking TẮT cũng là mặc định của chế độ dịch chuẩn — câu
-            // dịch ra nhanh, vẫn nhìn nguyên câu nên chuẩn nghĩa hơn Live.
+            // thinking TẮT cho đường dịch chữ này — câu dịch ra
+            // nhanh, vẫn nhìn nguyên câu nên chuẩn nghĩa hơn Live.
             if (model == "gemini-3.5-flash" && withThinking) {
                 put("generationConfig", JSONObject().apply {
                     put("thinkingConfig", JSONObject().apply {
@@ -341,8 +334,8 @@ class GroqFallback(
             .build()
         http.newCall(req).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                listener.onProgress("Dịch Gemini $model lỗi mạng, thử ${GEMINI_TEXT_MODELS.getOrNull(modelIndex + 1) ?: if (geminiFirst) "Groq" else "hết model"}…")
-                translateViaGemini(sourceText, listener, modelIndex + 1, priorErrors, withThinking, geminiFirst)
+                listener.onProgress("Dịch Gemini $model lỗi mạng, thử ${GEMINI_TEXT_MODELS.getOrNull(modelIndex + 1) ?: "hết model"}…")
+                translateViaGemini(sourceText, listener, modelIndex + 1, priorErrors, withThinking)
             }
 
             override fun onResponse(call: Call, response: Response) {
@@ -354,11 +347,11 @@ class GroqFallback(
                         // Cấu hình mới không bao giờ được làm chết đường dịch.
                         if (it.code == 400 && withThinking && model == "gemini-3.5-flash") {
                             listener.onProgress("Dịch text $model từ chối thinkingConfig, thử lại không tắt thinking…")
-                            translateViaGemini(sourceText, listener, modelIndex, priorErrors, withThinking = false, geminiFirst = geminiFirst)
+                            translateViaGemini(sourceText, listener, modelIndex, priorErrors, withThinking = false)
                             return
                         }
-                        listener.onProgress("Dịch text $model HTTP ${it.code}, thử ${GEMINI_TEXT_MODELS.getOrNull(modelIndex + 1) ?: if (geminiFirst) "Groq" else "hết model"}…")
-                        translateViaGemini(sourceText, listener, modelIndex + 1, priorErrors, withThinking, geminiFirst)
+                        listener.onProgress("Dịch text $model HTTP ${it.code}, thử ${GEMINI_TEXT_MODELS.getOrNull(modelIndex + 1) ?: "hết model"}…")
+                        translateViaGemini(sourceText, listener, modelIndex + 1, priorErrors, withThinking)
                         return
                     }
                     try {
@@ -369,29 +362,14 @@ class GroqFallback(
                         if (SpeechFilter.isMeaningful(out)) {
                             listener.onTranslated(out)
                         } else {
-                            // v1.0.33 — accurate mode: an empty/meaningless
-                            // Gemini answer is a failure like any other —
-                            // advance to the next model (or Groq), never a
-                            // dead end. Old order: Groq already failed, so
-                            // this stays terminal.
+                            // Groq already failed before Gemini was
+                            // reached, so an empty answer is terminal.
                             priorErrors.add("Dịch Gemini $model trả về rỗng/không có nghĩa")
-                            if (geminiFirst) {
-                                listener.onProgress("Dịch Gemini $model trả về rỗng, thử ${GEMINI_TEXT_MODELS.getOrNull(modelIndex + 1) ?: "Groq"}…")
-                                translateViaGemini(sourceText, listener, modelIndex + 1, priorErrors, withThinking, geminiFirst)
-                            } else {
-                                listener.onError("Dịch Gemini $model trả về rỗng/không có nghĩa; " + priorErrors.joinToString("; "))
-                            }
+                            listener.onError("Dịch Gemini $model trả về rỗng/không có nghĩa; " + priorErrors.joinToString("; "))
                         }
                     } catch (e: Exception) {
-                        // v1.0.33 — same advance-on-failure rule as the
-                        // empty-answer branch above.
                         priorErrors.add("Không đọc được bản dịch Gemini $model: ${e.message}")
-                        if (geminiFirst) {
-                            listener.onProgress("Không đọc được bản dịch Gemini $model, thử ${GEMINI_TEXT_MODELS.getOrNull(modelIndex + 1) ?: "Groq"}…")
-                            translateViaGemini(sourceText, listener, modelIndex + 1, priorErrors, withThinking, geminiFirst)
-                        } else {
-                            listener.onError("Không đọc được bản dịch Gemini $model: ${e.message}; " + priorErrors.joinToString("; "))
-                        }
+                        listener.onError("Không đọc được bản dịch Gemini $model: ${e.message}; " + priorErrors.joinToString("; "))
                     }
                 }
             }

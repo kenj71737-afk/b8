@@ -111,15 +111,37 @@ Caveats, stated honestly:
   fixed voice still sounds worse than 3.5, the A/B test (FIX49 vs
   FIX50) is still open — but that is a separate decision, not this one.
 
-## Verification (to be filled by the build run)
+## Verification (build run 05/12)
 
 - Base: FIX50 tree verified byte-identical (105/105 blobs) before editing.
-- aapt2: `com.alad.app` versionCode 35 / versionName 1.2.30.
-- Dex markers: `speechConfig`, `prebuiltVoiceConfig`, `voiceName`,
-  `setFixedDubVoice`, `dub_voice`, `charon`, `algenib`, `alnilam`,
-  `aoede`, `achernar`, `callirrhoe`; still present:
-  `gemini-4-live-translate`, `BLUETOOTH_CONNECT`, `routeTrackDetailed`,
-  `tryRepinIfNeeded`, `USAGE_NOTIFICATION`; no FIX45 markers.
+- GitHub: repo `kenj71737-afk/b8`, branch `alda-fix47-gemini4-only`,
+  single commit `da9e8e37485235726534759f2799d557ff2ed7fc`, tag
+  `v1.2.30-fix51`. Main NOT touched (still FIX46 `c21977b9`).
+  Build Actions run `47471572053`, attempt 1 success: job "Build APK"
+  success; the run's conclusion "failure" is only the Create GitHub
+  Release job failing, as with every tag build (ignored). Artifact
+  `alad-apks` id `15912162635`.
+- aapt2: `com.alad.app` versionCode 35 / versionName 1.2.30, Debug APK,
+  57,284,061 bytes, MD5 `549c709e94ab1050db4f5fe4c80d5e1d`.
+- Dex markers (all 10 classes*.dex checked): `speechConfig` (1),
+  `prebuiltVoiceConfig` (1), `voiceName` (1), `setFixedDubVoice` (3),
+  `dubVoice` (9), `charon` (7), `algenib` (4), `alnilam` (4),
+  `aoede` (6), `achernar` (4), `callirrhoe` (4); still present:
+  `gemini-4-live-translate` (1), `BLUETOOTH_CONNECT` (3),
+  `routeTrackDetailed` (1), `tryRepinIfNeeded` (2),
+  `USAGE_NOTIFICATION` (1), `normGain` (1), `softLimit` (2),
+  `alarmTargetFor` (1), `HeadphoneRouter` (20). Zero markers:
+  `gemini-3.5-live-translate-preview`, "Mẫu trễ 60 s", "Mẫu bị bỏ",
+  "Độ trễ tự động", "Trễ hiện tại" (all 0). The lowercase "fenrir" /
+  "puck" hits (2 each) are only the string-resource names
+  `voice_fenrir` / `voice_puck` (persona picker labels) — the capital
+  "Fenrir" / "Puck" hits are the local DSP filter branches, not model
+  voices; "Leda" is 0 everywhere.
+- Manifest unchanged from FIX50 (not among the 11 changed files), so
+  BLUETOOTH_CONNECT is intact by construction.
+- Changed files vs FIX50: exactly 11 (9 code files + build.gradle.kts
+  + this doc). ZIP source: 9,854,676 bytes, MD5
+  `3e8e1b0a32eae93d7764fd0b28d17986`, 138 entries.
 
 ## Phone test
 

@@ -128,7 +128,16 @@ class OcrCapture(
      * the stall. Both default to no-op: the capture works
      * without them, only the diagnosis is poorer. */
     private val onStalled: (String) -> Unit = {},
-    private val onFirstFrame: () -> Unit = {}
+    private val onFirstFrame: () -> Unit = {},
+    /** v1.0.46 — per-poll OCR report (raw lines ML Kit returned,
+     * lines actually emitted after the filters). The service uses
+     * it for the on-screen diagnosis: "reads nothing" (0,0) vs
+     * "reads but filters everything" (N,0) vs "reads + emits".
+     * Without it the service only hears about emitted lines, so
+     * an empty crop / a filter eating every line looks identical
+     * to "OCR is off". Fires on the OCR thread; the caller hops
+     * to main. Default no-op: the capture works without it. */
+    private val onPollResult: (rawLines: Int, emittedLines: Int) -> Unit = { _, _ -> }
 ) {
     companion object {
         private const val TAG = "DubLive-OCR"
@@ -314,15 +323,24 @@ class OcrCapture(
         // v1.0.45 — a new crop deserves a fresh one-time crop log
         // (the pixel rect proves the frame and the crop agree).
         manualCropLogged = false
+        // v1.0.46 — a re-picked region is a FRESH view: the lock
+        // reset below is not enough. A subtitle line already on
+        // screen when the user re-picks was tracked in the OLD
+        // crop — its static counter (and dedup entry) carry over,
+        // so the line is dropped as "static UI" on first sight in
+        // the NEW crop and stays dropped until it leaves the screen
+        // entirely. That is exactly "framed the line, no
+        // translation". The line tracking belongs to the old crop
+        // geometry, so it is cleared with the lock.
         val h = handler
         if (h != null) {
             try {
-                h.post { resetLockState() }
+                h.post { resetLockState(); lineTracks.clear(); emittedLinePolls.clear() }
             } catch (_: Exception) {
-                resetLockState()
+                resetLockState(); lineTracks.clear(); emittedLinePolls.clear()
             }
         } else {
-            resetLockState()
+            resetLockState(); lineTracks.clear(); emittedLinePolls.clear()
         }
         Log.i(TAG, if (rect == null) "ocr manual rect cleared (back to auto)" else "ocr manual rect set: ${rect.joinToString(",")}")
     }
@@ -861,6 +879,9 @@ class OcrCapture(
             }
             // 3. Adaptive lock evidence + phase machine.
             advanceLock(cjkLines, emitted)
+            // v1.0.46 — per-poll report for the on-screen diagnosis
+            // (raw lines ML Kit returned vs lines actually emitted).
+            try { onPollResult(lines.size, emitted.size) } catch (_: Exception) { }
         } catch (e: Exception) {
             Log.w(TAG, "ocr handle lines failed", e)
         }
@@ -876,6 +897,11 @@ class OcrCapture(
             lineTracks.clear()
             prevCandidates = emptyList()
             advancePhase(emittedAny = false)
+            // v1.0.46 — the recognizer saw nothing at all: report
+            // it, so the diagnosis can say "reads nothing" instead
+            // of staying silent (an empty crop / a dead recognizer
+            // looks identical to "no subtitle on screen" otherwise).
+            try { onPollResult(0, 0) } catch (_: Exception) { }
         } catch (e: Exception) {
             Log.w(TAG, "ocr handle empty failed", e)
         }

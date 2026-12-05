@@ -584,6 +584,18 @@ class DubbingService : Service() {
      * (near-duplicate guard in onOcrText: OCR noise must not make
      * the same line speak twice). */
     @Volatile private var lastOcrSubmittedText: String? = null
+    /** v1.0.46 — OCR diagnosis (what the recognizer actually reads,
+     * shown on the status line so a screenshot says WHERE the
+     * pipeline breaks instead of just "no subtitles"). The last
+     * poll's raw/emitted line counts (from OcrCapture's per-poll
+     * report), plus 60 s rolling windows of raw lines seen and
+     * sentences translated. All touched only on the service main
+     * thread (onOcrPollResult hops there from the OCR thread). */
+    private var ocrDiagLastRaw = 0
+    private var ocrDiagLastEmitted = 0
+    private var ocrDiagLastPollAtMs = 0L
+    private val ocrDiagSeen60 = ArrayDeque<Long>()
+    private val ocrDiagTranslated60 = ArrayDeque<Long>()
     private var ocrCapture: OcrCapture? = null
     private var ocrWebRectF: FloatArray? = null
     /** v1.0.44 — the HAND-PICKED subtitle region (screen fractions)
@@ -620,7 +632,16 @@ class DubbingService : Service() {
                 } else {
                     val sinceText = System.currentTimeMillis() - lastOcrTextAtMs
                     if (sinceText > 10_000L) {
-                        setStatus("OCR: đang chờ chữ…")
+                        // v1.0.46 — the generic "waiting" line hides
+                        // WHERE the pipeline breaks: a screenshot
+                        // cannot tell "reads nothing" (empty crop /
+                        // dead recognizer) from "reads but filters
+                        // everything" from "reads but translation
+                        // fails". The diagnostic status names the
+                        // last poll's raw/emitted counts + the crop
+                        // region + the 60 s seen/translated counts,
+                        // so the next screenshot answers it.
+                        setStatus(ocrDiagStatusText())
                         Log.i(TAG, "ocr: no text for ${sinceText / 1000}s, still waiting (no audio fallback)")
                     }
                 }
@@ -1470,6 +1491,12 @@ class DubbingService : Service() {
         ocrTextCount = 0
         ocrTranslatedCount = 0
         lastOcrText = null
+        // v1.0.46 — fresh diagnosis windows for the new session.
+        ocrDiagLastRaw = 0
+        ocrDiagLastEmitted = 0
+        ocrDiagLastPollAtMs = 0L
+        ocrDiagSeen60.clear()
+        ocrDiagTranslated60.clear()
         ocrCapture = null
         ocrWebRectF = ocrRectF
         // v1.0.44 — the hand-picked subtitle region, when the user
@@ -3038,6 +3065,14 @@ class DubbingService : Service() {
                             if (capturing && ocrMode && ocrActive) setStatus("OCR: đang chờ chữ…")
                         }
                     }
+                },
+                // v1.0.46 — per-poll OCR report (raw lines ML Kit
+                // returned vs lines actually emitted): the service
+                // turns it into the on-screen diagnosis, so a
+                // screenshot says whether OCR reads nothing, reads
+                // but filters everything, or reads + emits.
+                onPollResult = { raw, emitted ->
+                    mainHandler.post { onOcrPollResult(raw, emitted) }
                 }
             )
             ocrCapture = cap
@@ -3089,6 +3124,63 @@ class DubbingService : Service() {
         submitOcrSentence(clean)
     }
 
+    /** v1.0.46 — one OCR poll's report (raw lines ML Kit returned
+     * vs lines actually emitted after the filters). Feeds the
+     * on-screen diagnosis: the 60 s rolling windows (raw lines
+     * seen / sentences translated) and the last poll's counts.
+     * Runs on the service main thread (posted from the OCR
+     * thread by startOcrCapture). Never throws (a bug here must
+     * not kill the status flow). */
+    private fun onOcrPollResult(rawLines: Int, emittedLines: Int) {
+        if (!capturing || !ocrMode) return
+        try {
+            val now = System.currentTimeMillis()
+            ocrDiagLastRaw = rawLines
+            ocrDiagLastEmitted = emittedLines
+            ocrDiagLastPollAtMs = now
+            repeat(rawLines.coerceAtLeast(0)) { ocrDiagSeen60.addLast(now) }
+            pruneOcrDiag60(now)
+        } catch (_: Exception) { }
+    }
+
+    /** Drop 60 s window entries older than a minute. */
+    private fun pruneOcrDiag60(now: Long) {
+        while (ocrDiagSeen60.isNotEmpty() && now - ocrDiagSeen60.first() > 60_000L) ocrDiagSeen60.removeFirst()
+        while (ocrDiagTranslated60.isNotEmpty() && now - ocrDiagTranslated60.first() > 60_000L) ocrDiagTranslated60.removeFirst()
+    }
+
+    /** Short label for the crop region OCR is using right now
+     * (hand-picked screen percentages, or the automatic band). */
+    private fun ocrDiagRegionShort(): String {
+        val m = ocrManualRectF
+        return if (m != null && m.size == 4) {
+            "tay ${(m[0] * 100).toInt()}–${(m[2] * 100).toInt()}%×${(m[1] * 100).toInt()}–${(m[3] * 100).toInt()}%"
+        } else "tự động"
+    }
+
+    /** v1.0.46 — the OCR diagnosis status (used by the watchdog
+     * when no text has arrived for >10 s): names what the last
+     * poll actually did, so a screenshot answers WHERE the
+     * pipeline breaks — "reads nothing" (empty crop / dead
+     * recognizer / no subtitle on screen), "reads but filters
+     * everything" (crop catches UI text, static filter), or the
+     * last raw line when one was seen. The 60 s counts say
+     * whether anything at all happened recently. */
+    private fun ocrDiagStatusText(): String {
+        val now = System.currentTimeMillis()
+        pruneOcrDiag60(now)
+        val region = ocrDiagRegionShort()
+        val counts = "60s: ${ocrDiagSeen60.size} dòng/${ocrDiagTranslated60.size} dịch"
+        val lastRaw = lastOcrText?.take(25).orEmpty()
+        return when {
+            ocrDiagLastPollAtMs == 0L -> "OCR: đang chờ chữ… · vùng: $region · $counts"
+            ocrDiagLastRaw == 0 -> "OCR: (không đọc được chữ) · vùng: $region · $counts"
+            ocrDiagLastEmitted == 0 -> "OCR: đọc được ${ocrDiagLastRaw} dòng, lọc còn 0 · vùng: $region · $counts"
+            lastRaw.isNotEmpty() -> "OCR: đọc “$lastRaw” · vùng: $region · $counts"
+            else -> "OCR: đang chờ chữ… · vùng: $region · $counts"
+        }
+    }
+
     /** v1.0.39 — submit one OCR line for translation, then speak it
      * via the segment queue (same path as subtitle mode: the TTS
      * read feeds the delay tracker, so D is measured). Mirrors
@@ -3119,6 +3211,12 @@ class DubbingService : Service() {
                 val readyMs = System.currentTimeMillis()
                 val arrivalLatencyMs = (readyMs - uttStart).coerceAtLeast(0L)
                 ocrTranslatedCount++
+                // v1.0.46 — 60 s diagnosis window (see
+                // ocrDiagStatusText): a successful OCR translation
+                // counts here, so the counts say whether anything
+                // at all got through recently.
+                ocrDiagTranslated60.addLast(readyMs)
+                pruneOcrDiag60(readyMs)
                 // v1.0.40 — record WHICH engine translated this OCR
                 // line (the text paths never set this before, so the
                 // "Dịch:" line showed a stale engine). A fresh
@@ -3137,10 +3235,22 @@ class DubbingService : Service() {
                 lastTranslateError = message
                 lastTranslateErrorAtMs = System.currentTimeMillis()
                 translateErrorCount++
+                // v1.0.46 — a failed translation used to leave the
+                // status stuck at "Đang dịch OCR…" (set by
+                // onProgress) with no Vietnamese, no voice and no
+                // hint why — the user could not tell a dead key /
+                // 429 / no network from "OCR reads nothing". Say
+                // the failure out loud (shortened); the watchdog's
+                // diagnosis keeps the raw OCR text alongside it.
+                val short = message.replace(Regex("\\s+"), " ").trim().take(70)
+                setStatus("Dịch OCR lỗi: $short")
                 skipSegment(segSeq, segGen)
             }
             override fun onProgress(message: String) {
-                setStatus("Đang dịch OCR…")
+                // v1.0.46 — name the line being translated: the
+                // status then proves OCR read it (vs. a stale
+                // "Đang dịch…" from minutes ago with no line).
+                setStatus("Đang dịch OCR… · “${text.take(20)}”")
             }
             override fun onGeminiFailed(note: String) {
                 lastGeminiFallbackNote = note
@@ -4246,6 +4356,12 @@ class DubbingService : Service() {
         ocrTranslatedCount = 0
         lastOcrText = null
         lastOcrSubmittedText = null
+        // v1.0.46 — drop the diagnosis windows with the session.
+        ocrDiagLastRaw = 0
+        ocrDiagLastEmitted = 0
+        ocrDiagLastPollAtMs = 0L
+        ocrDiagSeen60.clear()
+        ocrDiagTranslated60.clear()
         ocrWebRectF = null
         // v1.0.44 — the session's manual region dies with the
         // session; the SAVED region lives in Prefs and is re-read
@@ -4570,8 +4686,14 @@ class DubbingService : Service() {
                 // shows the mode is really OCR-driven.
                 // v1.0.40 — no "đang nghe tiếng" suffix any more:
                 // OCR never falls back to the audio path.
+                // v1.0.46 — name the last raw line OCR read + the
+                // crop region + the 60 s seen/translated counts, so
+                // the "Xem lỗi Live" dialog (full diag text) also
+                // answers WHERE the pipeline breaks.
                 val ocrNote = if (ocrMode) {
-                    " · OCR ($ocrTextCount chữ, $ocrTranslatedCount đã dịch)"
+                    val raw = lastOcrText?.take(25).orEmpty()
+                    pruneOcrDiag60(now)
+                    " · OCR ($ocrTextCount chữ, $ocrTranslatedCount đã dịch · đọc: “$raw” · ${ocrDiagRegionShort()} · 60s: ${ocrDiagSeen60.size} dòng/${ocrDiagTranslated60.size} dịch)"
                 } else ""
                 "\nDịch: OK ${okAgeS}s trước — \"${lastTranslatedText?.take(40).orEmpty()}\" / $read$engine$queueNote$subNote$ocrNote$note"
             }

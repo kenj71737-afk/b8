@@ -11,8 +11,8 @@ android {
         applicationId = "com.dublive.live"
         minSdk = 26
         targetSdk = 34
-        versionCode = 46
-        versionName = "1.0.45"
+        versionCode = 47
+        versionName = "1.0.46"
     }
 
     buildTypes {

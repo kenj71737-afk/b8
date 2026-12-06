@@ -47,6 +47,16 @@ import java.util.concurrent.TimeUnit
  * - Keys are mutable: the service refreshes them (updateKeys) right
  *   before each call, so a Groq key typed while the service is running
  *   takes effect without a full restart.
+ * - v1.0.50 — DeepSeek tier: after Gemini fails (429 = free-tier
+ *   per-minute rate limit, NOT the daily quota — the same key worked
+ *   minutes earlier), the chain tries DeepSeek `deepseek-chat` on
+ *   DeepSeek's OWN API (api.deepseek.com) BEFORE the Groq chat
+ *   models. deepseek-chat does NOT exist on Groq (Groq retired
+ *   deepseek-r1-distill-llama-70b on 02/10/2025 — it 404s there),
+ *   so it needs the user's DeepSeek key (Settings, optional; no key
+ *   = skipped silently, straight to Groq). One attempt, no retry
+ *   loop; on any failure it falls through to the Groq chain, and
+ *   only when DeepSeek AND Groq both fail does the sentence error.
  */
 class GroqFallback(
     private var groqKey: String,
@@ -58,7 +68,10 @@ class GroqFallback(
     // per model). Keys are tried in order, lite -> flash per key,
     // before falling back to Groq chat.
     private var geminiKeys: List<String>,
-    private val sourceLang: String
+    private val sourceLang: String,
+    // v1.0.50 — DeepSeek key (Settings, optional): the DeepSeek
+    // tier is skipped silently when empty.
+    private var deepseekKey: String = ""
 ) {
     interface Listener {
         fun onTranslated(text: String)
@@ -91,6 +104,12 @@ class GroqFallback(
         private val WHISPER_MODELS = listOf("whisper-large-v3", "whisper-large-v3-turbo")
         private val GROQ_CHAT_MODELS = listOf("openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b")
         private val GEMINI_TEXT_MODELS = listOf("gemini-3.5-flash-lite", "gemini-3.5-flash")
+        // v1.0.50 — DeepSeek's own OpenAI-compatible endpoint.
+        // deepseek-chat is the non-reasoning chat model (best
+        // Simplified-Chinese -> Vietnamese in the project's
+        // experience); it is NOT hosted on Groq.
+        private const val DEEPSEEK_CHAT_URL = "https://api.deepseek.com/v1/chat/completions"
+        private const val DEEPSEEK_MODEL = "deepseek-chat"
     }
 
     private val http = OkHttpClient.Builder()
@@ -99,9 +118,10 @@ class GroqFallback(
         .build()
 
     /** Refresh keys from Settings (called before each use). */
-    fun updateKeys(groqKey: String, geminiKeys: List<String>) {
+    fun updateKeys(groqKey: String, geminiKeys: List<String>, deepseekKey: String = "") {
         this.groqKey = groqKey
         this.geminiKeys = geminiKeys
+        this.deepseekKey = deepseekKey
     }
 
     /** Transcribe one finished utterance (16 kHz mono PCM) then translate it.
@@ -204,8 +224,10 @@ class GroqFallback(
             listener.onError("Câu phụ đề rỗng")
             return
         }
-        if (geminiKeys.isEmpty() && groqKey.isEmpty()) {
-            listener.onError("Chưa có key Gemini hay Groq để dịch phụ đề — nhập key trong Cài đặt rồi Dừng lồng tiếng hẳn và Bắt đầu lại")
+        // v1.0.50 — a DeepSeek key alone is enough (the DeepSeek
+        // tier can translate even with no Gemini/Groq key).
+        if (geminiKeys.isEmpty() && groqKey.isEmpty() && deepseekKey.isEmpty()) {
+            listener.onError("Chưa có key Gemini, Groq hay DeepSeek để dịch phụ đề — nhập 1 key trong Cài đặt rồi Dừng lồng tiếng hẳn và Bắt đầu lại")
             return
         }
         translate(sourceText, listener, geminiFirst)
@@ -231,13 +253,28 @@ class GroqFallback(
         errors: MutableList<String>,
         geminiAlreadyTried: Boolean = false
     ) {
+        // v1.0.50 — no Groq key: do NOT burn three 401s (one per
+        // model) and then report a wall of HTTP 401s. In accurate
+        // mode Gemini (and DeepSeek) already failed, so this is
+        // terminal — say plainly which key is missing. In the old
+        // order Groq was first, so fall through to Gemini instead.
+        if (groqKey.isEmpty()) {
+            if (geminiAlreadyTried) {
+                listener.onError(
+                    (errors + "Chưa có key Groq để dịch khi Gemini lỗi" + deepseekHint()).joinToString("; ")
+                )
+                return
+            }
+            translateViaGemini(sourceText, listener, 0, errors)
+            return
+        }
         if (modelIndex >= GROQ_CHAT_MODELS.size) {
             // v1.0.33 — in accurate mode Gemini was already tried
             // first: do NOT call it again (it would retry the same
             // failing models), report the combined errors instead.
             if (geminiAlreadyTried) {
                 listener.onError(
-                    (errors + "Dịch Groq lỗi cả 3 model (120b, 20b, Qwen)").joinToString("; ")
+                    (errors + "Dịch Groq lỗi cả 3 model (120b, 20b, Qwen)" + deepseekHint()).joinToString("; ")
                 )
                 return
             }
@@ -310,18 +347,21 @@ class GroqFallback(
 
     /** v1.0.35 — fix #4: what the Gemini chain tries next after this
      * (model, key) fails — next model on the same key, else the next
-     * key, else Groq (accurate mode) / end. Keeps the transient
-     * status line honest while rotating keys. */
+     * key, else DeepSeek/Groq (accurate mode) / end. Keeps the transient
+     * status line honest while rotating keys.
+     * v1.0.50 — the next fallback after Gemini is DeepSeek (own API)
+     * when its key is set, else the Groq chain. */
     private fun nextGeminiOrGroq(modelIndex: Int, keyIndex: Int, geminiFirst: Boolean): String =
         if (modelIndex + 1 < GEMINI_TEXT_MODELS.size) GEMINI_TEXT_MODELS[modelIndex + 1]
         else if (keyIndex + 1 < geminiKeys.size) "key Gemini ${keyIndex + 2}"
-        else if (geminiFirst) "Groq"
+        else if (geminiFirst) if (deepseekKey.isNotEmpty()) "DeepSeek" else "Groq"
         else "hết model"
 
     /**
      * v1.0.33 — [geminiFirst] ("Chế độ dịch chuẩn"): Gemini is the
      * PRIMARY translator; when both Gemini models fail, the chain
-     * falls through to Groq chat (geminiAlreadyTried=true, so Groq
+     * falls through to the backup translators (v1.0.50: DeepSeek
+     * first, then Groq chat — geminiAlreadyTried=true, so Groq
      * does NOT bounce back to Gemini again). [priorErrors] holds
      * the errors collected so far (Groq errors in the old order,
      * Gemini errors in the new order). [withThinking] is really
@@ -336,14 +376,24 @@ class GroqFallback(
 
     /** v1.0.35 — fix #2/#5: compact summary of the Gemini failures
      * recorded in [priorErrors] ("Gemini lite HTTP 429 (key 1), …"),
-     * for the sticky diagnostics note when Groq rescues the sentence.
+     * for the sticky diagnostics note when a fallback rescues the sentence.
      * The note names the model + HTTP code + key, so one phone
-     * screenshot tells rate limit (429) from a bad key (400). */
+     * screenshot tells rate limit (429) from a bad key (400).
+     * v1.0.50 — the rescue comes from the DeepSeek/Groq tier now,
+     * so the suffix names both. */
     private fun geminiFailureSummary(priorErrors: List<String>): String {
         val parts = priorErrors.filter { it.startsWith("Gemini ") }
-        return if (parts.isEmpty()) "Gemini lỗi cả 2 model, đã dùng Groq"
-        else "Gemini lỗi (" + parts.joinToString(", ") + "), đã dùng Groq"
+        return if (parts.isEmpty()) "Gemini lỗi cả 2 model, đã dùng DeepSeek/Groq"
+        else "Gemini lỗi (" + parts.joinToString(", ") + "), đã dùng DeepSeek/Groq"
     }
+
+    /** v1.0.50 — actionable hint for the terminal error: when the
+     * DeepSeek key is missing, the user can add one (Settings) and
+     * get the best Chinese translator as the next fallback. Empty
+     * when the key exists (DeepSeek was already tried; its error
+     * is in the list). */
+    private fun deepseekHint(): String =
+        if (deepseekKey.isEmpty()) "; chưa có key DeepSeek (nhập trong Cài đặt để dịch khi Gemini 429)" else ""
 
     private fun translateViaGemini(
         sourceText: String,
@@ -362,14 +412,16 @@ class GroqFallback(
         val key = geminiKeys.getOrNull(keyIndex).orEmpty()
         if (key.isEmpty()) {
             // v1.0.33 — accurate mode without a Gemini key: the
-            // Groq fallback still translates (no crash, no dead
+            // DeepSeek/Groq fallback still translates (no crash, no dead
             // end); the user is told on the status line.
             if (geminiFirst) {
                 // v1.0.35 — fix #2: record the missing key as a
-                // sticky note, or the Groq rescue leaves no trace.
-                listener.onGeminiFailed("Chưa có key Gemini, đã dùng Groq")
-                listener.onProgress("Chế độ dịch chuẩn: chưa có key Gemini, dùng Groq dịch…")
-                translateViaGroq(sourceText, listener, 0, priorErrors, geminiAlreadyTried = true)
+                // sticky note, or the fallback rescue leaves no trace.
+                // v1.0.50 — DeepSeek first (skipped silently without
+                // its key), then the Groq chain.
+                listener.onGeminiFailed("Chưa có key Gemini, đã dùng DeepSeek/Groq")
+                listener.onProgress("Chế độ dịch chuẩn: chưa có key Gemini, dùng DeepSeek/Groq dịch…")
+                translateViaDeepSeek(sourceText, listener, priorErrors)
                 return
             }
             listener.onError(
@@ -390,14 +442,15 @@ class GroqFallback(
                 return
             }
             // v1.0.33 — accurate mode: both Gemini models failed,
-            // fall through to Groq chat as the backup translator.
+            // fall through to the backup translators (v1.0.50:
+            // DeepSeek first, then Groq chat).
             if (geminiFirst) {
                 // v1.0.35 — fix #2/#5: keep the failure (with HTTP
-                // codes) as a STICKY note before Groq rescues —
-                // the success below must not erase it.
+                // codes) as a STICKY note before the fallback
+                // rescues — the success below must not erase it.
                 listener.onGeminiFailed(geminiFailureSummary(priorErrors))
-                listener.onProgress("Chế độ dịch chuẩn: Gemini lỗi cả 2 model, dùng Groq dịch…")
-                translateViaGroq(sourceText, listener, 0, priorErrors, geminiAlreadyTried = true)
+                listener.onProgress("Chế độ dịch chuẩn: Gemini lỗi cả 2 model, dùng DeepSeek/Groq dịch…")
+                translateViaDeepSeek(sourceText, listener, priorErrors)
                 return
             }
             listener.onError(
@@ -497,6 +550,92 @@ class GroqFallback(
                         } else {
                             listener.onError("Không đọc được bản dịch Gemini $model: ${e.message}; " + priorErrors.joinToString("; "))
                         }
+                    }
+                }
+            }
+        })
+    }
+
+    /** v1.0.50 — DeepSeek `deepseek-chat` on DeepSeek's OWN API
+     * (api.deepseek.com, OpenAI-compatible chat completions), the
+     * first fallback after Gemini fails: the best Simplified
+     * Chinese -> Vietnamese translator in the project's experience
+     * (the web-dub script used it for the same job), and the one
+     * the Gemini-429 diagnosis calls for. It is NOT on Groq
+     * (Groq retired deepseek-r1-distill-llama-70b on 02/10/2025 —
+     * it 404s there — and there is no `deepseek-chat` id on Groq),
+     * so it needs the user's DeepSeek key (Settings, optional).
+     * No key -> skipped silently, straight to the Groq chain
+     * (no wasted call, no delay). ONE attempt, no retry loop:
+     * any failure (network / HTTP / empty / unparsable) records
+     * the error, reports progress, and falls through to Groq;
+     * only when DeepSeek AND Groq both fail does the sentence
+     * error (see translateViaGroq's terminal branch). Timeout is
+     * the shared client's (connect 20 s / read 60 s); a slow
+     * DeepSeek call still beats a dead sentence, and the segment
+     * hold (uttStart + D) absorbs a few seconds of it.
+     * The output is stripped of any <think>…</think> reasoning
+     * block defensively (deepseek-chat does not emit one, but a
+     * reasoner key/model would) so it is never spoken. */
+    private fun translateViaDeepSeek(
+        sourceText: String,
+        listener: Listener,
+        errors: MutableList<String>
+    ) {
+        if (deepseekKey.isEmpty()) {
+            translateViaGroq(sourceText, listener, 0, errors, geminiAlreadyTried = true)
+            return
+        }
+        val prompt = "Dịch đoạn ${langHint()} sau sang tiếng Việt tự nhiên, giọng lồng tiếng " +
+            "truyền hình, chỉ trả về bản dịch, không giải thích thêm: $sourceText"
+        val json = JSONObject().apply {
+            put("model", DEEPSEEK_MODEL)
+            put("messages", org.json.JSONArray().put(
+                JSONObject().apply {
+                    put("role", "user")
+                    put("content", prompt)
+                }
+            ))
+            put("temperature", 0.3)
+        }
+        val req = Request.Builder()
+            .url(DEEPSEEK_CHAT_URL)
+            .header("Authorization", "Bearer $deepseekKey")
+            .post(json.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        http.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                errors.add("Dịch DeepSeek lỗi mạng: ${e.message}")
+                listener.onProgress("Dịch DeepSeek lỗi mạng, thử Groq…")
+                translateViaGroq(sourceText, listener, 0, errors, geminiAlreadyTried = true)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                response.use {
+                    if (!it.isSuccessful) {
+                        errors.add("Dịch DeepSeek HTTP ${it.code}")
+                        listener.onProgress("Dịch DeepSeek HTTP ${it.code}, thử Groq…")
+                        translateViaGroq(sourceText, listener, 0, errors, geminiAlreadyTried = true)
+                        return
+                    }
+                    try {
+                        var out = JSONObject(it.body?.string().orEmpty())
+                            .getJSONArray("choices").getJSONObject(0)
+                            .getJSONObject("message").getString("content").trim()
+                        out = out.replace(Regex("<think>.*?</think>", RegexOption.DOT_MATCHES_ALL), "").trim()
+                        if (out.isEmpty() || !SpeechFilter.isMeaningful(out)) {
+                            errors.add("Dịch DeepSeek trả về rỗng/không có nghĩa")
+                            listener.onProgress("Dịch DeepSeek trả về rỗng, thử Groq…")
+                            translateViaGroq(sourceText, listener, 0, errors, geminiAlreadyTried = true)
+                            return
+                        }
+                        // v1.0.50 — name the engine so diagnostics
+                        // record the real source (mirrors Groq).
+                        listener.onTranslated(out, "DeepSeek")
+                    } catch (e: Exception) {
+                        errors.add("Dịch DeepSeek không đọc được bản dịch: ${e.message}")
+                        listener.onProgress("Dịch DeepSeek lỗi đọc kết quả, thử Groq…")
+                        translateViaGroq(sourceText, listener, 0, errors, geminiAlreadyTried = true)
                     }
                 }
             }

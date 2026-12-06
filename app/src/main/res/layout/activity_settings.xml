@@ -24,6 +24,14 @@
         <EditText android:id="@+id/groqKeyInput" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:inputType="textPassword" />
 
+        <!-- v1.0.50 — DeepSeek key (optional): deepseek-chat is the
+             first fallback after Gemini 429 (best for Simplified
+             Chinese). Empty = skipped, the Groq chain runs as before. -->
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="@string/settings_deepseek_key" />
+        <EditText android:id="@+id/deepseekKeyInput" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:inputType="textPassword" />
+
         <CheckBox android:id="@+id/forceGroqCheck" android:layout_width="wrap_content"
             android:layout_height="wrap_content" android:text="@string/settings_force_groq" />
         <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"

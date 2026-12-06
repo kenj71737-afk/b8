@@ -109,6 +109,11 @@ class MainActivity : AppCompatActivity() {
      * hint once: returning to bars-hidden keeps the video
      * full-screen-sized, so the region still fits. */
     private var suppressFsExitHintOnce = false
+    /** v1.0.50 — layout-guard retry counter (see
+     * installTopChromeLayoutGuard): how many forced re-layouts
+     * have been posted for the current collapsed episode. Reset
+     * whenever the row measures healthy again. */
+    private var topChromeRelayoutTries = 0
     /** v1.0.48 — translation status mirrored into the HUD (inside
      * hudRow, so it travels into both fullscreen modes while
      * statusRow is hidden). See updateHudStatusView(). */
@@ -653,6 +658,9 @@ class MainActivity : AppCompatActivity() {
                         setOriginalVolume(1.0f)
                         // v1.0.48 — session stopped: hide the HUD status line too.
                         updateHudStatusView()
+                        // v1.0.50 — re-measure with the settled window
+                        // size (see postTopChromeRelayout).
+                        postTopChromeRelayout()
                     }
                 }
                 DubbingService.TYPE_STATUS -> {
@@ -786,6 +794,10 @@ class MainActivity : AppCompatActivity() {
         urlRow = findViewById(R.id.urlRow)
         dubRow = findViewById(R.id.dubRow)
         fileRow = findViewById(R.id.fileRow)
+        // v1.0.50 — layout guard: re-layout the top chrome if the
+        // weighted fileRow buttons ever measure collapsed (see
+        // installTopChromeLayoutGuard).
+        installTopChromeLayoutGuard()
         micRow = findViewById(R.id.micRow)
         errorsRow = findViewById(R.id.errorsRow)
         statusRow = findViewById(R.id.statusRow)
@@ -1180,6 +1192,9 @@ class MainActivity : AppCompatActivity() {
         ) {
             Toast.makeText(this, R.string.ocr_region_fs_enter_hint, Toast.LENGTH_LONG).show()
         }
+        // v1.0.50 — re-measure with the settled window size (see
+        // postTopChromeRelayout).
+        postTopChromeRelayout()
     }
 
     /** v1.0.6 — leave the app's fullscreen: chrome comes back, the
@@ -1217,6 +1232,9 @@ class MainActivity : AppCompatActivity() {
         }
         suppressFsExitHintOnce = false
         updateHudStatusView()
+        // v1.0.50 — re-measure with the settled window size (see
+        // postTopChromeRelayout).
+        postTopChromeRelayout()
     }
 
     /**
@@ -1250,6 +1268,9 @@ class MainActivity : AppCompatActivity() {
         floatingTopRow.bringToFront()
         applyImmersiveFlags()
         updateHudStatusView()
+        // v1.0.50 — re-measure with the settled window size (see
+        // postTopChromeRelayout).
+        postTopChromeRelayout()
     }
 
     /** v1.0.48 — bring the top bars back (see hideTopBars). */
@@ -1268,6 +1289,75 @@ class MainActivity : AppCompatActivity() {
         floatingTopRow.visibility = View.GONE
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
         updateHudStatusView()
+        // v1.0.50 — re-measure with the settled window size (see
+        // postTopChromeRelayout).
+        postTopChromeRelayout()
+    }
+
+    /**
+     * v1.0.50 — layout guard for the top chrome (fileRow).
+     *
+     * The six fileRow buttons are `0dp` + `layout_weight="1"`, so
+     * a layout pass that runs while the window is transiently
+     * narrow measures them ~0 wide — and the collapsed row can
+     * STICK: the buttons render as tall 1-character-wide vertical
+     * pills instead of the normal horizontal pill row. No code
+     * mutates fileRow's params or orientation (only visibility
+     * toggles + text changes); the trigger is any state change
+     * that re-lays the chrome while the window is mid-transition
+     * — Hide/Show bars (immersive-flag change), app fullscreen
+     * enter/exit, Start/Stop dubbing (screen-capture dialog on
+     * Start, HUD/status churn on Stop). The params are correct,
+     * only the measure is stale, so a deferred re-layout after
+     * the transition settles restores the row.
+     *
+     * This listener detects the collapsed state directly (the row
+     * is wide but a button is far narrower than its equal share)
+     * and forces a deferred re-layout, bounded to 3 tries per
+     * episode so it can never loop; the counter resets as soon
+     * as the row measures healthy again.
+     */
+    private fun installTopChromeLayoutGuard() {
+        fileRow.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            try {
+                val rowW = fileRow.width
+                if (rowW <= 0) {
+                    topChromeRelayoutTries = 0
+                    return@addOnLayoutChangeListener
+                }
+                val first = fileRow.getChildAt(0) ?: return@addOnLayoutChangeListener
+                val bw = first.width
+                val expected =
+                    (rowW - fileRow.paddingLeft - fileRow.paddingRight) /
+                        fileRow.childCount.coerceAtLeast(1)
+                if (bw > 0 && expected > 0 && bw * 2 < expected) {
+                    // Collapsed: a button at less than half its
+                    // equal share (in a correct layout every button
+                    // is exactly its share, within 1 px).
+                    if (topChromeRelayoutTries < 3) {
+                        topChromeRelayoutTries++
+                        Log.w(TAG, "top chrome collapsed (button ${bw}px vs expected ${expected}px), re-layout #$topChromeRelayoutTries")
+                        postTopChromeRelayout()
+                    }
+                } else {
+                    topChromeRelayoutTries = 0
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /** v1.0.50 — force one deferred re-layout of the top chrome
+     * after a state change (Hide/Show bars, app fullscreen,
+     * Start/Stop dubbing). Posted, so it runs after the current
+     * traversal and any window/inset transition settles,
+     * re-measuring the weighted fileRow buttons with the final
+     * window size. Harmless when the layout is already correct. */
+    private fun postTopChromeRelayout() {
+        try {
+            fileRow.post { fileRow.requestLayout() }
+        } catch (_: Exception) {
+        }
     }
 
     /**
@@ -1701,6 +1791,10 @@ class MainActivity : AppCompatActivity() {
         // the picture and the delayed original audio wait the right
         // amount from the first second.
         applyBaseDelayToWebView()
+        // v1.0.50 — a Start state change re-lays the chrome;
+        // re-measure with the settled window size (see
+        // postTopChromeRelayout).
+        postTopChromeRelayout()
     }
 
     /** v1.0.43 — the last <video> rect forwarded to the service
@@ -1914,6 +2008,10 @@ class MainActivity : AppCompatActivity() {
         currentAudioMode = ""
         lastAudioRouteLabel = ""
         updateVolumeHint()
+        // v1.0.50 — a Start/Stop state change re-lays the chrome;
+        // re-measure with the settled window size (see
+        // postTopChromeRelayout).
+        postTopChromeRelayout()
     }
 
     /**

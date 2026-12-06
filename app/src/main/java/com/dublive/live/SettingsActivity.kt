@@ -39,6 +39,9 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var key1Input: EditText
     private lateinit var key2Input: EditText
     private lateinit var groqKeyInput: EditText
+    /** v1.0.50 — DeepSeek key (optional, for the deepseek-chat
+     * fallback tier after Gemini 429). */
+    private lateinit var deepseekKeyInput: EditText
     private lateinit var sourceLangSpinner: Spinner
     private lateinit var wholeSentenceCheck: CheckBox
     private lateinit var voiceSpinner: Spinner
@@ -108,6 +111,7 @@ class SettingsActivity : AppCompatActivity() {
         key1Input = findViewById(R.id.key1Input)
         key2Input = findViewById(R.id.key2Input)
         groqKeyInput = findViewById(R.id.groqKeyInput)
+        deepseekKeyInput = findViewById(R.id.deepseekKeyInput)
         sourceLangSpinner = findViewById(R.id.sourceLangSpinner)
         wholeSentenceCheck = findViewById(R.id.wholeSentenceCheck)
         voiceSpinner = findViewById(R.id.voiceSpinner)
@@ -159,6 +163,7 @@ class SettingsActivity : AppCompatActivity() {
         key1Input.setText(prefs.getString(Prefs.KEY_GEMINI_1, ""))
         key2Input.setText(prefs.getString(Prefs.KEY_GEMINI_2, ""))
         groqKeyInput.setText(prefs.getString(Prefs.KEY_GROQ, ""))
+        deepseekKeyInput.setText(prefs.getString(Prefs.KEY_DEEPSEEK, ""))
         wholeSentenceCheck.isChecked = Prefs.wholeSentence(this)
 
         sourceLangSpinner.adapter = ArrayAdapter(
@@ -461,6 +466,7 @@ class SettingsActivity : AppCompatActivity() {
             .putString(Prefs.KEY_GEMINI_1, key1Input.text.toString().trim())
             .putString(Prefs.KEY_GEMINI_2, key2Input.text.toString().trim())
             .putString(Prefs.KEY_GROQ, groqKeyInput.text.toString().trim())
+            .putString(Prefs.KEY_DEEPSEEK, deepseekKeyInput.text.toString().trim())
             .putString(Prefs.KEY_SOURCE_LANG, Prefs.SOURCE_LANGS[langLabel] ?: "auto")
             .putBoolean(Prefs.KEY_WHOLE_SENTENCE, wholeSentenceCheck.isChecked)
             .putString(Prefs.KEY_VOICE, Prefs.VOICES[voiceLabel] ?: "Aoede")

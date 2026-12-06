@@ -13,6 +13,11 @@ object Prefs {
     const val KEY_GEMINI_1 = "gemini_key_1"
     const val KEY_GEMINI_2 = "gemini_key_2"
     const val KEY_GROQ = "groq_key"
+    /** v1.0.50 — DeepSeek key (optional): the DeepSeek `deepseek-chat`
+     * fallback tier (own API, api.deepseek.com) after Gemini fails.
+     * Same rule as the other keys — typed by the user in Settings,
+     * stored locally, never hard-coded. */
+    const val KEY_DEEPSEEK = "deepseek_key"
     const val KEY_ELEVENLABS = "elevenlabs_key" // placeholder for a future version
     const val KEY_SOURCE_LANG = "source_lang"
     const val KEY_WHOLE_SENTENCE = "whole_sentence"
@@ -62,6 +67,11 @@ object Prefs {
 
     fun groqKey(context: Context): String =
         prefs(context).getString(KEY_GROQ, "").orEmpty().trim()
+
+    /** v1.0.50 — DeepSeek key (Settings, optional, empty = the
+     * DeepSeek tier is skipped and the Groq chain runs as before). */
+    fun deepseekKey(context: Context): String =
+        prefs(context).getString(KEY_DEEPSEEK, "").orEmpty().trim()
 
     fun sourceLang(context: Context): String =
         prefs(context).getString(KEY_SOURCE_LANG, "auto").orEmpty().ifEmpty { "auto" }

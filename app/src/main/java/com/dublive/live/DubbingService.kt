@@ -1779,7 +1779,9 @@ class DubbingService : Service() {
             // fallback", and VoicePlayer falls back to Android TTS.
             // v1.0.35 — fix #4: pass BOTH Gemini keys (was
             // keys.firstOrNull() — the text path never tried key 2).
-            groq = GroqFallback(Prefs.groqKey(this), keys, Prefs.sourceLang(this))
+            // v1.0.50 — pass the DeepSeek key too (the deepseek-chat
+            // fallback tier after Gemini 429).
+            groq = GroqFallback(Prefs.groqKey(this), keys, Prefs.sourceLang(this), Prefs.deepseekKey(this))
         } catch (e: Exception) {
             Log.e(TAG, "GroqFallback failed", e)
             groq = null
@@ -2637,10 +2639,13 @@ class DubbingService : Service() {
         try {
             // v1.0.35 — fix #4: pass both Gemini keys (was
             // firstOrNull() — key 2 was never tried by the text path).
+            // v1.0.50 — pass the DeepSeek key too (deepseek-chat
+            // fallback tier after Gemini 429).
             groq = GroqFallback(
                 Prefs.groqKey(this),
                 Prefs.geminiKeys(this),
-                Prefs.sourceLang(this)
+                Prefs.sourceLang(this),
+                Prefs.deepseekKey(this)
             )
         } catch (e: Exception) {
             Log.w(TAG, "GroqFallback rebuild failed", e)
@@ -2914,7 +2919,7 @@ class DubbingService : Service() {
                 subtitlePreTranslated[i] = ""
                 val idx = i
                 val client = groq ?: return
-                client.updateKeys(Prefs.groqKey(this), Prefs.geminiKeys(this))
+                client.updateKeys(Prefs.groqKey(this), Prefs.geminiKeys(this), Prefs.deepseekKey(this))
                 client.translateText(cue.text, object : GroqFallback.Listener {
                     override fun onTranslated(text: String) { onTranslated(text, "Gemini") }
                     override fun onTranslated(text: String, engine: String) {
@@ -2940,7 +2945,7 @@ class DubbingService : Service() {
     private fun submitSubtitleSentence(cue: SubtitleCue) {
         if (!capturing || !subtitleMode || !subtitleActive) return
         val client = groq ?: return
-        client.updateKeys(Prefs.groqKey(this), Prefs.geminiKeys(this))
+        client.updateKeys(Prefs.groqKey(this), Prefs.geminiKeys(this), Prefs.deepseekKey(this))
         val (segSeq, segGen) = takeSegmentSeq()
         // uttStart = when this subtitle appeared in the original
         // video (the segment hold target is uttStart + D, so the
@@ -3244,7 +3249,7 @@ class DubbingService : Service() {
     private fun submitOcrSentence(text: String) {
         if (!capturing || !ocrMode || !ocrActive) return
         val client = groq ?: return
-        client.updateKeys(Prefs.groqKey(this), Prefs.geminiKeys(this))
+        client.updateKeys(Prefs.groqKey(this), Prefs.geminiKeys(this), Prefs.deepseekKey(this))
         val (segSeq, segGen) = takeSegmentSeq()
         // uttStart = when this OCR line was read (the segment hold
         // target is uttStart + D, so the voice lands on the delayed
@@ -3705,10 +3710,12 @@ class DubbingService : Service() {
                         // key typed mid-session takes effect immediately.
                         // v1.0.35 — fix #4: refresh BOTH Gemini keys
                         // (was firstOrNull() — key 2 was never tried).
+                        // v1.0.50 — refresh the DeepSeek key too.
                         try {
                             groqClient.updateKeys(
                                 Prefs.groqKey(this@DubbingService),
-                                Prefs.geminiKeys(this@DubbingService)
+                                Prefs.geminiKeys(this@DubbingService),
+                                Prefs.deepseekKey(this@DubbingService)
                             )
                         } catch (e: Exception) {
                             Log.w(TAG, "Groq updateKeys failed", e)

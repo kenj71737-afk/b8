@@ -87,6 +87,17 @@ class MainActivity : AppCompatActivity() {
     private lateinit var collapseButton: Button
     private lateinit var fsDelayToggleButton: Button
     private lateinit var fullscreenBar: View
+    /** v1.0.48 — "Ẩn thanh trên": hide ALL top chrome so the video
+     * fills the screen (bigger subtitle, easier region pick). The
+     * floating "☰ Hiện thanh" button restores it. Not saved in
+     * Prefs — bars come back on every fresh start. */
+    private lateinit var hideBarsButton: Button
+    private lateinit var showBarsButton: Button
+    private var barsHidden = false
+    /** v1.0.48 — translation status mirrored into the HUD (inside
+     * hudRow, so it travels into both fullscreen modes while
+     * statusRow is hidden). See updateHudStatusView(). */
+    private lateinit var hudStatusView: TextView
     private lateinit var urlRow: View
     private lateinit var dubRow: View
     private lateinit var fileRow: View
@@ -448,6 +459,9 @@ class MainActivity : AppCompatActivity() {
             try {
                 runOnUiThread {
                     statusView.text = "Trạng thái: $reason"
+                    // v1.0.48 — mirror into the HUD status line (visible
+                    // in fullscreen while statusRow is hidden).
+                    updateHudStatusView()
                     Toast.makeText(this@MainActivity, reason, Toast.LENGTH_LONG).show()
                 }
             } catch (_: Exception) {
@@ -521,6 +535,7 @@ class MainActivity : AppCompatActivity() {
                     val reason = intent.getStringExtra(DubbingService.EXTRA_MESSAGE).orEmpty()
                     Log.i(TAG, "tap needs projection fallback: $reason")
                     statusView.text = "Trạng thái: Trang chặn lấy tiếng, đang xin quyền ghi màn hình để chuyển sang đường cuộc gọi…"
+                    updateHudStatusView() // v1.0.48 — mirror into HUD (fullscreen).
                     fallbackPending = true
                     showShareTipThenProjection()
                 }
@@ -609,6 +624,8 @@ class MainActivity : AppCompatActivity() {
                         levelBar.progress = 0
                         levelValue.text = "0"
                         setOriginalVolume(1.0f)
+                        // v1.0.48 — session stopped: hide the HUD status line too.
+                        updateHudStatusView()
                     }
                 }
                 DubbingService.TYPE_STATUS -> {
@@ -617,6 +634,9 @@ class MainActivity : AppCompatActivity() {
                     // saw nothing after the Toast vanished).
                     val msg = intent.getStringExtra(DubbingService.EXTRA_MESSAGE).orEmpty()
                     if (msg.isNotBlank()) statusView.text = "Trạng thái: $msg"
+                    // v1.0.48 — the OCR diag / status also drives the
+                    // HUD status line in fullscreen.
+                    updateHudStatusView()
                     // v1.0.11 — keep the route label beside it.
                     updateStatusLine()
                 }
@@ -640,6 +660,7 @@ class MainActivity : AppCompatActivity() {
                     val msg = intent.getStringExtra(DubbingService.EXTRA_MESSAGE).orEmpty()
                     if (msg.isNotBlank()) {
                         statusView.text = "Lỗi: $msg"
+                        updateHudStatusView() // v1.0.48 — mirror into HUD (fullscreen).
                         Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
                     }
                 }
@@ -647,6 +668,7 @@ class MainActivity : AppCompatActivity() {
                     val msg = intent.getStringExtra(DubbingService.EXTRA_MESSAGE).orEmpty()
                     if (msg.isNotBlank()) {
                         statusView.text = "Trạng thái: $msg"
+                        updateHudStatusView() // v1.0.48 — mirror into HUD (fullscreen).
                         Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
                     }
                 }
@@ -693,6 +715,7 @@ class MainActivity : AppCompatActivity() {
         val base = cur.substringBefore(" | Âm thanh:").ifBlank { cur }
         statusView.text = "$base | $lastAudioRouteLabel"
         updateVolumeHint()
+        updateHudStatusView() // v1.0.48 — the route suffix changes the status text too.
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -725,6 +748,11 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.fsRegionButton).setOnClickListener { enterRegionSelect() }
         fsDelayToggleButton = findViewById(R.id.fsDelayToggleButton)
         fullscreenBar = findViewById(R.id.fullscreenBar)
+        // v1.0.48 — "Ẩn thanh trên" button + floating restore button
+        // + HUD status mirror (see updateHudStatusView).
+        hideBarsButton = findViewById(R.id.hideBarsButton)
+        showBarsButton = findViewById(R.id.showBarsButton)
+        hudStatusView = findViewById(R.id.hudStatusView)
         urlRow = findViewById(R.id.urlRow)
         dubRow = findViewById(R.id.dubRow)
         fileRow = findViewById(R.id.fileRow)
@@ -857,6 +885,10 @@ class MainActivity : AppCompatActivity() {
                 )
                 subtitleView.bringToFront()
                 hudRow.bringToFront()
+                // v1.0.48 — the HUD status line (translation status)
+                // travels with hudRow onto decorView; show it now
+                // that statusRow is covered by the custom view.
+                updateHudStatusView()
                 Toast.makeText(
                     this@MainActivity,
                     "Xem toàn màn hình thì trễ hình không chạy, giọng dịch sẽ đi sau hình — xem ở chế độ thường để hình khớp giọng. Muốn hình khớp giọng ở màn hình lớn, bấm nút Phóng to của app thay vì nút toàn màn hình của trang web",
@@ -874,6 +906,9 @@ class MainActivity : AppCompatActivity() {
                 subtitleSavedParent = null
                 restoreOverlay(hudSavedParent, hudRow)
                 hudSavedParent = null
+                // v1.0.48 — back in the normal layout: the HUD status
+                // line is hidden again (statusRow shows it).
+                updateHudStatusView()
                 // v1.0.6 (bổ sung) — bật trễ hình TRỞ LẠI sau khi thoát
                 // toàn màn hình, nhưng CHỈ khi user chưa tự tắt nó bằng
                 // nút "Tắt trễ hình" (delayOn vẫn là lựa chọn của user,
@@ -917,6 +952,9 @@ class MainActivity : AppCompatActivity() {
         fsDelayToggleButton.setOnClickListener { toggleDelay() }
         expandButton.setOnClickListener { enterAppFullscreen() }
         collapseButton.setOnClickListener { exitAppFullscreen() }
+        // v1.0.48 — hide / restore the top bars.
+        hideBarsButton.setOnClickListener { hideTopBars() }
+        showBarsButton.setOnClickListener { showTopBars() }
         // v1.0.7 — manual delay nudge, normal screen and app fullscreen.
         delayMinusButton.setOnClickListener { adjustDelay(-1000L) }
         delayPlusButton.setOnClickListener { adjustDelay(1000L) }
@@ -1063,6 +1101,11 @@ class MainActivity : AppCompatActivity() {
      */
     private fun enterAppFullscreen() {
         if (appFullscreen || customView != null) return
+        // v1.0.48 — bars-hidden and app fullscreen are two ways to
+        // hide the same chrome: leaving bars-hidden first keeps
+        // one source of truth (this also restores the rows, which
+        // are hidden again below as fullscreen).
+        if (barsHidden) showTopBars()
         // v1.0.45 — the picker STAYS open across fullscreen now: its
         // frame is re-derived from screen fractions after the new
         // layout (preserveRegionFrameAcrossLayout). v1.0.44 closed
@@ -1079,9 +1122,15 @@ class MainActivity : AppCompatActivity() {
         micRow.visibility = View.GONE
         errorsRow.visibility = View.GONE
         statusRow.visibility = View.GONE
+        // v1.0.48 — the volume hint is top chrome too: it stayed
+        // visible above the video in app fullscreen until now.
+        volumeHintView.visibility = View.GONE
         fullscreenBar.visibility = View.VISIBLE
         try { supportActionBar?.hide() } catch (_: Exception) { }
         applyImmersiveFlags()
+        // v1.0.48 — the HUD status line (translation status) shows
+        // now that statusRow is hidden.
+        updateHudStatusView()
         // v1.0.45 — a region picked in the small window sits at a
         // different screen spot in fullscreen (the subtitle moves
         // with the video), so it may miss — warn, unless this entry
@@ -1112,6 +1161,8 @@ class MainActivity : AppCompatActivity() {
         micRow.visibility = View.VISIBLE
         errorsRow.visibility = View.VISIBLE
         statusRow.visibility = View.VISIBLE
+        // v1.0.48 — restore the volume hint hidden on entry.
+        volumeHintView.visibility = View.VISIBLE
         fullscreenBar.visibility = View.GONE
         try { supportActionBar?.show() } catch (_: Exception) { }
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
@@ -1122,6 +1173,81 @@ class MainActivity : AppCompatActivity() {
         if (Prefs.ocrManualRectUse(this) && Prefs.ocrManualRectFullscreen(this)) {
             Toast.makeText(this, R.string.ocr_region_fs_exit_hint, Toast.LENGTH_LONG).show()
         }
+        updateHudStatusView()
+    }
+
+    /**
+     * v1.0.48 — "Ẩn thanh trên": hide EVERY top control row (URL,
+     * dub, region, file, mic, errors, status, volume hint) so the
+     * WebView/video fills the screen — the subtitle is big and
+     * the region frame is easy to draw. Only the video + the
+     * Vietnamese subtitle overlay + the HUD stay, plus a small
+     * floating "☰ Hiện thanh" button to bring the bars back.
+     * MediaProjection / OCR / dubbing keep running — only Views
+     * are hidden, the service is untouched. No-op in app
+     * fullscreen (bars are already gone there), in site
+     * fullscreen (its custom view covers the layout), or while
+     * the region picker is open. The state is NOT saved in
+     * Prefs: bars come back on every fresh start.
+     */
+    private fun hideTopBars() {
+        if (barsHidden || appFullscreen || customView != null || selectingRegion) return
+        barsHidden = true
+        urlRow.visibility = View.GONE
+        dubRow.visibility = View.GONE
+        ocrRegionRow.visibility = View.GONE
+        fileRow.visibility = View.GONE
+        micRow.visibility = View.GONE
+        errorsRow.visibility = View.GONE
+        statusRow.visibility = View.GONE
+        volumeHintView.visibility = View.GONE
+        showBarsButton.visibility = View.VISIBLE
+        showBarsButton.bringToFront()
+        applyImmersiveFlags()
+        updateHudStatusView()
+    }
+
+    /** v1.0.48 — bring the top bars back (see hideTopBars). */
+    private fun showTopBars() {
+        if (!barsHidden) return
+        barsHidden = false
+        urlRow.visibility = View.VISIBLE
+        dubRow.visibility = View.VISIBLE
+        ocrRegionRow.visibility = View.VISIBLE
+        fileRow.visibility = View.VISIBLE
+        micRow.visibility = View.VISIBLE
+        errorsRow.visibility = View.VISIBLE
+        statusRow.visibility = View.VISIBLE
+        volumeHintView.visibility = View.VISIBLE
+        showBarsButton.visibility = View.GONE
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+        updateHudStatusView()
+    }
+
+    /**
+     * v1.0.48 — mirror the translation status ("Đang dịch OCR…",
+     * the OCR diag line, errors) into the HUD status line, which
+     * lives INSIDE hudRow — so it follows hudRow into BOTH
+     * fullscreen modes (it stays in videoFrame in app fullscreen
+     * and moves to decorView in site fullscreen) while statusRow
+     * is hidden. Shown only while a session is running in a
+     * fullscreen mode (app fullscreen, site fullscreen, or bars
+     * hidden); in the normal layout statusRow already shows it.
+     * The activity's `dubbing` flag is lost on recreation, so the
+     * service (DubbingService.isRunning) is the source of truth.
+     */
+    private fun updateHudStatusView() {
+        val running = dubbing || DubbingService.isRunning
+        val inFs = appFullscreen || customView != null || barsHidden
+        val text = try {
+            statusView.text.toString()
+                .removePrefix("Trạng thái: ").trim()
+        } catch (_: Exception) { "" }
+        try {
+            hudStatusView.text = text
+            hudStatusView.visibility =
+                if (running && inFs && text.isNotBlank()) View.VISIBLE else View.GONE
+        } catch (_: Exception) { }
     }
 
     /**
@@ -1501,6 +1627,7 @@ class MainActivity : AppCompatActivity() {
         }
         updateVolumeHint()
         statusView.text = "Trạng thái: Đang thử lấy tiếng trong trang…"
+        updateHudStatusView() // v1.0.48 — show the status in the HUD if already fullscreen.
         levelBar.progress = 0
         levelValue.text = "0"
         // Full volume at start (see startMicService): the service ducks
@@ -1611,6 +1738,7 @@ class MainActivity : AppCompatActivity() {
         currentAudioMode = DubbingService.AUDIO_MODE_CALL
         updateVolumeHint()
         statusView.text = "Trạng thái: Đang nối Gemini Live…"
+        updateHudStatusView() // v1.0.48 — show the status in the HUD if already fullscreen.
         levelBar.progress = 0
         levelValue.text = "0"
         // v1.0.2: keep the original at FULL volume at start. The old code
@@ -1672,6 +1800,7 @@ class MainActivity : AppCompatActivity() {
             currentAudioMode = DubbingService.AUDIO_MODE_CALL
             updateVolumeHint()
             statusView.text = "Trạng thái: Đang nối Gemini Live…"
+            updateHudStatusView() // v1.0.48 — show the status in the HUD if already fullscreen.
             levelBar.progress = 0
             levelValue.text = "0"
             // v1.0.2: full volume at start (see startMicService).
@@ -1819,7 +1948,8 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         // v1.0.6 — system UI flags are reset when the activity pauses
         // (Home, notification shade); re-apply them if still fullscreen.
-        if (appFullscreen) applyImmersiveFlags()
+        // v1.0.48 — same for bars-hidden (it uses the same flags).
+        if (appFullscreen || barsHidden) applyImmersiveFlags()
         // v1.0.44 — the manual region may have been changed in
         // Settings (toggle/clear) while this activity was away.
         updateOcrRegionStatus()
@@ -1850,6 +1980,11 @@ class MainActivity : AppCompatActivity() {
         // v1.0.6 — Back leaves the app's fullscreen first.
         if (appFullscreen) {
             exitAppFullscreen()
+            return
+        }
+        // v1.0.48 — Back restores the hidden top bars first.
+        if (barsHidden) {
+            showTopBars()
             return
         }
         if (webView.canGoBack()) {

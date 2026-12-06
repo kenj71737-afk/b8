@@ -12,6 +12,11 @@
     <string name="delay_on">Bật trễ hình</string>
     <string name="expand_app">Phóng to</string>
     <string name="collapse_app">Thu nhỏ</string>
+    <!-- v1.0.48 — "Ẩn thanh trên": hide ALL top chrome so the video
+         fills the screen; "☰ Hiện thanh" (floating, in the video
+         frame) brings the bars back. -->
+    <string name="hide_bars">Ẩn thanh</string>
+    <string name="show_bars">☰ Hiện thanh</string>
     <string name="settings_gemini_key1">Key Gemini 1</string>
     <string name="settings_gemini_key2">Key Gemini 2 (xoay khi key 1 chết im lặng)</string>
     <string name="settings_groq_key">Key Groq (dự phòng Whisper, không bắt buộc)</string>

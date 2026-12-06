@@ -126,6 +126,22 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="@string/expand_app" />
+
+        <!-- v1.0.48 — "Ẩn thanh trên": hide ALL top chrome (URL, dub,
+             region, file, mic, errors, status, volume hint) so the
+             WebView/video fills the screen — the subtitle is big
+             and the region frame is easy to draw. Unlike "Phóng
+             to" it shows no fullscreen bar, only a small floating
+             "☰ Hiện thanh" button (in the video frame) to bring
+             the bars back. MediaProjection / OCR / dubbing keep
+             running — only Views are hidden, the service is
+             untouched. -->
+        <Button
+            android:id="@+id/hideBarsButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/hide_bars" />
     </LinearLayout>
 
     <LinearLayout
@@ -316,6 +332,28 @@
                 android:padding="6dp"
                 android:textColor="@color/dub_white"
                 android:textSize="11sp" />
+
+            <!-- v1.0.48 — translation status ("Đang dịch OCR…",
+                 OCR diag, errors) mirrored into the HUD: hudRow
+                 travels into BOTH fullscreen modes (stays in
+                 videoFrame in app fullscreen, moves to decorView
+                 in site fullscreen), so the status stays visible
+                 while statusRow is hidden. Shown only in a
+                 fullscreen mode while dubbing; in the normal
+                 layout statusRow already shows it. -->
+            <TextView
+                android:id="@+id/hudStatusView"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:background="@color/dub_black"
+                android:ellipsize="end"
+                android:gravity="end"
+                android:maxLines="1"
+                android:padding="6dp"
+                android:textColor="@color/dub_white"
+                android:textSize="11sp"
+                android:visibility="gone" />
         </LinearLayout>
 
         <!-- v1.0.6 — thanh công cụ khi ở chế độ toàn màn hình của app:
@@ -408,5 +446,22 @@
                 android:layout_marginLeft="8dp"
                 android:text="@string/ocr_region_cancel" />
         </LinearLayout>
+
+        <!-- v1.0.48 — floating restore button for "Ẩn thanh trên":
+             shown only while the top bars are hidden; one tap
+             brings them all back. Lives in videoFrame (above the
+             WebView); it can never clash with the region picker
+             (the picker only opens in app fullscreen, where this
+             button cannot be tapped) or the fullscreen bar (only
+             one of the two is ever visible). -->
+        <Button
+            android:id="@+id/showBarsButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|start"
+            android:padding="8dp"
+            android:text="@string/show_bars"
+            android:textSize="12sp"
+            android:visibility="gone" />
     </FrameLayout>
 </LinearLayout>

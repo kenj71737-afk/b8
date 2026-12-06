@@ -471,9 +471,12 @@ class OcrCapture(
      * Returns the band as [left, top, right, bottom] fractions of the
      * frame, or null when no CJK line exists. */
     private data class DetectLine(val text: String, val left: Float, val top: Float,
-                                  val right: Float, val bottom: Float) {
+                                  val right: Float, val bottom: Float,
+                                  /** CJK count, computed by the caller
+                                   * (a nested class cannot see the outer
+                                   * class's isCjk). */
+                                  val cjkCount: Int) {
         val centerY: Float get() = (top + bottom) / 2f
-        val cjkCount: Int get() = text.count { isCjk(it) }
     }
 
     private fun findSubtitleBand(result: Text?, bmpW: Int, bmpH: Int): FloatArray? {
@@ -489,7 +492,7 @@ class OcrCapture(
                 val tp = ((box?.top ?: 0).toFloat() / bmpH).coerceIn(0f, 1f)
                 val b = ((box?.bottom ?: bmpH).toFloat() / bmpH).coerceIn(0f, 1f)
                 if (r <= l || b <= tp) continue
-                lines.add(DetectLine(t, l, tp, r, b))
+                lines.add(DetectLine(t, l, tp, r, b, t.count { isCjk(it) }))
             }
         }
         if (lines.isEmpty()) return null

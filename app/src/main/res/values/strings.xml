@@ -34,6 +34,13 @@
     <string name="settings_ocr_mode">Chế độ đọc chữ từ hình (OCR)</string>
     <string name="settings_ocr_mode_hint">Video phụ đề cháy cứng vào hình (Hồng Quả…) thì đọc chữ từ hình rồi dịch — không cần track phụ đề. App chụp màn hình (xin quyền ghi màn hình lúc bắt đầu, chọn “Toàn bộ màn hình”), đọc chữ Trung bằng ML Kit ngay trên máy (không cần mạng để đọc chữ), dịch thẳng chữ rồi đọc bằng giọng máy + hiện phụ đề Việt trên hình. Bật nút này thì các chế độ khác (phụ đề / dịch chuẩn / ép Groq) tạm tắt — chỉ đọc chữ từ hình, không dùng đường nghe tiếng. Không thấy chữ thì chờ, không tự về đường nghe tiếng. Cần key Gemini (dịch) hoặc key Groq (dự phòng).</string>
     <string name="settings_ocr_exclusive_hint">Đang bật OCR: chỉ dùng đọc chữ từ hình, các chế độ khác tạm tắt.</string>
+    <!-- v1.0.52 — Hub PC mode (Settings). -->
+    <string name="settings_hub_pc_mode">Hub PC (máy tính dịch, không cần key trên điện thoại)</string>
+    <string name="settings_hub_pc_mode_hint">Bật: điện thoại chỉ thu tiếng rồi gửi lên máy tính nhà (cùng WiFi) — máy tính nghe (Whisper), dịch rồi đọc bằng giọng Edge, gửi phụ đề Việt + giọng đọc về điện thoại. Không cần key Gemini/Groq trên điện thoại nữa (key nằm trên máy tính). Trễ mỗi câu ~10 giây (chủ yếu giọng đọc trên PC mất 5–10 giây); trễ hình tự khớp theo. Bật nút này thì các chế độ khác (OCR / phụ đề / dịch chuẩn / ép Groq) tạm tắt. Cần máy tính BẬT + cùng WiFi + địa chỉ Hub đúng bên dưới.</string>
+    <string name="settings_hub_pc_url">Địa chỉ Hub PC</string>
+    <string name="settings_hub_pc_url_hint">http://192.168.1.7:8081</string>
+    <string name="settings_hub_pc_exclusive_hint">Đang bật Hub PC: chỉ dùng máy tính dịch, các chế độ khác tạm tắt.</string>
+    <string name="hub_pc_mode_on">Chế độ: Hub PC (máy tính dịch) — %1$s</string>
     <!-- v1.0.44 — manual subtitle region ("Chọn vùng phụ đề"): the
          user draws a rectangle around the exact subtitle line and
          OCR reads ONLY inside it. -->

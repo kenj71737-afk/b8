@@ -50,6 +50,35 @@
             android:text="@string/stop_dub" />
     </LinearLayout>
 
+    <!-- v1.0.52 — Hub PC mode indicator: visible only when Hub PC
+         mode is on (Settings). Shows the mode + hub URL and a
+         shortcut back to Settings; hidden in fullscreen /
+         bars-hidden like the other top rows. -->
+    <LinearLayout
+        android:id="@+id/hubPcRow"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:paddingLeft="8dp"
+        android:paddingRight="8dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/hubPcStatus"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/hub_pc_mode_on"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/hubPcSettingsButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/settings_title" />
+    </LinearLayout>
+
     <!-- v1.0.44 — manual subtitle-region picker: one tap opens the
          draggable frame over the video ("Chọn vùng phụ đề"); the
          status line next to it says which region OCR is using

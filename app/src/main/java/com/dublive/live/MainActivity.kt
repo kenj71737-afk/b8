@@ -147,6 +147,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var ocrRegionRow: LinearLayout
     private lateinit var ocrRegionButton: Button
     private lateinit var ocrRegionStatus: TextView
+    /** v1.0.52 — Hub PC mode indicator row (mode + hub URL, and a
+     * shortcut to Settings): visible only when Hub PC mode is on.
+     * Refreshed in onCreate and onResume (the mode may have been
+     * changed in Settings while this activity was away). */
+    private lateinit var hubPcRow: LinearLayout
+    private lateinit var hubPcStatus: TextView
+    private lateinit var hubPcSettingsButton: Button
     private lateinit var videoFrame: FrameLayout
     private lateinit var regionSelectView: RegionSelectView
     private lateinit var regionSelectBar: LinearLayout
@@ -851,6 +858,14 @@ class MainActivity : AppCompatActivity() {
         ocrRegionButton.setOnClickListener { enterRegionSelect() }
         // v1.0.51 — auto-detect the subtitle region on the current frame.
         autoDetectRegionButton.setOnClickListener { requestAutoDetectRegion() }
+        // v1.0.52 — Hub PC mode indicator + shortcut to Settings.
+        hubPcRow = findViewById(R.id.hubPcRow)
+        hubPcStatus = findViewById(R.id.hubPcStatus)
+        hubPcSettingsButton = findViewById(R.id.hubPcSettingsButton)
+        hubPcSettingsButton.setOnClickListener {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }
+        updateHubPcRow()
         regionDoneButton.setOnClickListener { exitRegionSelect(save = true) }
         regionCancelButton.setOnClickListener { exitRegionSelect(save = false) }
         updateOcrRegionStatus()
@@ -1214,6 +1229,7 @@ class MainActivity : AppCompatActivity() {
         appFullscreen = true
         urlRow.visibility = View.GONE
         dubRow.visibility = View.GONE
+        hubPcRow.visibility = View.GONE
         ocrRegionRow.visibility = View.GONE
         fileRow.visibility = View.GONE
         micRow.visibility = View.GONE
@@ -1256,6 +1272,7 @@ class MainActivity : AppCompatActivity() {
         appFullscreen = false
         urlRow.visibility = View.VISIBLE
         dubRow.visibility = View.VISIBLE
+        updateHubPcRow()
         ocrRegionRow.visibility = View.VISIBLE
         fileRow.visibility = View.VISIBLE
         micRow.visibility = View.VISIBLE
@@ -1302,6 +1319,7 @@ class MainActivity : AppCompatActivity() {
         barsHidden = true
         urlRow.visibility = View.GONE
         dubRow.visibility = View.GONE
+        hubPcRow.visibility = View.GONE
         ocrRegionRow.visibility = View.GONE
         fileRow.visibility = View.GONE
         micRow.visibility = View.GONE
@@ -1325,6 +1343,7 @@ class MainActivity : AppCompatActivity() {
         barsHidden = false
         urlRow.visibility = View.VISIBLE
         dubRow.visibility = View.VISIBLE
+        updateHubPcRow()
         ocrRegionRow.visibility = View.VISIBLE
         fileRow.visibility = View.VISIBLE
         micRow.visibility = View.VISIBLE
@@ -1731,6 +1750,19 @@ class MainActivity : AppCompatActivity() {
         } else {
             getString(R.string.ocr_region_auto)
         }
+    }
+
+    /** v1.0.52 — Hub PC mode indicator row: visible only when Hub
+     * PC mode is on (and the top bars are showing — fullscreen /
+     * bars-hidden hide it like the other rows). Shows the mode +
+     * the hub URL the phone will send audio to. Refreshed in
+     * onCreate, onResume and when the bars come back (the mode
+     * may have been changed in Settings). */
+    private fun updateHubPcRow() {
+        val on = Prefs.hubPcModeEnabled(this)
+        hubPcRow.visibility =
+            if (on && !appFullscreen && !barsHidden) View.VISIBLE else View.GONE
+        if (on) hubPcStatus.text = getString(R.string.hub_pc_mode_on, Prefs.hubPcUrl(this))
     }
 
     /** v1.0.44 — screen fractions (0..1 of the display) -> pixels
@@ -2209,6 +2241,8 @@ class MainActivity : AppCompatActivity() {
         // v1.0.44 — the manual region may have been changed in
         // Settings (toggle/clear) while this activity was away.
         updateOcrRegionStatus()
+        // v1.0.52 — same for the Hub PC mode + URL.
+        updateHubPcRow()
         val filter = IntentFilter(DubbingService.ACTION_DUB_EVENT)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(dubReceiver, filter, Context.RECEIVER_NOT_EXPORTED)

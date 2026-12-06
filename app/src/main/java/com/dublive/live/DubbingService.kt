@@ -490,7 +490,12 @@ class DubbingService : Service() {
         val text: String,
         val uttStart: Long,
         val uttEnd: Long,
-        val arrivalLatencyMs: Long
+        val arrivalLatencyMs: Long,
+        /** v1.0.52 — Hub PC voice (raw 24 kHz mono PCM from the
+         * PC's Edge TTS), or null: no hub audio (device TTS reads
+         * the text instead, or the segment came from another
+         * pipeline). */
+        val hubPcm24k: ByteArray? = null
     )
     private var startedAtMs = 0L
     private var lastLiveAttemptAtMs = 0L
@@ -518,6 +523,23 @@ class DubbingService : Service() {
      * the fallback. Wins over force Groq when both are on. Read
      * once at session start, like forceGroq. */
     private var accurateMode = false
+    /** v1.0.52 — "Hub PC (máy tính dịch)" state. Read once at
+     * session start, like accurateMode. The phone only captures
+     * audio (MediaProjection, like accurate mode — no WebView
+     * needed, works with another app open) and sends each
+     * finished VAD turn to the home PC (Whisper -> translate ->
+     * Edge TTS on the PC); the PC returns the Vietnamese text +
+     * the spoken voice. Hub PC wins over OCR / subtitle /
+     * accurate / force-Groq (the arming below enforces it, and
+     * the Settings UI too). useGroqOnly=true in a Hub PC session
+     * (no Live socket) — the GroqFallback object is reused only
+     * as the HTTP client holder (transcribeViaHubPc), no Groq
+     * key is needed. */
+    private var hubPcMode = false
+    /** v1.0.52 — max bytes per Hub PC segment: ~12 s of 16 kHz
+     * mono PCM (12*16000*2). A longer monologue is force-cut in
+     * onSpeechChunk so the hub never waits for a 25 s turn. */
+    private val hubPcMaxBytes = 12 * 16000 * 2
     /** v1.0.38 — "Chế độ phụ đề" state. subtitleMode is armed at
      * session start (WebView tap + Prefs on); subtitleActive means
      * cues are flowing (the audio path is gated — see onSpeechEnd);
@@ -769,10 +791,36 @@ class DubbingService : Service() {
         showSubtitle(seg.text, waitMs)
         val run = Runnable {
             try {
-                voicePlayer?.speakText(
-                    seg.text, lagMs, seg.uttStart, seg.uttEnd, seg.arrivalLatencyMs
-                )
-                lastReadAtMs = System.currentTimeMillis()
+                if (seg.hubPcm24k != null) {
+                    // v1.0.52 — Hub PC: the PC already read the
+                    // sentence (Edge TTS, 24 kHz PCM). Play it
+                    // directly instead of the device TTS. The
+                    // holdQueue's currentHoldMs is 0 in a Hub PC
+                    // session (setVoiceHoldMs(0) at start), so
+                    // playAudio sounds at once here — after this
+                    // Runnable's own postDelayed(waitMs) hold in
+                    // tap mode, never twice. Feed the tracker the
+                    // same arrival sample the TTS path feeds
+                    // (noteTtsReadStart) so D adapts to the hub
+                    // latency (~10 s); the Done sample uses the
+                    // PCM's own duration as the estimated read end
+                    // (it only feeds the end-lateness diagnostics).
+                    val playWall = System.currentTimeMillis()
+                    try { tracker?.noteTtsReadStart(seg.uttStart, seg.arrivalLatencyMs, playWall) } catch (e: Exception) {
+                        Log.w(TAG, "tracker hub read start failed", e)
+                    }
+                    val durMs = (seg.hubPcm24k.size / 48L).coerceAtLeast(0L)
+                    try { tracker?.noteTtsReadDone(seg.uttStart, seg.uttEnd, playWall + durMs) } catch (e: Exception) {
+                        Log.w(TAG, "tracker hub read done failed", e)
+                    }
+                    voicePlayer?.playAudio(seg.hubPcm24k)
+                    lastReadAtMs = System.currentTimeMillis()
+                } else {
+                    voicePlayer?.speakText(
+                        seg.text, lagMs, seg.uttStart, seg.uttEnd, seg.arrivalLatencyMs
+                    )
+                    lastReadAtMs = System.currentTimeMillis()
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "speakText failed", e)
             }
@@ -1536,6 +1584,14 @@ class DubbingService : Service() {
         // through to Groq and says so on the status line).
         val forceGroq = Prefs.forceGroqEnabled(this)
         accurateMode = Prefs.accurateModeEnabled(this)
+        // v1.0.52 — "Hub PC (máy tính dịch)": read once at session
+        // start, like accurateMode. Hub PC replaces the whole
+        // audio pipeline, so OCR / subtitle must NOT arm when it
+        // is on (same exclusivity as the Settings UI); accurate /
+        // force-Groq are simply never reached (the Hub PC branch
+        // in onSpeechEnd runs first, and the start branch below
+        // puts Hub PC before them).
+        hubPcMode = Prefs.hubPcModeEnabled(this)
         // v1.0.39 — "Chế độ đọc chữ từ hình (OCR)": armed only for
         // a WebView tap session (tapMode + SOURCE_WEB — the frame
         // feed is the phone screen, and the video is in the
@@ -1544,7 +1600,7 @@ class DubbingService : Service() {
         // audio while OCR reads the burned-in text — arming both
         // would fight over the text pipeline. Reset all OCR state
         // for a fresh session.
-        ocrMode = Prefs.ocrModeEnabled(this) && tapMode && source == SOURCE_WEB
+        ocrMode = Prefs.ocrModeEnabled(this) && tapMode && source == SOURCE_WEB && !hubPcMode
         ocrActive = false
         ocrStalled = false
         ocrStallMsg = null
@@ -1573,7 +1629,7 @@ class DubbingService : Service() {
         // no WebView subtitle track, so they run the audio path.
         // Reset all subtitle state for a fresh session. OCR wins,
         // so subtitle mode is NOT armed when OCR is on.
-        subtitleMode = Prefs.subtitleModeEnabled(this) && tapMode && source == SOURCE_WEB && !ocrMode
+        subtitleMode = Prefs.subtitleModeEnabled(this) && tapMode && source == SOURCE_WEB && !ocrMode && !hubPcMode
         subtitleActive = false
         subtitleFallback = false
         subtitleSource = ""
@@ -1593,7 +1649,9 @@ class DubbingService : Service() {
         subtitleFlushRunnable?.let { mainHandler.removeCallbacks(it) }
         subtitleFlushRunnable = null
         val keys = Prefs.geminiKeys(this)
-        if (keys.isEmpty() && !forceGroq && !accurateMode && !subtitleMode) {
+        // v1.0.52 — Hub PC needs NO key on the phone (the keys
+        // live on the PC), so a session must start with zero keys.
+        if (keys.isEmpty() && !forceGroq && !accurateMode && !subtitleMode && !hubPcMode) {
             broadcast(TYPE_ERROR, message = getString(R.string.need_key_first))
             broadcast(TYPE_STATE, state = STATE_STOPPED)
             stopForegroundSafely()
@@ -1958,7 +2016,24 @@ class DubbingService : Service() {
         // status line) — the VAD/Whisper pipeline never takes
         // over. If no text is read, the OCR watchdog only puts
         // the status back to "OCR: đang chờ chữ…".
-        if (ocrMode) {
+        // v1.0.52 — Hub PC wins over OCR / subtitle / accurate /
+        // force-Groq: no Live socket (like subtitle mode); the
+        // translation comes from the PC hub (Whisper -> translate
+        // -> Edge TTS). useGroqOnly is set directly (NOT
+        // switchToGroq — that errors when the Groq key is missing,
+        // but Hub PC needs no key at all). The watchdog's Live
+        // branches are all guarded by useGroqOnly, so Live can
+        // never come back mid-session. setVoiceHoldMs(0): the hub
+        // voice must play the moment its segment's turn comes
+        // (after speakSegmentNow's own postDelayed hold in tap
+        // mode) — the Live-path hold must never delay it twice.
+        if (hubPcMode) {
+            useGroqOnly = true
+            try { voicePlayer?.setVoiceHoldMs(0L) } catch (e: Exception) {
+                Log.w(TAG, "setVoiceHoldMs(0) failed", e)
+            }
+            setStatus("Hub PC: đang nghe… (${Prefs.hubPcUrl(this)})")
+        } else if (ocrMode) {
             useGroqOnly = true
             ocrActive = true
             lastOcrTextAtMs = System.currentTimeMillis()
@@ -2053,8 +2128,10 @@ class DubbingService : Service() {
         // v1.0.40 — same for OCR mode: OCR is the ONLY translation
         // source, Live must never open (useGroqOnly is already true
         // in an OCR session, but this stops a direct call too).
-        if (Prefs.forceGroqEnabled(this) || Prefs.accurateModeEnabled(this) || Prefs.ocrModeEnabled(this)) {
-            Log.w(TAG, "connectLive blocked: force Groq / accurate / OCR mode is ON")
+        // v1.0.52 — same for Hub PC mode: the PC hub is the ONLY
+        // translation source.
+        if (Prefs.forceGroqEnabled(this) || Prefs.accurateModeEnabled(this) || Prefs.ocrModeEnabled(this) || Prefs.hubPcModeEnabled(this)) {
+            Log.w(TAG, "connectLive blocked: force Groq / accurate / OCR / Hub PC mode is ON")
             return
         }
         val keys = Prefs.geminiKeys(this)
@@ -3617,6 +3694,25 @@ class DubbingService : Service() {
                 override fun onSpeechChunk(samples: ShortArray) {
                     val bytes = shortsToBytes(samples)
                     utteranceBytes.write(bytes)
+                    // v1.0.52 — Hub PC: cap a long monologue at ~12 s
+                    // per segment (hubPcMaxBytes = 12*16000*2). A
+                    // turn that runs past it is force-cut HERE:
+                    // the accumulated part is submitted as one
+                    // segment now, utteranceBytes is reset, and the
+                    // rest of the turn continues as a new segment
+                    // (uttStart moves to the cut, so its arrival
+                    // latency is measured from the cut, not from a
+                    // turn start minutes ago). Without the cap the
+                    // hub would wait for a 25 s turn to end before
+                    // translating anything.
+                    if (hubPcMode && utteranceBytes.size() > hubPcMaxBytes) {
+                        val cutPcm = utteranceBytes.toByteArray()
+                        utteranceBytes.reset()
+                        val cutEnd = System.currentTimeMillis()
+                        val cutStart = lastUtteranceStartMs
+                        lastUtteranceStartMs = cutEnd
+                        submitHubPcTurn(cutPcm, cutStart, cutEnd)
+                    }
                     // v1.0.20 — tracker feed gate REVERTED to the END
                     // threshold (240). v1.0.19 gated it at START
                     // (600) to keep music out of the marker clock,
@@ -3742,11 +3838,32 @@ class DubbingService : Service() {
                     // v1.0.33 — the "translating…" status names the
                     // mode, so the user sees Dịch chuẩn working
                     // instead of a generic Groq line.
-                    setStatus(if (accurateMode) "Đang dịch chuẩn (Whisper → Gemini)…" else if (useGroqOnly) "Đang dịch bằng Groq…" else "Đang dịch…")
+                    // v1.0.52 — Hub PC names itself the same way.
+                    setStatus(if (hubPcMode) "Hub PC: đang dịch…" else if (accurateMode) "Đang dịch chuẩn (Whisper → Gemini)…" else if (useGroqOnly) "Đang dịch bằng Groq…" else "Đang dịch…")
                     if (liveConnected) {
                         try { liveClient?.endTurn() } catch (e: Exception) {
                             Log.w(TAG, "endTurn failed", e)
                         }
+                    }
+                    // v1.0.52 — Hub PC: this turn goes to the home
+                    // PC (Whisper -> translate -> Edge TTS), NOT
+                    // to Groq. The gate above already lets Hub PC
+                    // turns through (it is not subtitle/OCR), and
+                    // useGroqOnly is true in this session only to
+                    // keep Live away — the Groq branch below must
+                    // not run.
+                    if (hubPcMode) {
+                        val pcm = utteranceBytes.toByteArray()
+                        if (pcm.isEmpty()) {
+                            Log.w(TAG, "Hub PC: empty utterance, nothing to transcribe")
+                            return
+                        }
+                        if (pcm.size <= 3200) {
+                            // Blip shorter than ~100 ms: ignore, no error.
+                            return
+                        }
+                        submitHubPcTurn(pcm, uttStart, uttEnd)
+                        return
                     }
                     if (useGroqOnly) {
                         val pcm = utteranceBytes.toByteArray()
@@ -3910,6 +4027,82 @@ class DubbingService : Service() {
             Log.e(TAG, "VadDetector failed", e)
             broadcast(TYPE_ERROR, message = "Không khởi động được bộ lọc giọng: ${e.message}")
             null
+        }
+    }
+
+    /**
+     * v1.0.52 — submit one finished VAD turn to the Hub PC
+     * (GroqFallback.transcribeViaHubPc). [pcm] is 16 kHz mono PCM,
+     * [uttStart]/[uttEnd] the turn's walls. Called from
+     * onSpeechEnd (natural turn end) and from onSpeechChunk (the
+     * 12 s force-cut for long monologues). The segment number is
+     * taken here — after the empty/blip early returns in the
+     * callers — so a turn that never submits consumes no number
+     * (same rule as the Groq path, fix #3b). The result is
+     * enqueued with its arrival latency (ready − uttStart,
+     * measured when BOTH the text and the hub voice have
+     * arrived) so the delay tracker adapts D to the hub latency
+     * (~10 s) exactly like the Groq path; no new delay mechanism
+     * is needed (D cap 20 s already covers it). A failed turn
+     * is skipped (skipSegment) so later segments are never
+     * blocked behind it.
+     */
+    private fun submitHubPcTurn(pcm: ByteArray, uttStart: Long, uttEnd: Long) {
+        if (pcm.size <= 3200) return // blip < ~100 ms, same as Groq
+        val client = groq
+        if (client == null) {
+            setStatus("Hub PC: lỗi — chưa khởi tạo được bộ dự phòng")
+            broadcast(TYPE_ERROR, message = "Hub PC: chưa khởi tạo được bộ dự phòng")
+            return
+        }
+        val hubUrl = Prefs.hubPcUrl(this)
+        val (segSeq, segGen) = takeSegmentSeq()
+        setStatus("Hub PC: đang dịch…")
+        try {
+            client.transcribeViaHubPc(pcm, hubUrl, object : GroqFallback.HubPcListener {
+                override fun onResult(textVi: String, pcm24k: ByteArray?) {
+                    lastOutputAtMs = System.currentTimeMillis()
+                    lastTranslatedText = textVi
+                    lastTranslatedAtMs = System.currentTimeMillis()
+                    lastTranslateEngine = "Hub PC"
+                    lastTranslateError = null
+                    setStatus("Hub PC: đã dịch: ${textVi.take(40)}")
+                    val readyMs = System.currentTimeMillis()
+                    val arrivalLatencyMs = (readyMs - uttStart).coerceAtLeast(0L)
+                    enqueueSegment(
+                        QueuedSegment(segSeq, segGen, textVi, uttStart, uttEnd, arrivalLatencyMs, pcm24k)
+                    )
+                }
+
+                override fun onNoSpeech() {
+                    // The hub heard no speech (music / silence):
+                    // a normal non-event, skip silently — no
+                    // error status, no broadcast.
+                    Log.i(TAG, "Hub PC: no_speech, skipping segment #$segSeq")
+                    skipSegment(segSeq, segGen)
+                }
+
+                override fun onError(message: String) {
+                    lastTranslateError = message
+                    lastTranslateErrorAtMs = System.currentTimeMillis()
+                    translateErrorCount++
+                    setStatus("Hub PC: lỗi: $message")
+                    broadcast(TYPE_ERROR, message = message)
+                    skipSegment(segSeq, segGen)
+                }
+
+                override fun onProgress(message: String) {
+                    setStatus("Hub PC: $message")
+                }
+            })
+        } catch (e: Exception) {
+            Log.w(TAG, "Hub PC submit failed", e)
+            lastTranslateError = e.message
+            lastTranslateErrorAtMs = System.currentTimeMillis()
+            translateErrorCount++
+            setStatus("Hub PC: lỗi: ${e.message}")
+            broadcast(TYPE_ERROR, message = "Hub PC: ${e.message}")
+            skipSegment(segSeq, segGen)
         }
     }
 
@@ -4613,8 +4806,14 @@ class DubbingService : Service() {
     private fun restartForModeChange() {
         if (!capturing || stopped) return
         val wantOcr = Prefs.ocrModeEnabled(this) && lastTapMode && lastSource == SOURCE_WEB
-        if (wantOcr == ocrMode) return
-        Log.i(TAG, "mode change mid-session: ocrMode $ocrMode -> $wantOcr, restarting in place")
+        // v1.0.52 — same for Hub PC mode: a mid-session toggle
+        // (Settings -> Save while dubbing) restarts the session
+        // in place instead of waiting for the next start. Hub PC
+        // wins over OCR in the arming, so a change in either flag
+        // restarts.
+        val wantHubPc = Prefs.hubPcModeEnabled(this)
+        if (wantOcr == ocrMode && wantHubPc == hubPcMode) return
+        Log.i(TAG, "mode change mid-session: ocrMode $ocrMode -> $wantOcr, hubPcMode $hubPcMode -> $wantHubPc, restarting in place")
         stopDub(forRestart = true)
         if (lastResultData != null) {
             try { projectionCallback?.let { mediaProjection?.unregisterCallback(it) } } catch (_: Exception) { }

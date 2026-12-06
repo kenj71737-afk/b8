@@ -117,6 +117,15 @@ class GroqFallback(
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
 
+    /** v1.0.52 — dedicated client for the home-PC hub (LAN):
+     * connect 10 s / read 60 s (the hub's Edge TTS is the slow
+     * step, ~5–10 s per sentence — the read timeout must cover
+     * it, the connect timeout must not wait on a dead PC). */
+    private val hubHttp = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .build()
+
     /** Refresh keys from Settings (called before each use). */
     fun updateKeys(groqKey: String, geminiKeys: List<String>, deepseekKey: String = "") {
         this.groqKey = groqKey
@@ -640,6 +649,183 @@ class GroqFallback(
                 }
             }
         })
+    }
+
+    /**
+     * v1.0.52 — "Hub PC": send one finished VAD turn (16 kHz mono
+     * PCM) to the home PC hub, which runs Whisper (speech-to-text)
+     * -> translation -> Edge TTS and returns the Vietnamese text
+     * PLUS the spoken voice as a WAV. Endpoint:
+     * POST {hubUrl}/api/dublive/transcribe, multipart form-data
+     * (field `audio` = WAV audio/wav, field `voice` = "ngochuyen"
+     * = the female HoaiMy voice, the hub default). 200 JSON:
+     * {success, text_zh, text_vi, audio_url (relative
+     * "/api/audio/<sha256>.wav"), audio_sha256, engine ("edge"),
+     * asr_engine ("groq-whisper-large-v3-turbo"), no_speech,
+     * timings_ms{whisper, translate, tts, total}}.
+     * - no_speech=true (or an empty text_vi) -> [onNoSpeech]:
+     *   the segment is skipped silently (no error spam — a
+     *   music-only turn is normal, not a failure).
+     * - audio_url null (tts_failed=true, still HTTP 200) -> the
+     *   subtitle still arrives ([onResult] with pcm24k=null) and
+     *   the service reads it with the device TTS instead.
+     * - Whisper rate limit -> HTTP 429 (+ code
+     *   "WHISPER_RATE_LIMIT", free 2.000 req/day): a plain
+     *   terminal error naming the limit.
+     * - Any HTTP error / network failure / timeout -> [onError]:
+     *   the service skips the segment (skipSegment) so the queue
+     *   never stalls behind it.
+     * The hub WAV is 16-bit mono 24 kHz; [extractWavPcm] strips
+     * its header to the raw PCM the VoicePlayer plays. The audio
+     * download is a second GET on the same client; a failed
+     * download still returns the text (device TTS reads it).
+     * No API key is sent anywhere — the keys live on the PC.
+     */
+    interface HubPcListener {
+        /** Vietnamese text + hub voice PCM (24 kHz mono 16-bit),
+         * or null when the hub could not synthesize (device TTS
+         * reads the text instead). */
+        fun onResult(textVi: String, pcm24k: ByteArray?)
+        /** The hub heard no speech in this turn: skip silently. */
+        fun onNoSpeech()
+        fun onError(message: String)
+        fun onProgress(message: String) {}
+    }
+
+    fun transcribeViaHubPc(pcm16k: ByteArray, hubUrl: String, listener: HubPcListener) {
+        val base = hubUrl.trim().trimEnd('/')
+        if (base.isEmpty()) {
+            listener.onError("Chưa nhập địa chỉ Hub PC trong Cài đặt")
+            return
+        }
+        val wav = pcmToWav(pcm16k, 16000)
+        val body = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("audio", "utterance.wav",
+                wav.toRequestBody("audio/wav".toMediaType()))
+            .addFormDataPart("voice", "ngochuyen")
+            .build()
+        val req = Request.Builder()
+            .url("$base/api/dublive/transcribe")
+            .post(body)
+            .build()
+        hubHttp.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                Log.w(TAG, "Hub PC failed: ${e.message}")
+                // OkHttp reports the platform cleartext block as
+                // "CLEARTEXT communication ... not permitted": the
+                // hub IP is not in the network-security allowlist
+                // (only 192.168.1.7 is — see
+                // res/xml/network_security_config.xml), so say so
+                // plainly instead of a generic network error.
+                if ((e.message ?: "").contains("CLEARTEXT", ignoreCase = true)) {
+                    listener.onError("Hub PC: Android chặn HTTP tới $base — chỉ IP 192.168.1.7 được phép, kiểm tra lại địa chỉ Hub trong Cài đặt")
+                } else {
+                    listener.onError("Hub PC không nối được ($base): ${e.message} — kiểm tra máy tính có BẬT và cùng WiFi không")
+                }
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                response.use {
+                    if (!it.isSuccessful) {
+                        if (it.code == 429) {
+                            listener.onError("Hub PC: Whisper hết lượt trong ngày (HTTP 429, miễn phí 2.000 lượt/ngày) — xem tiếp sau, hoặc đổi key Whisper trên PC")
+                            return
+                        }
+                        listener.onError("Hub PC HTTP ${it.code}")
+                        return
+                    }
+                    val json = try {
+                        JSONObject(it.body?.string().orEmpty())
+                    } catch (e: Exception) {
+                        listener.onError("Hub PC trả về không đọc được: ${e.message}")
+                        return
+                    }
+                    if (json.optBoolean("no_speech", false)) {
+                        listener.onNoSpeech()
+                        return
+                    }
+                    val textVi = json.optString("text_vi").trim()
+                    if (textVi.isEmpty()) {
+                        listener.onNoSpeech()
+                        return
+                    }
+                    val audioUrl = json.optString("audio_url").ifEmpty { null }
+                    if (audioUrl == null) {
+                        // TTS failed on the hub (both engines) but
+                        // the sentence still translated (HTTP 200 +
+                        // tts_failed): show the subtitle, let the
+                        // device TTS read it.
+                        if (json.optBoolean("tts_failed", false)) {
+                            listener.onProgress("Hub PC: giọng đọc trên PC lỗi (${json.optString("tts_error").take(60)}), đọc bằng giọng máy")
+                        }
+                        listener.onResult(textVi, null)
+                        return
+                    }
+                    val fullUrl = if (audioUrl.startsWith("http")) audioUrl else base + audioUrl
+                    fetchHubAudio(fullUrl, textVi, listener)
+                }
+            }
+        })
+    }
+
+    /** GET the hub's spoken WAV, strip it to raw 24 kHz PCM.
+     * Any failure here still returns the text (pcm24k=null) —
+     * the subtitle must never die because the voice file did. */
+    private fun fetchHubAudio(url: String, textVi: String, listener: HubPcListener) {
+        val req = Request.Builder().url(url).get().build()
+        hubHttp.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                Log.w(TAG, "Hub PC audio download failed: ${e.message}")
+                listener.onResult(textVi, null)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                response.use {
+                    if (!it.isSuccessful) {
+                        listener.onResult(textVi, null)
+                        return
+                    }
+                    val bytes = try { it.body?.bytes() } catch (_: Exception) { null }
+                    val pcm = bytes?.let { b -> extractWavPcm(b) }
+                    if (pcm == null) {
+                        Log.w(TAG, "Hub PC audio is not a readable 24 kHz mono WAV, reading with device TTS")
+                        listener.onResult(textVi, null)
+                        return
+                    }
+                    listener.onResult(textVi, pcm)
+                }
+            }
+        })
+    }
+
+    /** Strip a WAV header -> raw PCM. Walks the RIFF chunks (the
+     * fmt chunk may carry extra bytes) to find "data", and checks
+     * the fmt chunk says 16-bit mono 24 kHz — the only format
+     * VoicePlayer.playAudio accepts. Null when the bytes are not
+     * such a WAV (the caller falls back to device TTS). */
+    private fun extractWavPcm(wav: ByteArray): ByteArray? {
+        if (wav.size < 44) return null
+        fun tagAt(off: Int) = String(wav, off, 4, Charsets.US_ASCII)
+        if (tagAt(0) != "RIFF" || tagAt(8) != "WAVE") return null
+        var off = 12
+        while (off + 8 <= wav.size) {
+            val id = tagAt(off)
+            val size = ByteBuffer.wrap(wav, off + 4, 4).order(ByteOrder.LITTLE_ENDIAN).int
+            if (size < 0 || off + 8 + size > wav.size) return null
+            if (id == "fmt " && size >= 16) {
+                val fmt = ByteBuffer.wrap(wav, off + 8, 16).order(ByteOrder.LITTLE_ENDIAN)
+                fmt.short // audio format (1 = PCM)
+                val channels = fmt.short.toInt()
+                val sampleRate = fmt.int
+                fmt.int // byte rate
+                fmt.short // block align
+                val bits = fmt.short.toInt()
+                if (channels != 1 || sampleRate != 24000 || bits != 16) return null
+            }
+            if (id == "data") return wav.copyOfRange(off + 8, off + 8 + size)
+            off += 8 + size + (size % 2) // chunks are word-aligned
+        }
+        return null
     }
 
     private fun langHint(): String = when (sourceLang) {

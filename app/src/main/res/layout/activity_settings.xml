@@ -55,6 +55,22 @@
             android:layout_height="wrap_content" android:text="@string/settings_ocr_exclusive_hint"
             android:textSize="12sp" android:textStyle="bold" android:visibility="gone" />
 
+        <!-- v1.0.52 — Hub PC mode: the home PC does Whisper ->
+             translate -> Edge TTS; the phone only captures audio.
+             Exclusive like OCR (see updateModeExclusivity). -->
+        <CheckBox android:id="@+id/hubPcModeCheck" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:text="@string/settings_hub_pc_mode" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="@string/settings_hub_pc_mode_hint" android:textSize="12sp" />
+        <TextView android:id="@+id/hubPcExclusiveHint" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:text="@string/settings_hub_pc_exclusive_hint"
+            android:textSize="12sp" android:textStyle="bold" android:visibility="gone" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="@string/settings_hub_pc_url" />
+        <EditText android:id="@+id/hubPcUrlInput" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:hint="@string/settings_hub_pc_url_hint"
+            android:inputType="textUri" />
+
         <!-- v1.0.44 — manual subtitle region: use the hand-picked
              rectangle (picked from the main screen) instead of the
              automatic band + lock; the status shows the saved

@@ -72,6 +72,13 @@ class SettingsActivity : AppCompatActivity() {
      * subtitles from the screen (ML Kit Chinese OCR) instead of a
      * subtitle track. Same lifecycle: read once at session start. */
     private lateinit var ocrModeCheck: CheckBox
+    /** v1.0.52 — "Hub PC (máy tính dịch)": the home PC does
+     * Whisper -> translate -> Edge TTS; the phone only captures
+     * audio. Same lifecycle as OCR: read once at session start.
+     * Exclusive like OCR (see updateModeExclusivity). */
+    private lateinit var hubPcModeCheck: CheckBox
+    private lateinit var hubPcExclusiveHint: TextView
+    private lateinit var hubPcUrlInput: EditText
     /** v1.0.40 — OCR exclusivity hint: shown when OCR is on (the
      * other modes are disabled while OCR is the only source). */
     private lateinit var ocrExclusiveHint: TextView
@@ -131,6 +138,9 @@ class SettingsActivity : AppCompatActivity() {
         subtitleModeCheck = findViewById(R.id.subtitleModeCheck)
         ocrModeCheck = findViewById(R.id.ocrModeCheck)
         ocrExclusiveHint = findViewById(R.id.ocrExclusiveHint)
+        hubPcModeCheck = findViewById(R.id.hubPcModeCheck)
+        hubPcExclusiveHint = findViewById(R.id.hubPcExclusiveHint)
+        hubPcUrlInput = findViewById(R.id.hubPcUrlInput)
         // v1.0.44 — manual subtitle region: use/clear the
         // hand-picked rectangle.
         ocrManualUseCheck = findViewById(R.id.ocrManualUseCheck)
@@ -140,7 +150,7 @@ class SettingsActivity : AppCompatActivity() {
             Prefs.clearOcrManualRect(this)
             ocrManualUseCheck.isChecked = false
             updateOcrManualStatus()
-            updateOcrExclusivity()
+            updateModeExclusivity()
             // Tell the running session (if any) to drop the manual
             // region at once; the next session reads Prefs anyway.
             try {
@@ -298,12 +308,22 @@ class SettingsActivity : AppCompatActivity() {
         // v1.0.39 — OCR mode toggle (default OFF). Same lifecycle:
         // read once at session start. Wins over subtitle mode.
         ocrModeCheck.isChecked = Prefs.ocrModeEnabled(this)
+        // v1.0.52 — Hub PC mode toggle (default OFF) + hub URL
+        // (default http://192.168.1.7:8081). Same lifecycle: read
+        // once at session start. Wins over OCR / subtitle /
+        // accurate / force-Groq (see updateModeExclusivity).
+        hubPcModeCheck.isChecked = Prefs.hubPcModeEnabled(this)
+        hubPcUrlInput.setText(Prefs.hubPcUrl(this))
         // v1.0.40 — OCR is EXCLUSIVE: while it is on, the other
         // translation modes (subtitle / accurate / force Groq) are
         // disabled in the UI (and ignored by the service even if
         // they were saved on). The hint explains why they are grey.
-        updateOcrExclusivity()
-        ocrModeCheck.setOnCheckedChangeListener { _, _ -> updateOcrExclusivity() }
+        // v1.0.52 — Hub PC is exclusive the same way, and OCR
+        // disables Hub PC (the two cannot run together: Hub PC
+        // uses the audio turns, OCR drops them).
+        updateModeExclusivity()
+        ocrModeCheck.setOnCheckedChangeListener { _, _ -> updateModeExclusivity() }
+        hubPcModeCheck.setOnCheckedChangeListener { _, _ -> updateModeExclusivity() }
 
         // v1.0.44 — manual region toggle + status: the checkbox is
         // only tappable when a region was saved (and OCR is on);
@@ -428,13 +448,23 @@ class SettingsActivity : AppCompatActivity() {
      * the hint; when OCR is off they work normally again. A
      * disabled CheckBox keeps its saved value — it is just not
      * tappable — so unchecking OCR restores the previous choices
-     * exactly. */
-    private fun updateOcrExclusivity() {
+     * exactly.
+     * v1.0.52 — Hub PC is exclusive the same way (it replaces
+     * the whole audio pipeline, so OCR / subtitle / accurate /
+     * force-Groq are greyed out while it is on), and OCR greys
+     * out Hub PC in return. Only one of the two can be on at a
+     * time in the UI; the service enforces the same order
+     * (Hub PC wins) if both were ever saved on. */
+    private fun updateModeExclusivity() {
         val ocrOn = ocrModeCheck.isChecked
-        subtitleModeCheck.isEnabled = !ocrOn
-        accurateModeCheck.isEnabled = !ocrOn
-        forceGroqCheck.isEnabled = !ocrOn
+        val hubOn = hubPcModeCheck.isChecked
+        subtitleModeCheck.isEnabled = !ocrOn && !hubOn
+        accurateModeCheck.isEnabled = !ocrOn && !hubOn
+        forceGroqCheck.isEnabled = !ocrOn && !hubOn
+        ocrModeCheck.isEnabled = !hubOn
+        hubPcModeCheck.isEnabled = !ocrOn
         ocrExclusiveHint.visibility = if (ocrOn) android.view.View.VISIBLE else android.view.View.GONE
+        hubPcExclusiveHint.visibility = if (hubOn) android.view.View.VISIBLE else android.view.View.GONE
         // v1.0.44 — the manual-region toggle only matters when OCR
         // is on AND a region was saved; without a saved region it
         // has nothing to use.
@@ -459,7 +489,9 @@ class SettingsActivity : AppCompatActivity() {
         // it: a change while a session runs is applied at once
         // (ACTION_APPLY_MODE -> in-place restart), instead of
         // silently waiting for the next session start.
+        // v1.0.52 — same for Hub PC mode.
         val ocrBefore = Prefs.ocrModeEnabled(this)
+        val hubPcBefore = Prefs.hubPcModeEnabled(this)
         val langLabel = sourceLangSpinner.selectedItem as String
         val voiceLabel = voiceSpinner.selectedItem as String
         Prefs.prefs(this).edit()
@@ -483,6 +515,12 @@ class SettingsActivity : AppCompatActivity() {
             .putBoolean(Prefs.KEY_SUBTITLE_MODE, subtitleModeCheck.isChecked)
             // v1.0.39 — OCR mode (read burned-in subtitles from the screen).
             .putBoolean(Prefs.KEY_OCR_MODE, ocrModeCheck.isChecked)
+            // v1.0.52 — Hub PC mode (the home PC translates) + its
+            // URL. Prefs.hubPcUrl normalizes the text (trim, strip
+            // trailing "/", add http:// when bare); store the raw
+            // text here so the field shows what the user typed.
+            .putBoolean(Prefs.KEY_HUB_PC_MODE, hubPcModeCheck.isChecked)
+            .putString(Prefs.KEY_HUB_URL, hubPcUrlInput.text.toString().trim())
             // v1.0.44 — use the hand-picked subtitle region (only
             // takes effect when a region was actually saved;
             // Prefs.ocrManualRectUse enforces that too). The region
@@ -512,7 +550,8 @@ class SettingsActivity : AppCompatActivity() {
         // restarts the session in place; the video keeps playing).
         // No intent when nothing runs — starting an idle service
         // for it would leave a false isRunning behind.
-        if (ocrBefore != ocrModeCheck.isChecked && DubbingService.isRunning) {
+        // v1.0.52 — same for the Hub PC checkbox.
+        if ((ocrBefore != ocrModeCheck.isChecked || hubPcBefore != hubPcModeCheck.isChecked) && DubbingService.isRunning) {
             try {
                 startService(Intent(this, DubbingService::class.java).apply {
                     action = DubbingService.ACTION_APPLY_MODE

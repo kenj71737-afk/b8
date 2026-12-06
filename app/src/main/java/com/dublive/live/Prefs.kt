@@ -203,6 +203,37 @@ object Prefs {
     fun ocrModeEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_OCR_MODE, false)
 
+    /** v1.0.52 — "Hub PC (máy tính dịch)" (Settings, default OFF):
+     * the phone only CAPTURES the audio (MediaProjection, like
+     * accurate mode — no WebView needed, works with another app
+     * open) and sends each finished VAD turn to the home PC,
+     * which runs Whisper -> translate -> Edge TTS and returns the
+     * Vietnamese subtitle + the spoken voice. No Gemini/Groq key
+     * is needed on the phone any more (the keys live on the PC).
+     * Wins over OCR / subtitle / accurate / force-Groq (same
+     * exclusivity as OCR). */
+    const val KEY_HUB_PC_MODE = "hub_pc_mode"
+    fun hubPcModeEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_HUB_PC_MODE, false)
+
+    /** v1.0.52 — Hub PC base URL (Settings, default the PC's LAN
+     * address, port 8081 — the hub's DubLive endpoint). Trimmed,
+     * trailing "/" removed, "http://" added when the user types a
+     * bare host:port. NOTE: Android's network security config
+     * cannot express an IP range — only the exact hub IP
+     * (192.168.1.7) is allowlisted for cleartext (see
+     * res/xml/network_security_config.xml). If the PC gets a
+     * different LAN IP, changing this URL alone is NOT enough. */
+    const val KEY_HUB_URL = "hub_pc_url"
+    const val DEFAULT_HUB_PC_URL = "http://192.168.1.7:8081"
+    fun hubPcUrl(context: Context): String {
+        val raw = prefs(context).getString(KEY_HUB_URL, DEFAULT_HUB_PC_URL)
+            .orEmpty().trim().trimEnd('/')
+        if (raw.isEmpty()) return DEFAULT_HUB_PC_URL
+        return if (raw.startsWith("http://") || raw.startsWith("https://")) raw
+        else "http://$raw"
+    }
+
     /** v1.0.29 — device-voice (TextToSpeech) choice: the Voice
      * name picked in Settings (empty = automatic: the best
      * quality Google Vietnamese voice, network/neural first).

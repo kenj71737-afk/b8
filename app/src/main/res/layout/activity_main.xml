@@ -69,6 +69,16 @@
             android:layout_weight="1"
             android:text="@string/ocr_region_button" />
 
+        <!-- v1.0.51 — "🔍 Tự tìm phụ đề": auto-detect the subtitle band
+             on the current frame (no hand-picking). Sits in the same
+             row as "Chọn vùng phụ đề". -->
+        <Button
+            android:id="@+id/autoDetectRegionButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/ocr_auto_detect_button" />
+
         <TextView
             android:id="@+id/ocrRegionStatus"
             android:layout_width="0dp"
@@ -387,6 +397,18 @@
                 android:layout_marginLeft="8dp"
                 android:text="@string/ocr_region_button" />
 
+            <!-- v1.0.51 — "🔍 Tự tìm" in app fullscreen (same reason as
+                 fsRegionButton): auto-detect the subtitle band while
+                 the video is full-screen. Short label — the bar is
+                 already wide in portrait, and the leftmost buttons
+                 stay visible. -->
+            <Button
+                android:id="@+id/fsAutoDetectButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="8dp"
+                android:text="@string/ocr_auto_detect_float" />
+
             <Button
                 android:id="@+id/fsDelayToggleButton"
                 android:layout_width="wrap_content"
@@ -482,6 +504,19 @@
                 android:layout_marginStart="8dp"
                 android:padding="8dp"
                 android:text="@string/pick_region_float"
+                android:textSize="12sp" />
+
+            <!-- v1.0.51 — floating "🔍 Tự tìm": auto-detect the subtitle
+                 band, immediately right of "Chọn vùng" (same row, same
+                 visibility), so the user can tap it while watching
+                 full-screen with the bars hidden. -->
+            <Button
+                android:id="@+id/autoDetectFloatButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:padding="8dp"
+                android:text="@string/ocr_auto_detect_float"
                 android:textSize="12sp" />
         </LinearLayout>
     </FrameLayout>

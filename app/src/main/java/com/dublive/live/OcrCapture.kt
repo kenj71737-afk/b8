@@ -14,6 +14,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
@@ -372,6 +373,174 @@ class OcrCapture(
         Log.i(TAG, if (rect == null) "ocr manual rect cleared (back to auto)" else "ocr manual rect set: ${rect.joinToString(",")}")
     }
 
+    /** v1.0.51 — one-shot subtitle-region auto-detect ("🔍 Tự tìm phụ đề"):
+     * grabs the latest VirtualDisplay frame, runs ML Kit on the FULL
+     * frame (no crop), and finds the subtitle band (see
+     * findSubtitleBand): lines with CJK characters, preferred in the
+     * lower half, anchored on the line with the most CJK characters
+     * and grown to adjacent lines. The band is padded and returned
+     * as [left, top, right, bottom] fractions of the frame — the same
+     * convention as the manual rect, so the caller can save it in
+     * Prefs and apply it via setManualRect exactly like a hand-pick.
+     * Runs on the OCR thread; the result callback fires on the OCR
+     * thread too (the service hops to the main thread). No CJK line
+     * at all -> onResult(null, <user-facing reason>) and the old
+     * region is left untouched. While detecting, the regular poll is
+     * paused (see pollOnce) so the two recognitions do not fight. */
+    @Volatile private var detecting = false
+
+    fun detectSubtitleRegion(onResult: (rect: FloatArray?, error: String?) -> Unit) {
+        val h = handler
+        if (h == null || closed || recognizer == null) {
+            onResult(null, "Chưa có phiên OCR — hãy bấm 'Bắt đầu lồng tiếng' trước, rồi bấm '🔍 Tự tìm phụ đề'.")
+            return
+        }
+        try { h.post { detectOnce(onResult) } } catch (_: Exception) {
+            onResult(null, "Không chạy được tìm vùng (lỗi nội bộ).")
+        }
+    }
+
+    private fun detectOnce(onResult: (FloatArray?, String?) -> Unit) {
+        if (closed || detecting) {
+            onResult(null, "Đang tìm phụ đề — chờ một lát rồi bấm lại.")
+            return
+        }
+        detecting = true
+        val reader = imageReader
+        if (reader == null) {
+            detecting = false
+            onResult(null, "Không lấy được khung hình — kiểm tra video có đang phát không.")
+            return
+        }
+        val image = try { reader.acquireLatestImage() } catch (_: Exception) { null }
+        if (image == null) {
+            detecting = false
+            onResult(null, "Không lấy được khung hình — kiểm tra video có đang phát không.")
+            return
+        }
+        val bitmap = try { imageToBitmap(image) } finally {
+            try { image.close() } catch (_: Exception) { }
+        }
+        if (bitmap == null) {
+            detecting = false
+            onResult(null, "Không lấy được khung hình — kiểm tra video có đang phát không.")
+            return
+        }
+        val rec = recognizer
+        if (rec == null) {
+            detecting = false
+            try { bitmap.recycle() } catch (_: Exception) { }
+            onResult(null, "Bộ đọc chữ chưa sẵn sàng.")
+            return
+        }
+        // Reuse the v1.0.47 prep (upscale capped at 2M px + contrast +
+        // sharpen). For a full frame the scale lands ~1.0, so the box
+        // fractions below still map 1:1 onto the screen.
+        val ocrBitmap = enhanceForOcr(bitmap)
+        val exec = Executor { cmd -> handler?.post(cmd) }
+        try {
+            rec.process(InputImage.fromBitmap(ocrBitmap, 0)).addOnCompleteListener(exec) { task ->
+                try {
+                    if (!task.isSuccessful) {
+                        onResult(null, "Đọc chữ lỗi (${causeChain(task.exception)}).")
+                        return@addOnCompleteListener
+                    }
+                    val rect = findSubtitleBand(task.result, ocrBitmap.width, ocrBitmap.height)
+                    if (rect == null) {
+                        onResult(null, "Không tìm thấy chữ Trung trên màn hình — hãy mở video toàn màn hình lúc phụ đề đang hiện rồi bấm lại.")
+                    } else {
+                        Log.i(TAG, "ocr auto-detect: band ${rect.joinToString(",")} (frame ${ocrBitmap.width}x${ocrBitmap.height})")
+                        onResult(rect, null)
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "ocr auto-detect failed", e)
+                    onResult(null, "Tìm vùng lỗi (${e.message}).")
+                } finally {
+                    detecting = false
+                    try { ocrBitmap.recycle() } catch (_: Exception) { }
+                }
+            }
+        } catch (e: Exception) {
+            detecting = false
+            try { ocrBitmap.recycle() } catch (_: Exception) { }
+            onResult(null, "Tìm vùng lỗi (${e.message}).")
+        }
+    }
+
+    /** v1.0.51 — find the subtitle band in a full-frame ML Kit result.
+     * Returns the band as [left, top, right, bottom] fractions of the
+     * frame, or null when no CJK line exists. */
+    private data class DetectLine(val text: String, val left: Float, val top: Float,
+                                  val right: Float, val bottom: Float) {
+        val centerY: Float get() = (top + bottom) / 2f
+        val cjkCount: Int get() = text.count { isCjk(it) }
+    }
+
+    private fun findSubtitleBand(result: Text?, bmpW: Int, bmpH: Int): FloatArray? {
+        val lines = ArrayList<DetectLine>()
+        val blocks = result?.textBlocks
+        if (!blocks.isNullOrEmpty()) {
+            for (block in blocks) for (line in block.lines) {
+                val t = (line.text ?: "").replace(Regex("\\s+"), " ").trim()
+                if (t.length < 2 || !t.any { it.isLetter() } || !t.any { isCjk(it) }) continue
+                val box = line.boundingBox
+                val l = ((box?.left ?: 0).toFloat() / bmpW).coerceIn(0f, 1f)
+                val r = ((box?.right ?: bmpW).toFloat() / bmpW).coerceIn(0f, 1f)
+                val tp = ((box?.top ?: 0).toFloat() / bmpH).coerceIn(0f, 1f)
+                val b = ((box?.bottom ?: bmpH).toFloat() / bmpH).coerceIn(0f, 1f)
+                if (r <= l || b <= tp) continue
+                lines.add(DetectLine(t, l, tp, r, b))
+            }
+        }
+        if (lines.isEmpty()) return null
+        // Subtitle lives low: prefer lines whose centre is in the lower
+        // half; fall back to the whole frame if nothing is low.
+        val low = lines.filter { it.centerY >= 0.50f }
+        val pool = if (low.isNotEmpty()) low else lines
+        // Anchor on the line with the most CJK characters (the subtitle
+        // sentence beats short UI labels); tie-break by larger area,
+        // then by lower position.
+        val anchor = pool.maxWithOrNull(compareBy(
+            { it.cjkCount },
+            { (it.right - it.left) * (it.bottom - it.top) },
+            { it.centerY }
+        )) ?: return null
+        // Grow the band from the anchor: only lines that sit right next
+        // to the growing band (gap <= 3% of the height) and in the same
+        // slot (centre within 15% of the anchor) — a second subtitle
+        // line merges, a far-away UI bar does not. Even if a UI bar
+        // does merge, the v1.0.46 static-line filter still drops its
+        // never-changing text from the translation stream.
+        val band = mutableListOf(anchor)
+        var bandTop = anchor.top
+        var bandBottom = anchor.bottom
+        for (line in pool.sortedBy { it.top }) {
+            if (line === anchor) continue
+            if (kotlin.math.abs(line.centerY - anchor.centerY) > 0.15f) continue
+            if (line.top - bandBottom <= 0.03f && line.bottom - bandTop >= -0.03f) {
+                band.add(line)
+                bandTop = minOf(bandTop, line.top)
+                bandBottom = maxOf(bandBottom, line.bottom)
+            }
+        }
+        // Sanity: a band taller than 25% of the screen has swallowed
+        // UI — fall back to the anchor line alone.
+        if (bandBottom - bandTop > 0.25f) {
+            band.clear(); band.add(anchor)
+            bandTop = anchor.top; bandBottom = anchor.bottom
+        }
+        var l = band.minOf { it.left } - 0.04f
+        var r = band.maxOf { it.right } + 0.04f
+        var t = bandTop - 0.015f
+        var b = bandBottom + 0.015f
+        // A single thin line still needs a usable crop height.
+        if (b - t < 0.03f) { val mid = (t + b) / 2f; t = mid - 0.015f; b = mid + 0.015f }
+        l = l.coerceIn(0f, 1f); r = r.coerceIn(0f, 1f)
+        t = t.coerceIn(0f, 1f); b = b.coerceIn(0f, 1f)
+        if (r - l < 0.02f || b - t < 0.01f) return null
+        return floatArrayOf(l, t, r, b)
+    }
+
     /** v1.0.43 — the <video> element moved / changed size (scroll,
      * fullscreen, episode change): replace the OCR frame and drop
      * the adaptive lock — the locked subtitle slot belongs to the
@@ -470,9 +639,11 @@ class OcrCapture(
         }
     }
 
-    /** One poll: grab the newest frame, crop the subtitle band, OCR it. */
+    /** One poll: grab the newest frame, crop the subtitle band, OCR it.
+     * v1.0.51 — while an auto-detect is in flight (detecting) the poll is
+     * paused so the two recognitions do not fight over the reader. */
     private fun pollOnce() {
-        if (closed || ocrInFlight) return
+        if (closed || ocrInFlight || detecting) return
         val reader = imageReader ?: return
         val image = try {
             reader.acquireLatestImage()

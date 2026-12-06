@@ -109,6 +109,19 @@ class MainActivity : AppCompatActivity() {
      * hint once: returning to bars-hidden keeps the video
      * full-screen-sized, so the region still fits. */
     private var suppressFsExitHintOnce = false
+    /** v1.0.51 — "🔍 Tự tìm phụ đề": the auto-detect button on the main
+     * screen (next to "Chọn vùng phụ đề"), in the floating row while
+     * the bars are hidden, and in the app-fullscreen bar — so the
+     * user can tap it the moment a subtitle is on screen, in any
+     * viewing mode. */
+    private lateinit var autoDetectRegionButton: Button
+    private lateinit var autoDetectFloatButton: Button
+    private lateinit var fsAutoDetectButton: Button
+    /** v1.0.51 — true while an auto-detect round-trip is in flight
+     * (service call + result broadcast); the three buttons stay
+     * disabled until the result arrives or the 20 s safety timeout
+     * fires. */
+    private var autoDetecting = false
     /** v1.0.50 — layout-guard retry counter (see
      * installTopChromeLayoutGuard): how many forced re-layouts
      * have been posted for the current collapsed episode. Reset
@@ -675,6 +688,22 @@ class MainActivity : AppCompatActivity() {
                     // v1.0.11 — keep the route label beside it.
                     updateStatusLine()
                 }
+                DubbingService.TYPE_OCR_REGION_FOUND -> {
+                    // v1.0.51 — auto-detect result ("🔍 Tự tìm phụ đề"):
+                    // the service already saved the rect + fullscreen
+                    // flag, applied it to the live capture, and set
+                    // the status line (via TYPE_STATUS just before
+                    // this broadcast) — here just re-enable the buttons,
+                    // show the message, and refresh the "Vùng phụ đề: …"
+                    // line so it shows the new manual region.
+                    autoDetecting = false
+                    updateAutoDetectButtons()
+                    val msg = intent.getStringExtra(DubbingService.EXTRA_MESSAGE).orEmpty()
+                    if (msg.isNotBlank()) {
+                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                    }
+                    updateOcrRegionStatus()
+                }
                 DubbingService.TYPE_LEVEL -> {
                     val level = intent.getIntExtra(DubbingService.EXTRA_LEVEL, 0)
                     // v1.0.4 — log scale (0..1000) + raw RMS beside it, so a
@@ -781,6 +810,13 @@ class MainActivity : AppCompatActivity() {
         // app's fullscreen (the "Chọn vùng phụ đề" row is hidden
         // there, so this button in the fullscreen bar is the way in).
         findViewById<Button>(R.id.fsRegionButton).setOnClickListener { enterRegionSelect() }
+        // v1.0.51 — auto-detect the subtitle region while already in
+        // the app's fullscreen (same reason as fsRegionButton above).
+        fsAutoDetectButton = findViewById(R.id.fsAutoDetectButton)
+        fsAutoDetectButton.setOnClickListener {
+            if (selectingRegion) return@setOnClickListener
+            requestAutoDetectRegion()
+        }
         fsDelayToggleButton = findViewById(R.id.fsDelayToggleButton)
         fullscreenBar = findViewById(R.id.fullscreenBar)
         // v1.0.48 — "Ẩn thanh trên" button + floating restore button
@@ -790,6 +826,7 @@ class MainActivity : AppCompatActivity() {
         // v1.0.49 — floating row ("☰ Hiện thanh" + "Chọn vùng").
         floatingTopRow = findViewById(R.id.floatingTopRow)
         pickRegionFloatButton = findViewById(R.id.pickRegionFloatButton)
+        autoDetectFloatButton = findViewById(R.id.autoDetectFloatButton)
         hudStatusView = findViewById(R.id.hudStatusView)
         urlRow = findViewById(R.id.urlRow)
         dubRow = findViewById(R.id.dubRow)
@@ -805,12 +842,15 @@ class MainActivity : AppCompatActivity() {
         videoFrame = findViewById(R.id.videoFrame)
         ocrRegionRow = findViewById(R.id.ocrRegionRow)
         ocrRegionButton = findViewById(R.id.ocrRegionButton)
+        autoDetectRegionButton = findViewById(R.id.autoDetectRegionButton)
         ocrRegionStatus = findViewById(R.id.ocrRegionStatus)
         regionSelectView = findViewById(R.id.regionSelectView)
         regionSelectBar = findViewById(R.id.regionSelectBar)
         regionDoneButton = findViewById(R.id.regionDoneButton)
         regionCancelButton = findViewById(R.id.regionCancelButton)
         ocrRegionButton.setOnClickListener { enterRegionSelect() }
+        // v1.0.51 — auto-detect the subtitle region on the current frame.
+        autoDetectRegionButton.setOnClickListener { requestAutoDetectRegion() }
         regionDoneButton.setOnClickListener { exitRegionSelect(save = true) }
         regionCancelButton.setOnClickListener { exitRegionSelect(save = false) }
         updateOcrRegionStatus()
@@ -1005,6 +1045,12 @@ class MainActivity : AppCompatActivity() {
             // no-op explicit and survive a stale layout).
             if (!barsHidden || appFullscreen || customView != null || selectingRegion) return@setOnClickListener
             enterRegionSelect()
+        }
+        // v1.0.51 — floating "🔍 Tự tìm" next to "☰ Hiện thanh" /
+        // "Chọn vùng" (same visibility + guards as the picker).
+        autoDetectFloatButton.setOnClickListener {
+            if (!barsHidden || appFullscreen || customView != null || selectingRegion) return@setOnClickListener
+            requestAutoDetectRegion()
         }
         // v1.0.7 — manual delay nudge, normal screen and app fullscreen.
         delayMinusButton.setOnClickListener { adjustDelay(-1000L) }
@@ -1603,6 +1649,51 @@ class MainActivity : AppCompatActivity() {
         }
         regionSelectFromBarsHidden = false
         updateOcrRegionStatus()
+    }
+
+    /** v1.0.51 — "🔍 Tự tìm phụ đề": ask the service to find the
+     * subtitle band on the current frame (see
+     * DubbingService.onOcrAutoDetect). The result comes back as a
+     * TYPE_OCR_REGION_FOUND broadcast; the three buttons stay disabled
+     * until then (or the 20 s safety timeout, in case the broadcast
+     * is ever lost). No-op while the region picker is open or while
+     * a detection is already running. When the service is not alive
+     * at all the intent is not sent (no idle service is started for
+     * it) — the user is told to start dubbing first. */
+    private fun requestAutoDetectRegion() {
+        if (autoDetecting || selectingRegion) return
+        if (!dubbing && !DubbingService.isRunning) {
+            Toast.makeText(this, R.string.ocr_auto_detect_no_session, Toast.LENGTH_LONG).show()
+            return
+        }
+        autoDetecting = true
+        updateAutoDetectButtons()
+        statusView.text = getString(R.string.ocr_auto_detect_searching)
+        updateHudStatusView()
+        try {
+            val intent = Intent(this, DubbingService::class.java).apply {
+                action = DubbingService.ACTION_OCR_AUTO_DETECT
+                putExtra(DubbingService.EXTRA_OCR_MANUAL_FS, appFullscreen)
+            }
+            startService(intent)
+        } catch (_: Exception) {
+            autoDetecting = false
+            updateAutoDetectButtons()
+        }
+        // Safety net: if the result broadcast is ever lost, re-enable
+        // the buttons (the flag check makes this a no-op when the
+        // result already arrived).
+        statusView.postDelayed({
+            if (autoDetecting) { autoDetecting = false; updateAutoDetectButtons() }
+        }, 20_000L)
+    }
+
+    /** v1.0.51 — enable/disable the three auto-detect buttons together. */
+    private fun updateAutoDetectButtons() {
+        val enabled = !autoDetecting
+        autoDetectRegionButton.isEnabled = enabled
+        autoDetectFloatButton.isEnabled = enabled
+        fsAutoDetectButton.isEnabled = enabled
     }
 
     /** v1.0.44 — push the hand-picked region to the running service

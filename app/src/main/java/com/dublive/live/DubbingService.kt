@@ -185,6 +185,18 @@ class DubbingService : Service() {
          * automatic band + lock". */
         const val ACTION_OCR_MANUAL_RECT = "com.dublive.live.OCR_MANUAL_RECT"
         const val EXTRA_OCR_MANUAL_RECT = "ocr_manual_rect"
+        /** v1.0.51 — auto-detect the subtitle region ("🔍 Tự tìm phụ đề"):
+         * MainActivity sends ACTION_OCR_AUTO_DETECT (with
+         * EXTRA_OCR_MANUAL_FS = whether the tap happened in app
+         * fullscreen, so the saved region is tagged with the mode it
+         * was found in — same as a hand-pick); the service runs
+         * OcrCapture.detectSubtitleRegion on the current frame and
+         * answers with a TYPE_OCR_REGION_FOUND broadcast (message +
+         * rect when found; message only when not found — the old
+         * region is then left untouched). */
+        const val EXTRA_OCR_MANUAL_FS = "ocr_manual_fs"
+        const val ACTION_OCR_AUTO_DETECT = "com.dublive.live.OCR_AUTO_DETECT"
+        const val TYPE_OCR_REGION_FOUND = "ocr_region_found"
         /** v1.0.49 — apply a mid-session mode change: Settings saved
          * a different OCR checkbox while a session runs. The service
          * restarts the session in place with the new mode (no extra);
@@ -1175,6 +1187,14 @@ class DubbingService : Service() {
                 // region (back to the automatic band + lock).
                 ACTION_OCR_MANUAL_RECT -> {
                     onOcrManualRect(intent?.getFloatArrayExtra(EXTRA_OCR_MANUAL_RECT))
+                    return START_NOT_STICKY
+                }
+                // v1.0.51 — "🔍 Tự tìm phụ đề": find the subtitle band
+                // on the current frame and save it as the manual
+                // region (see onOcrAutoDetect). No-op when nothing
+                // runs or the mode is not OCR.
+                ACTION_OCR_AUTO_DETECT -> {
+                    onOcrAutoDetect(intent?.getBooleanExtra(EXTRA_OCR_MANUAL_FS, false) ?: false)
                     return START_NOT_STICKY
                 }
                 // v1.0.49 — the user changed the OCR checkbox in
@@ -3055,6 +3075,44 @@ class DubbingService : Service() {
         Log.i(TAG, if (ocrManualRectF == null) "ocr: manual rect cleared (back to auto)" else "ocr: manual rect applied: ${ocrManualRectF!!.joinToString(",")}")
     }
 
+    /** v1.0.51 — "🔍 Tự tìm phụ đề": one-shot auto-detect of the
+     * subtitle band on the current frame (see
+     * OcrCapture.detectSubtitleRegion). On success the band is saved
+     * as the manual region (Prefs + fullscreen flag, exactly like a
+     * hand-picked "Xong") and applied to the live capture via
+     * onOcrManualRect — no restart needed, no Dừng/Bắt đầu lại. On
+     * failure the old region is left untouched and the reason is
+     * shown. Ignored outside an OCR session. */
+    private fun onOcrAutoDetect(fullscreen: Boolean) {
+        val cap = ocrCapture
+        if (!capturing || !ocrMode || cap == null) {
+            broadcast(TYPE_OCR_REGION_FOUND,
+                message = "Chưa có phiên OCR — hãy bấm 'Bắt đầu lồng tiếng' trước, rồi bấm '🔍 Tự tìm phụ đề'.")
+            return
+        }
+        cap.detectSubtitleRegion { rect, error ->
+            mainHandler.post {
+                if (!capturing || !ocrMode) return@post
+                if (rect != null) {
+                    Prefs.setOcrManualRect(this, rect)
+                    Prefs.setOcrManualRectFullscreen(this, fullscreen)
+                    onOcrManualRect(rect)
+                    val yt = (rect[1] * 100).toInt()
+                    val yb = (rect[3] * 100).toInt()
+                    val msg = "Đã tìm thấy phụ đề ở y $yt–$yb% — đang dịch từ vùng này"
+                    Log.i(TAG, "ocr auto-detect: region=${rect.joinToString(",")} (y $yt–$yb%)")
+                    setStatus(msg)
+                    broadcast(TYPE_OCR_REGION_FOUND, message = msg, rect = rect)
+                } else {
+                    val msg = error ?: "Không tìm thấy chữ Trung trên màn hình — hãy mở video toàn màn hình lúc phụ đề đang hiện rồi bấm lại."
+                    Log.i(TAG, "ocr auto-detect: not found ($msg)")
+                    setStatus(msg)
+                    broadcast(TYPE_OCR_REGION_FOUND, message = msg)
+                }
+            }
+        }
+    }
+
     /** Start the OCR frame feed. Requires a MediaProjection token
      * (mediaProjection != null).
      * v1.0.40 — OCR is EXCLUSIVE: on failure (no token / the
@@ -4734,7 +4792,10 @@ class DubbingService : Service() {
 
     private fun broadcast(type: String, text: String? = null, delayMs: Long? = null,
                           state: String? = null, message: String? = null,
-                          level: Int? = null, rms: Double? = null) {
+                          level: Int? = null, rms: Double? = null,
+                          /** v1.0.51 — detected/changed manual OCR region
+                           * (fractions of the screen), for TYPE_OCR_REGION_FOUND. */
+                          rect: FloatArray? = null) {
         try {
             val intent = Intent(ACTION_DUB_EVENT).setPackage(packageName)
             intent.putExtra(EXTRA_TYPE, type)
@@ -4744,6 +4805,7 @@ class DubbingService : Service() {
             if (message != null) intent.putExtra(EXTRA_MESSAGE, message)
             if (level != null) intent.putExtra(EXTRA_LEVEL, level)
             if (rms != null) intent.putExtra(EXTRA_RMS, rms)
+            if (rect != null) intent.putExtra(EXTRA_OCR_MANUAL_RECT, rect)
             sendBroadcast(intent)
         } catch (e: Exception) {
             Log.w(TAG, "broadcast failed", e)

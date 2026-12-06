@@ -94,6 +94,21 @@ class MainActivity : AppCompatActivity() {
     private lateinit var hideBarsButton: Button
     private lateinit var showBarsButton: Button
     private var barsHidden = false
+    /** v1.0.49 — floating "Chọn vùng" button: sits immediately
+     * right of "☰ Hiện thanh" in the same floating row
+     * (top-left), visible only while the bars are hidden; opens
+     * the region picker without bringing the bars back. */
+    private lateinit var floatingTopRow: View
+    private lateinit var pickRegionFloatButton: Button
+    /** v1.0.49 — the region pick was started from bars-hidden:
+     * after "Xong"/"Hủy" the session returns to bars-hidden
+     * (leave the auto-entered fullscreen, re-hide the bars)
+     * instead of staying in fullscreen. */
+    private var regionSelectFromBarsHidden = false
+    /** v1.0.49 — skip the "region picked in fullscreen may miss"
+     * hint once: returning to bars-hidden keeps the video
+     * full-screen-sized, so the region still fits. */
+    private var suppressFsExitHintOnce = false
     /** v1.0.48 — translation status mirrored into the HUD (inside
      * hudRow, so it travels into both fullscreen modes while
      * statusRow is hidden). See updateHudStatusView(). */
@@ -526,6 +541,18 @@ class MainActivity : AppCompatActivity() {
                     if (label.isNotBlank()) lastAudioRouteLabel = label
                     updateStatusLine()
                 }
+                DubbingService.TYPE_TAP_RESUME -> {
+                    // v1.0.49 — the service restarted the session in
+                    // place (mid-session mode change): re-arm the
+                    // page-side WebAudio tap (DubLiveTapResume
+                    // re-connects the graph on the same state; the
+                    // activity only resumes it on RUNNING when
+                    // pendingTapStart is set, which a service-side
+                    // restart never sets).
+                    try {
+                        webView.evaluateJavascript("window.DubLiveTapResume()", null)
+                    } catch (_: Exception) { }
+                }
                 DubbingService.TYPE_NEED_PROJECTION -> {
                     // v1.0.11 — the tap died (CORS/DRM probe or a
                     // blocked video): ask for the screen-capture token
@@ -752,6 +779,9 @@ class MainActivity : AppCompatActivity() {
         // + HUD status mirror (see updateHudStatusView).
         hideBarsButton = findViewById(R.id.hideBarsButton)
         showBarsButton = findViewById(R.id.showBarsButton)
+        // v1.0.49 — floating row ("☰ Hiện thanh" + "Chọn vùng").
+        floatingTopRow = findViewById(R.id.floatingTopRow)
+        pickRegionFloatButton = findViewById(R.id.pickRegionFloatButton)
         hudStatusView = findViewById(R.id.hudStatusView)
         urlRow = findViewById(R.id.urlRow)
         dubRow = findViewById(R.id.dubRow)
@@ -955,6 +985,15 @@ class MainActivity : AppCompatActivity() {
         // v1.0.48 — hide / restore the top bars.
         hideBarsButton.setOnClickListener { hideTopBars() }
         showBarsButton.setOnClickListener { showTopBars() }
+        // v1.0.49 — floating "Chọn vùng" next to "☰ Hiện thanh".
+        pickRegionFloatButton.setOnClickListener {
+            // No-op unless the bars are actually hidden and no
+            // fullscreen/picker is in the way (the row is only
+            // visible in bars-hidden anyway; the guards make the
+            // no-op explicit and survive a stale layout).
+            if (!barsHidden || appFullscreen || customView != null || selectingRegion) return@setOnClickListener
+            enterRegionSelect()
+        }
         // v1.0.7 — manual delay nudge, normal screen and app fullscreen.
         delayMinusButton.setOnClickListener { adjustDelay(-1000L) }
         delayPlusButton.setOnClickListener { adjustDelay(1000L) }
@@ -1170,9 +1209,13 @@ class MainActivity : AppCompatActivity() {
         // screen spot in the small window (the subtitle moves with
         // the video), so it may miss — warn once, so the user knows
         // to re-pick instead of wondering why subtitles stopped.
-        if (Prefs.ocrManualRectUse(this) && Prefs.ocrManualRectFullscreen(this)) {
+        // v1.0.49 — no hint when leaving fullscreen only to return
+        // to bars-hidden: the video stays full-screen-sized there,
+        // so the region still fits.
+        if (!suppressFsExitHintOnce && Prefs.ocrManualRectUse(this) && Prefs.ocrManualRectFullscreen(this)) {
             Toast.makeText(this, R.string.ocr_region_fs_exit_hint, Toast.LENGTH_LONG).show()
         }
+        suppressFsExitHintOnce = false
         updateHudStatusView()
     }
 
@@ -1201,8 +1244,10 @@ class MainActivity : AppCompatActivity() {
         errorsRow.visibility = View.GONE
         statusRow.visibility = View.GONE
         volumeHintView.visibility = View.GONE
-        showBarsButton.visibility = View.VISIBLE
-        showBarsButton.bringToFront()
+        // v1.0.49 — the floating row ("☰ Hiện thanh" + "Chọn vùng"
+        // side by side) comes up as one unit.
+        floatingTopRow.visibility = View.VISIBLE
+        floatingTopRow.bringToFront()
         applyImmersiveFlags()
         updateHudStatusView()
     }
@@ -1219,7 +1264,8 @@ class MainActivity : AppCompatActivity() {
         errorsRow.visibility = View.VISIBLE
         statusRow.visibility = View.VISIBLE
         volumeHintView.visibility = View.VISIBLE
-        showBarsButton.visibility = View.GONE
+        // v1.0.49 — the floating row goes away as one unit.
+        floatingTopRow.visibility = View.GONE
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
         updateHudStatusView()
     }
@@ -1284,6 +1330,11 @@ class MainActivity : AppCompatActivity() {
      */
     private fun enterRegionSelect() {
         if (selectingRegion || regionSelectPendingFs) return
+        // v1.0.49 — remember a pick started from bars-hidden so
+        // "Xong"/"Hủy" can return there (leave the auto-entered
+        // fullscreen, re-hide the bars) instead of staying in
+        // fullscreen.
+        regionSelectFromBarsHidden = barsHidden
         // A site fullscreen puts its custom view on decorView above
         // this layout — leave it first and use the app's fullscreen
         // instead (the delay canvas keeps running there, unlike
@@ -1440,11 +1491,23 @@ class MainActivity : AppCompatActivity() {
                     Toast.LENGTH_SHORT
                 ).show()
             }
+            // v1.0.49 — a pick started from bars-hidden returns
+            // there: leave the auto-entered fullscreen and re-hide
+            // the bars (the video stays full-screen-sized, so the
+            // region still fits — no fs-exit hint).
+            if (wasAutoFs && regionSelectFromBarsHidden) {
+                suppressFsExitHintOnce = true
+                exitAppFullscreen()
+                hideTopBars()
+            }
         } else if (wasAutoFs && appFullscreen) {
             // Cancelled a pick that auto-entered fullscreen: go back
             // to where the user was (the region is unchanged).
+            if (regionSelectFromBarsHidden) suppressFsExitHintOnce = true
             exitAppFullscreen()
+            if (regionSelectFromBarsHidden) hideTopBars()
         }
+        regionSelectFromBarsHidden = false
         updateOcrRegionStatus()
     }
 

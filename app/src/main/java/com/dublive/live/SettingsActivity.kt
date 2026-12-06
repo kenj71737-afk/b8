@@ -450,6 +450,11 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun save() {
+        // v1.0.49 — remember the saved OCR mode before overwriting
+        // it: a change while a session runs is applied at once
+        // (ACTION_APPLY_MODE -> in-place restart), instead of
+        // silently waiting for the next session start.
+        val ocrBefore = Prefs.ocrModeEnabled(this)
         val langLabel = sourceLangSpinner.selectedItem as String
         val voiceLabel = voiceSpinner.selectedItem as String
         Prefs.prefs(this).edit()
@@ -496,6 +501,18 @@ class SettingsActivity : AppCompatActivity() {
                 stretchCapValues.getOrElse(stretchCapSpinner.selectedItemPosition) { 1.35f }
             )
             .apply()
+        // v1.0.49 — the OCR checkbox changed while a session runs:
+        // tell the service to apply the new mode at once (it
+        // restarts the session in place; the video keeps playing).
+        // No intent when nothing runs — starting an idle service
+        // for it would leave a false isRunning behind.
+        if (ocrBefore != ocrModeCheck.isChecked && DubbingService.isRunning) {
+            try {
+                startService(Intent(this, DubbingService::class.java).apply {
+                    action = DubbingService.ACTION_APPLY_MODE
+                })
+            } catch (_: Exception) { }
+        }
         Toast.makeText(this, R.string.settings_saved, Toast.LENGTH_SHORT).show()
         finish()
     }

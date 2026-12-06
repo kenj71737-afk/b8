@@ -185,6 +185,16 @@ class DubbingService : Service() {
          * automatic band + lock". */
         const val ACTION_OCR_MANUAL_RECT = "com.dublive.live.OCR_MANUAL_RECT"
         const val EXTRA_OCR_MANUAL_RECT = "ocr_manual_rect"
+        /** v1.0.49 — apply a mid-session mode change: Settings saved
+         * a different OCR checkbox while a session runs. The service
+         * restarts the session in place with the new mode (no extra);
+         * the video keeps playing, the user never stops/starts. */
+        const val ACTION_APPLY_MODE = "com.dublive.live.APPLY_MODE"
+        /** v1.0.49 — re-arm the page-side WebAudio tap after an
+         * in-place session restart (the activity only resumes it on
+         * RUNNING when pendingTapStart is set, which a service-side
+         * restart never sets). Broadcast type, no extras. */
+        const val TYPE_TAP_RESUME = "tap_resume"
         const val ACTION_DUB_EVENT = "com.dublive.live.DUB_EVENT"
         const val EXTRA_TYPE = "type"
         const val EXTRA_TEXT = "text"
@@ -328,6 +338,17 @@ class DubbingService : Service() {
     @Volatile private var audioMode = AudioMode.CAPTURE
     /** "web" | "local" — which source the session dubs. */
     @Volatile private var source = SOURCE_WEB
+    /** v1.0.49 — last startDub arguments, for an in-place restart
+     * when the user changes the OCR mode mid-session (Settings
+     * save -> ACTION_APPLY_MODE -> restartForModeChange). The
+     * result intent is the MediaProjection token the session
+     * started with (null for a plain tap start). */
+    private var lastResultCode = 0
+    private var lastResultData: Intent? = null
+    private var lastMicOnly = false
+    private var lastSource = SOURCE_WEB
+    private var lastTapMode = false
+    private var lastOcrRectF: FloatArray? = null
     /** v1.0.11 — the tap died and the fallback is in progress. */
     @Volatile private var tapDead = false
     /** v1.0.11 — the 90 s mic-fallback timer is armed. */
@@ -1156,6 +1177,15 @@ class DubbingService : Service() {
                     onOcrManualRect(intent?.getFloatArrayExtra(EXTRA_OCR_MANUAL_RECT))
                     return START_NOT_STICKY
                 }
+                // v1.0.49 — the user changed the OCR checkbox in
+                // Settings while a session runs: restart the session
+                // in place with the new mode (see
+                // restartForModeChange). No-op when nothing runs or
+                // the mode did not change.
+                ACTION_APPLY_MODE -> {
+                    restartForModeChange()
+                    return START_NOT_STICKY
+                }
                 // v1.0.38 — subtitle mode: a cue / a cue list / the
                 // video clock from the WebView (SubtitleJs). These
                 // arrive as plain intents (the bridge forwards them),
@@ -1414,6 +1444,15 @@ class DubbingService : Service() {
         ocrRectF: FloatArray? = null
     ) {
         if (capturing) return
+        // v1.0.49 — remember the start arguments: a mid-session
+        // mode change restarts the session in place with them
+        // (restartForModeChange).
+        lastResultCode = resultCode
+        lastResultData = resultData
+        lastMicOnly = micOnly
+        lastSource = source
+        lastTapMode = tapMode
+        lastOcrRectF = ocrRectF
         this.micOnly = micOnly
         // v1.0.11 — audio path for this session (see AudioMode).
         this.source = source
@@ -1451,8 +1490,11 @@ class DubbingService : Service() {
         // If this throws (e.g. started from background), there is no
         // capture path at all — report it and stop cleanly instead
         // of crashing.
+        // v1.0.49 — a restart reusing a kept projection (no fresh
+        // result intent) still holds a token, so the foreground
+        // type must keep mediaProjection.
         try {
-            enterForeground(notif, hasProjectionToken = resultData != null)
+            enterForeground(notif, hasProjectionToken = resultData != null || mediaProjection != null)
         } catch (e: Exception) {
             Log.e(TAG, "startForeground failed", e)
             broadcast(TYPE_ERROR, message = "Không mở được dịch vụ nền: ${e.message}")
@@ -1826,11 +1868,19 @@ class DubbingService : Service() {
                     Log.w(TAG, "local delayed background failed", e)
                 }
             }
-            try {
-                startTapFeeder()
-            } catch (e: Exception) {
-                Log.e(TAG, "startTapFeeder failed", e)
-                broadcast(TYPE_ERROR, message = "Không thu được tiếng: ${e.message}")
+            // v1.0.49 — OCR is exclusive: the frame feed is the
+            // ONLY input, so the audio tap feeder is never started
+            // (a feeder would die on a blocking page and drag the
+            // session onto the call path via onTapDead, although
+            // OCR never uses its audio — the exact jump the user
+            // reported on 06/12).
+            if (!ocrMode) {
+                try {
+                    startTapFeeder()
+                } catch (e: Exception) {
+                    Log.e(TAG, "startTapFeeder failed", e)
+                    broadcast(TYPE_ERROR, message = "Không thu được tiếng: ${e.message}")
+                }
             }
             if (source == SOURCE_LOCAL) {
                 broadcastAudioRoute(AUDIO_MODE_MEDIA, "Âm thanh: phương tiện")
@@ -1939,6 +1989,11 @@ class DubbingService : Service() {
     /** Stop the old (projection) capture thread, then restart it on the mic. */
     private fun switchCaptureToMic() {
         if (stopped) return
+        // v1.0.49 — OCR is exclusive: never stop the projection
+        // feeding OCR to restart capture on the mic. A dead feed
+        // is reported by OcrCapture (stall/error status), never
+        // silently converted into an audio session.
+        if (ocrMode) return
         // v1.0.9 — the mic hears the room, not the film: the delayed
         // background player has no clean source any more. Stop it and
         // bring the direct audio (STREAM_MUSIC) back first, or the user
@@ -3980,9 +4035,12 @@ class DubbingService : Service() {
                     override fun onStop() {
                         // User (or OriginOS) stopped sharing mid-session.
                         // Switch to the mic instead of dying with the token.
+                        // v1.0.49 — except in OCR mode: the feed loss is
+                        // reported by OcrCapture (stall/error status);
+                        // the session must never silently become audio.
                         Log.w(TAG, "MediaProjection stopped by system/user, switching to mic")
                         mainHandler.post {
-                            if (capturing && !stopped) {
+                            if (capturing && !stopped && !ocrMode) {
                                 broadcast(TYPE_FALLBACK, message = getString(R.string.projection_failed))
                                 switchCaptureToMic()
                             }
@@ -4185,6 +4243,11 @@ class DubbingService : Service() {
         if (stopped || !capturing) return
         if (audioMode != AudioMode.TAP_WEB && audioMode != AudioMode.TAP_LOCAL) return
         if (tapDead) return
+        // v1.0.49 — OCR is exclusive and never starts a tap
+        // feeder, so a tap death is meaningless here: no
+        // TYPE_NEED_PROJECTION, no 90 s mic-fallback timer, no
+        // trip onto the call path.
+        if (ocrMode) return
         tapDead = true
         Log.w(TAG, "Tap dead: $reason")
         // v1.0.40 — OCR is exclusive: an audio-route status must
@@ -4234,6 +4297,14 @@ class DubbingService : Service() {
      */
     private fun transitionToCapture(resultCode: Int, resultData: Intent?, src: String) {
         if (stopped || !capturing) return
+        // v1.0.49 — OCR is exclusive: a stale fallback token must
+        // never switch an OCR session onto system capture (it
+        // would replace the projection feeding OCR and start the
+        // call path). Stay in OCR.
+        if (ocrMode) {
+            Log.w(TAG, "transitionToCapture refused: OCR mode is exclusive")
+            return
+        }
         fallbackMicArmed = false
         tapDead = false
         try { mainHandler.removeCallbacks(fallbackMicCheck) } catch (_: Exception) { }
@@ -4298,6 +4369,11 @@ class DubbingService : Service() {
     private fun fallbackToMic() {
         if (stopped || !capturing) return
         if (audioMode == AudioMode.MIC) return
+        // v1.0.49 — OCR is exclusive: never fall back to the mic
+        // (the 90 s timer and the denied-dialog path both land
+        // here; in OCR mode the session waits on the frame feed
+        // and says so on the OCR status line instead).
+        if (ocrMode) return
         fallbackMicArmed = false
         tapDead = false
         try { stopTapFeeder() } catch (e: Exception) { }
@@ -4323,7 +4399,14 @@ class DubbingService : Service() {
         try { stopForeground(STOP_FOREGROUND_REMOVE) } catch (_: Exception) { }
     }
 
-    private fun stopDub() {
+    /** v1.0.49 — [forRestart] is an in-place restart for a
+     * mid-session mode change (ACTION_APPLY_MODE): the pipelines
+     * stop, but the service, its foreground notification and the
+     * projection token survive, and no STATE_STOPPED is broadcast
+     * (the activity would otherwise tear down the page tap with
+     * DubLiveTapStop mid-restart). The caller re-runs startDub
+     * with the stored start arguments right after. */
+    private fun stopDub(forRestart: Boolean = false) {
         stopped = true
         capturing = false
         // v1.0.11 — stop the tap feeder + drop queued tap audio, and
@@ -4425,16 +4508,59 @@ class DubbingService : Service() {
         pendingBytes = 0
         ducked = false
         reconnectPending = false
-        try {
-            projectionCallback?.let { mediaProjection?.unregisterCallback(it) }
-        } catch (_: Exception) { }
-        projectionCallback = null
-        try { mediaProjection?.stop() } catch (_: Exception) { }
-        mediaProjection = null
-        try { setStatus("Đã dừng lồng tiếng") } catch (_: Exception) { }
-        try { broadcast(TYPE_STATE, state = STATE_STOPPED) } catch (_: Exception) { }
-        stopForegroundSafely()
-        try { stopSelf() } catch (_: Exception) { }
+        // v1.0.49 — in-place restart (see stopDub): keep the
+        // service, the foreground notification and the projection
+        // token; the STOPPED broadcast is skipped so the activity
+        // does not tear down the page tap mid-restart. The caller
+        // re-runs startDub right after; when a fresh token is
+        // coming with the stored start arguments, the kept
+        // projection is dropped there first.
+        if (!forRestart) {
+            try {
+                projectionCallback?.let { mediaProjection?.unregisterCallback(it) }
+            } catch (_: Exception) { }
+            projectionCallback = null
+            try { mediaProjection?.stop() } catch (_: Exception) { }
+            mediaProjection = null
+            try { setStatus("Đã dừng lồng tiếng") } catch (_: Exception) { }
+            try { broadcast(TYPE_STATE, state = STATE_STOPPED) } catch (_: Exception) { }
+            stopForegroundSafely()
+            try { stopSelf() } catch (_: Exception) { }
+        }
+    }
+
+    /**
+     * v1.0.49 — apply an OCR-mode change mid-session (Settings
+     * save -> ACTION_APPLY_MODE): when the saved OCR checkbox no
+     * longer matches this session's ocrMode, restart the session
+     * in place with the stored start arguments and the new mode.
+     * The video keeps playing (it lives in the WebView); the user
+     * never stops/starts. A kept projection token is reused when
+     * no fresh token is coming (e.g. a capture session switching
+     * to OCR); when a fresh token IS coming, the kept projection
+     * is dropped first (callback first, so its onStop cannot fire
+     * into the new session) and startDub sets up a new one. A
+     * restarted tap session gets its page tap re-armed explicitly
+     * (TYPE_TAP_RESUME — the activity only resumes it on RUNNING
+     * when pendingTapStart is set, which a service-side restart
+     * never sets).
+     */
+    private fun restartForModeChange() {
+        if (!capturing || stopped) return
+        val wantOcr = Prefs.ocrModeEnabled(this) && lastTapMode && lastSource == SOURCE_WEB
+        if (wantOcr == ocrMode) return
+        Log.i(TAG, "mode change mid-session: ocrMode $ocrMode -> $wantOcr, restarting in place")
+        stopDub(forRestart = true)
+        if (lastResultData != null) {
+            try { projectionCallback?.let { mediaProjection?.unregisterCallback(it) } } catch (_: Exception) { }
+            projectionCallback = null
+            try { mediaProjection?.stop() } catch (_: Exception) { }
+            mediaProjection = null
+        }
+        startDub(lastResultCode, lastResultData, lastMicOnly, lastSource, lastTapMode, lastOcrRectF)
+        if (lastTapMode && lastSource == SOURCE_WEB && !ocrMode) {
+            broadcast(TYPE_TAP_RESUME)
+        }
     }
 
     /**
@@ -4465,6 +4591,13 @@ class DubbingService : Service() {
      */
     private fun startDelayedBackground() {
         if (delayedBackgroundActive) return
+        // v1.0.49 — OCR is exclusive: the picture delay in an OCR
+        // session delays ONLY the picture (WebView canvas). The
+        // original audio must never be re-routed onto the call
+        // stream here (muting STREAM_MUSIC + starting the delayed
+        // background player is the exact "jump to the call path"
+        // the user reported on 06/12).
+        if (ocrMode) return
         try {
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
             if (initialMusicVolume < 0) {

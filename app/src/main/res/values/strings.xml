@@ -17,6 +17,10 @@
          frame) brings the bars back. -->
     <string name="hide_bars">Ẩn thanh</string>
     <string name="show_bars">☰ Hiện thanh</string>
+    <!-- v1.0.49 — floating "Chọn vùng" button: sits immediately right
+         of "☰ Hiện thanh" in the same floating row (top-left) while
+         the top bars are hidden. -->
+    <string name="pick_region_float">Chọn vùng</string>
     <string name="settings_gemini_key1">Key Gemini 1</string>
     <string name="settings_gemini_key2">Key Gemini 2 (xoay khi key 1 chết im lặng)</string>
     <string name="settings_groq_key">Key Groq (dự phòng Whisper, không bắt buộc)</string>

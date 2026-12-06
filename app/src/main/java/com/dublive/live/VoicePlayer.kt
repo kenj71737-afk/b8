@@ -1334,17 +1334,25 @@ class VoicePlayer(
      * chunk, the note attaches to it (its enqueue index): the
      * player thread will measure this chunk's real play start. */
     fun playAudio(pcm24k: ByteArray) {
-        if (!running) return
-        synchronized(measureLock) {
-            pendingBurstNote?.let { note ->
-                burstStartQueue.addLast(
-                    note.copy(chunkIndex = chunksAdded)
-                )
-                pendingBurstNote = null
+        if (!running || pcm24k.isEmpty()) return
+        // v1.0.53 — Hub PC feeds whole sentences here (up to ~600 KB
+        // for a 12 s turn): never let a queue failure escape to the
+        // calling thread (the speak Runnable on the main thread) —
+        // log it and drop the chunk; the subtitle already showed.
+        try {
+            synchronized(measureLock) {
+                pendingBurstNote?.let { note ->
+                    burstStartQueue.addLast(
+                        note.copy(chunkIndex = chunksAdded)
+                    )
+                    pendingBurstNote = null
+                }
+                chunksAdded++
             }
-            chunksAdded++
+            holdQueue.add(System.currentTimeMillis(), pcm24k, currentHoldMs)
+        } catch (t: Throwable) {
+            Log.e(TAG, "playAudio failed (${pcm24k.size} B)", t)
         }
-        holdQueue.add(System.currentTimeMillis(), pcm24k, currentHoldMs)
     }
 
     /**

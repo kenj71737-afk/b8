@@ -780,53 +780,66 @@ class DubbingService : Service() {
      * always go out in segment order. One segment = one speakText
      * call: segments are never concatenated into one long read. */
     private fun speakSegmentNow(seg: QueuedSegment) {
-        val targetMs = seg.uttStart + (tracker?.currentDelayMs ?: 0L)
-        val nowMs = System.currentTimeMillis()
-        val waitMs = if (holdApplies()) {
-            (targetMs - nowMs).coerceAtLeast(0L)
-        } else {
-            0L
-        }
-        val lagMs = (nowMs - targetMs).coerceAtLeast(0L)
-        showSubtitle(seg.text, waitMs)
-        val run = Runnable {
-            try {
-                if (seg.hubPcm24k != null) {
-                    // v1.0.52 — Hub PC: the PC already read the
-                    // sentence (Edge TTS, 24 kHz PCM). Play it
-                    // directly instead of the device TTS. The
-                    // holdQueue's currentHoldMs is 0 in a Hub PC
-                    // session (setVoiceHoldMs(0) at start), so
-                    // playAudio sounds at once here — after this
-                    // Runnable's own postDelayed(waitMs) hold in
-                    // tap mode, never twice. Feed the tracker the
-                    // same arrival sample the TTS path feeds
-                    // (noteTtsReadStart) so D adapts to the hub
-                    // latency (~10 s); the Done sample uses the
-                    // PCM's own duration as the estimated read end
-                    // (it only feeds the end-lateness diagnostics).
-                    val playWall = System.currentTimeMillis()
-                    try { tracker?.noteTtsReadStart(seg.uttStart, seg.arrivalLatencyMs, playWall) } catch (e: Exception) {
-                        Log.w(TAG, "tracker hub read start failed", e)
-                    }
-                    val durMs = (seg.hubPcm24k.size / 48L).coerceAtLeast(0L)
-                    try { tracker?.noteTtsReadDone(seg.uttStart, seg.uttEnd, playWall + durMs) } catch (e: Exception) {
-                        Log.w(TAG, "tracker hub read done failed", e)
-                    }
-                    voicePlayer?.playAudio(seg.hubPcm24k)
-                    lastReadAtMs = System.currentTimeMillis()
-                } else {
-                    voicePlayer?.speakText(
-                        seg.text, lagMs, seg.uttStart, seg.uttEnd, seg.arrivalLatencyMs
-                    )
-                    lastReadAtMs = System.currentTimeMillis()
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "speakText failed", e)
+        // v1.0.53 — the whole speak path must never kill the app
+        // or the calling thread: it runs on the drain (fed by
+        // OkHttp callbacks in Hub PC mode) and the voice Runnable
+        // runs on the main thread. An Error (OOM, …) in either
+        // used to escape as an uncaught exception — the main
+        // thread dies (the app closes by itself) or the OkHttp
+        // dispatcher thread dies (later Hub PC turns silently
+        // never arrive). Catch Throwable, log it loudly, drop
+        // this segment: the session survives to the next sentence.
+        try {
+            val targetMs = seg.uttStart + (tracker?.currentDelayMs ?: 0L)
+            val nowMs = System.currentTimeMillis()
+            val waitMs = if (holdApplies()) {
+                (targetMs - nowMs).coerceAtLeast(0L)
+            } else {
+                0L
             }
+            val lagMs = (nowMs - targetMs).coerceAtLeast(0L)
+            showSubtitle(seg.text, waitMs)
+            val run = Runnable {
+                try {
+                    if (seg.hubPcm24k != null) {
+                        // v1.0.52 — Hub PC: the PC already read the
+                        // sentence (Edge TTS, 24 kHz PCM). Play it
+                        // directly instead of the device TTS. The
+                        // holdQueue's currentHoldMs is 0 in a Hub PC
+                        // session (setVoiceHoldMs(0) at start), so
+                        // playAudio sounds at once here — after this
+                        // Runnable's own postDelayed(waitMs) hold in
+                        // tap mode, never twice. Feed the tracker the
+                        // same arrival sample the TTS path feeds
+                        // (noteTtsReadStart) so D adapts to the hub
+                        // latency (~10 s); the Done sample uses the
+                        // PCM's own duration as the estimated read end
+                        // (it only feeds the end-lateness diagnostics).
+                        val playWall = System.currentTimeMillis()
+                        try { tracker?.noteTtsReadStart(seg.uttStart, seg.arrivalLatencyMs, playWall) } catch (e: Exception) {
+                            Log.w(TAG, "tracker hub read start failed", e)
+                        }
+                        val durMs = (seg.hubPcm24k.size / 48L).coerceAtLeast(0L)
+                        try { tracker?.noteTtsReadDone(seg.uttStart, seg.uttEnd, playWall + durMs) } catch (e: Exception) {
+                            Log.w(TAG, "tracker hub read done failed", e)
+                        }
+                        voicePlayer?.playAudio(seg.hubPcm24k)
+                        lastReadAtMs = System.currentTimeMillis()
+                    } else {
+                        voicePlayer?.speakText(
+                            seg.text, lagMs, seg.uttStart, seg.uttEnd, seg.arrivalLatencyMs
+                        )
+                        lastReadAtMs = System.currentTimeMillis()
+                    }
+                } catch (t: Throwable) {
+                    Log.e(TAG, "speakSegmentNow: voice failed for segment #${seg.seq}", t)
+                }
+            }
+            if (waitMs > 0L) mainHandler.postDelayed(run, waitMs)
+            else mainHandler.post(run)
+        } catch (t: Throwable) {
+            Log.e(TAG, "speakSegmentNow failed for segment #${seg.seq}", t)
         }
-        if (waitMs > 0L) mainHandler.postDelayed(run, waitMs)
-        else mainHandler.post(run)
     }
     private var liveConnected = false
     private var reconnectPending = false
@@ -3676,7 +3689,12 @@ class DubbingService : Service() {
                     // onSpeechEnd anyway). The VAD itself keeps
                     // running for the delay tracker.
                     if (!ocrMode) {
-                        setStatus(if (accurateMode) "Đang nghe câu nói (Whisper)…" else if (useGroqOnly) "Đang nghe bằng Groq…" else "Đang nghe câu nói…")
+                        // v1.0.53 — Hub PC has its own listen line:
+                        // useGroqOnly is true in a Hub PC session
+                        // (only to keep Live away), so without this
+                        // branch the status wrongly read "Đang nghe
+                        // bằng Groq…" while the PC was translating.
+                        setStatus(if (hubPcMode) "Đang nghe qua Hub PC…" else if (accurateMode) "Đang nghe câu nói (Whisper)…" else if (useGroqOnly) "Đang nghe bằng Groq…" else "Đang nghe câu nói…")
                     }
                     if (liveConnected) {
                         flushPendingAudio()
@@ -4057,21 +4075,39 @@ class DubbingService : Service() {
         }
         val hubUrl = Prefs.hubPcUrl(this)
         val (segSeq, segGen) = takeSegmentSeq()
+        Log.i(TAG, "Hub PC: submitting turn #$segSeq (${pcm.size} B, ${uttEnd - uttStart} ms) to $hubUrl")
         setStatus("Hub PC: đang dịch…")
         try {
             client.transcribeViaHubPc(pcm, hubUrl, object : GroqFallback.HubPcListener {
                 override fun onResult(textVi: String, pcm24k: ByteArray?) {
-                    lastOutputAtMs = System.currentTimeMillis()
-                    lastTranslatedText = textVi
-                    lastTranslatedAtMs = System.currentTimeMillis()
-                    lastTranslateEngine = "Hub PC"
-                    lastTranslateError = null
-                    setStatus("Hub PC: đã dịch: ${textVi.take(40)}")
-                    val readyMs = System.currentTimeMillis()
-                    val arrivalLatencyMs = (readyMs - uttStart).coerceAtLeast(0L)
-                    enqueueSegment(
-                        QueuedSegment(segSeq, segGen, textVi, uttStart, uttEnd, arrivalLatencyMs, pcm24k)
-                    )
+                    // v1.0.53 — never let a failure while enqueueing
+                    // the result escape the OkHttp callback: a dead
+                    // dispatcher thread silently stops every later
+                    // Hub PC turn, and a dangling segment blocks
+                    // the whole speak queue. Log it loudly and skip
+                    // the segment so the session keeps going.
+                    try {
+                        lastOutputAtMs = System.currentTimeMillis()
+                        lastTranslatedText = textVi
+                        lastTranslatedAtMs = System.currentTimeMillis()
+                        lastTranslateEngine = "Hub PC"
+                        lastTranslateError = null
+                        setStatus("Hub PC: đã dịch: ${textVi.take(40)}")
+                        val readyMs = System.currentTimeMillis()
+                        val arrivalLatencyMs = (readyMs - uttStart).coerceAtLeast(0L)
+                        Log.i(TAG, "Hub PC: result #$segSeq (${textVi.length} chars, voice=${pcm24k?.size ?: 0} B, arrival=${arrivalLatencyMs} ms)")
+                        enqueueSegment(
+                            QueuedSegment(segSeq, segGen, textVi, uttStart, uttEnd, arrivalLatencyMs, pcm24k)
+                        )
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "Hub PC result #$segSeq failed to enqueue", t)
+                        lastTranslateError = "Hub PC: lỗi nhận kết quả: ${t.message}"
+                        lastTranslateErrorAtMs = System.currentTimeMillis()
+                        translateErrorCount++
+                        setStatus("Hub PC: lỗi nhận kết quả: ${t.message}")
+                        broadcast(TYPE_ERROR, message = "Hub PC: lỗi nhận kết quả: ${t.message}")
+                        skipSegment(segSeq, segGen)
+                    }
                 }
 
                 override fun onNoSpeech() {
@@ -4095,13 +4131,15 @@ class DubbingService : Service() {
                     setStatus("Hub PC: $message")
                 }
             })
-        } catch (e: Exception) {
-            Log.w(TAG, "Hub PC submit failed", e)
-            lastTranslateError = e.message
+        } catch (t: Throwable) {
+            // v1.0.53 — Throwable, not Exception: an Error here
+            // (OOM, …) must not kill the VAD/capture thread.
+            Log.e(TAG, "Hub PC submit failed", t)
+            lastTranslateError = t.message
             lastTranslateErrorAtMs = System.currentTimeMillis()
             translateErrorCount++
-            setStatus("Hub PC: lỗi: ${e.message}")
-            broadcast(TYPE_ERROR, message = "Hub PC: ${e.message}")
+            setStatus("Hub PC: lỗi: ${t.message}")
+            broadcast(TYPE_ERROR, message = "Hub PC: ${t.message}")
             skipSegment(segSeq, segGen)
         }
     }

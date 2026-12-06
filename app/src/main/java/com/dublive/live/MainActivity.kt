@@ -1378,7 +1378,7 @@ class MainActivity : AppCompatActivity() {
      *
      * This listener detects the collapsed state directly (the row
      * is wide but a button is far narrower than its equal share)
-     * and forces a deferred re-layout, bounded to 3 tries per
+     * and forces a deferred re-layout, bounded to 5 tries per
      * episode so it can never loop; the counter resets as soon
      * as the row measures healthy again.
      */
@@ -1394,19 +1394,34 @@ class MainActivity : AppCompatActivity() {
                 // the ViewGroup view of it.
                 val group = fileRow as? ViewGroup
                     ?: return@addOnLayoutChangeListener
-                val first = group.getChildAt(0) ?: return@addOnLayoutChangeListener
-                val bw = first.width
+                val count = group.childCount.coerceAtLeast(1)
                 val expected =
-                    (rowW - fileRow.paddingLeft - fileRow.paddingRight) /
-                        group.childCount.coerceAtLeast(1)
-                if (bw > 0 && expected > 0 && bw * 2 < expected) {
+                    (rowW - fileRow.paddingLeft - fileRow.paddingRight) / count
+                // v1.0.53 — check EVERY button, not just the first:
+                // a relayout mid-transition can leave some children
+                // measured and others collapsed, and the first child
+                // alone no longer proves the row is healthy.
+                var collapsed = false
+                var minW = Int.MAX_VALUE
+                for (i in 0 until group.childCount) {
+                    val w = group.getChildAt(i)?.width ?: 0
+                    if (w > 0 && w < minW) minW = w
+                    if (w > 0 && expected > 0 && w * 2 < expected) collapsed = true
+                }
+                if (collapsed) {
                     // Collapsed: a button at less than half its
                     // equal share (in a correct layout every button
                     // is exactly its share, within 1 px).
-                    if (topChromeRelayoutTries < 3) {
+                    if (topChromeRelayoutTries < 5) {
                         topChromeRelayoutTries++
-                        Log.w(TAG, "top chrome collapsed (button ${bw}px vs expected ${expected}px), re-layout #$topChromeRelayoutTries")
+                        Log.w(TAG, "top chrome collapsed (min button ${if (minW == Int.MAX_VALUE) 0 else minW}px vs expected ${expected}px), re-layout #$topChromeRelayoutTries")
                         postTopChromeRelayout()
+                        // v1.0.53 — the collapse often happens while
+                        // a window transition is still settling, so
+                        // one immediate relayout is not enough: post
+                        // a second one after ~250 ms, when the window
+                        // size is final.
+                        postTopChromeRelayoutDelayed(250L)
                     }
                 } else {
                     topChromeRelayoutTries = 0
@@ -1424,7 +1439,26 @@ class MainActivity : AppCompatActivity() {
      * window size. Harmless when the layout is already correct. */
     private fun postTopChromeRelayout() {
         try {
-            fileRow.post { fileRow.requestLayout() }
+            fileRow.post {
+                fileRow.requestLayout()
+                // v1.0.53 — also re-layout the parent: the collapse
+                // is a LinearLayout weight pass, and re-measuring
+                // only the row can leave the parent's cached pass
+                // in place.
+                (fileRow.parent as? View)?.requestLayout()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    /** v1.0.53 — a second deferred re-layout, for when the
+     * collapse happens mid window-transition (see the guard). */
+    private fun postTopChromeRelayoutDelayed(delayMs: Long) {
+        try {
+            fileRow.postDelayed({
+                fileRow.requestLayout()
+                (fileRow.parent as? View)?.requestLayout()
+            }, delayMs)
         } catch (_: Exception) {
         }
     }
@@ -1488,6 +1522,15 @@ class MainActivity : AppCompatActivity() {
      * picker would be hidden behind it.
      */
     private fun enterRegionSelect() {
+        // v1.0.53 — defence in depth for the Hub PC lock: the
+        // buttons are disabled, but never trust a tap to reach
+        // here anyway (e.g. a stale click queued before the mode
+        // changed). Hub PC does ASR, not OCR — region picking
+        // has no meaning there.
+        if (Prefs.hubPcModeEnabled(this)) {
+            Toast.makeText(this, "Chế độ Hub PC dùng nhận diện giọng nói, không cần chọn vùng phụ đề", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (selectingRegion || regionSelectPendingFs) return
         // v1.0.49 — remember a pick started from bars-hidden so
         // "Xong"/"Hủy" can return there (leave the auto-entered
@@ -1680,6 +1723,12 @@ class MainActivity : AppCompatActivity() {
      * at all the intent is not sent (no idle service is started for
      * it) — the user is told to start dubbing first. */
     private fun requestAutoDetectRegion() {
+        // v1.0.53 — defence in depth for the Hub PC lock (see
+        // enterRegionSelect): auto-detect is an OCR feature.
+        if (Prefs.hubPcModeEnabled(this)) {
+            Toast.makeText(this, "Chế độ Hub PC dùng nhận diện giọng nói, không cần tìm vùng phụ đề", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (autoDetecting || selectingRegion) return
         if (!dubbing && !DubbingService.isRunning) {
             Toast.makeText(this, R.string.ocr_auto_detect_no_session, Toast.LENGTH_LONG).show()
@@ -1713,6 +1762,9 @@ class MainActivity : AppCompatActivity() {
         autoDetectRegionButton.isEnabled = enabled
         autoDetectFloatButton.isEnabled = enabled
         fsAutoDetectButton.isEnabled = enabled
+        // v1.0.53 — the lines above must never re-enable a button
+        // the Hub PC lock disabled: re-apply the lock here.
+        updateOcrControlsForHubPc()
     }
 
     /** v1.0.44 — push the hand-picked region to the running service
@@ -1763,6 +1815,55 @@ class MainActivity : AppCompatActivity() {
         hubPcRow.visibility =
             if (on && !appFullscreen && !barsHidden) View.VISIBLE else View.GONE
         if (on) hubPcStatus.text = getString(R.string.hub_pc_mode_on, Prefs.hubPcUrl(this))
+        // v1.0.53 — the Hub PC row appears/disappears above
+        // fileRow: re-measure the top chrome (its collapse is the
+        // v1.0.52 regression) and lock/unlock the OCR controls.
+        postTopChromeRelayout()
+        updateOcrControlsForHubPc()
+    }
+
+    /** v1.0.53 — Hub PC locks every OCR-only control: the hub
+     * does ASR, so region picking / auto-detect are meaningless
+     * there and only confuse. A REAL lock: setEnabled(false)
+     * (not just greyed text) + alpha 0.4, so the buttons cannot
+     * be tapped. Called from updateHubPcRow (mode changed /
+     * activity resumed / bars toggled) and updateAutoDetectButtons
+     * (the auto-detect enable state must never re-enable a locked
+     * button). Unlocks again when Hub PC is off.
+     *
+     * Locked while Hub PC is on (7 controls):
+     * - main screen: "Chọn vùng phụ đề", "🔍 Tự tìm phụ đề",
+     *   the "Vùng phụ đề: …" status line (greyed; a TextView,
+     *   not tappable anyway);
+     * - floating row (bars hidden): "Chọn vùng", "🔍 Tự tìm";
+     * - fullscreen bar: "Chọn vùng phụ đề", "🔍 Tự tìm".
+     * The OCR checkboxes in Settings were already disabled in
+     * Hub PC mode (v1.0.52) — see updateModeExclusivity. */
+    private fun updateOcrControlsForHubPc() {
+        val hubOn = Prefs.hubPcModeEnabled(this)
+        val lockedAlpha = 0.4f
+        val normalAlpha = 1.0f
+        // Main screen: "Chọn vùng phụ đề" + "🔍 Tự tìm phụ đề"
+        // + the "Vùng phụ đề: …" status line.
+        ocrRegionButton.isEnabled = !hubOn
+        ocrRegionButton.alpha = if (hubOn) lockedAlpha else normalAlpha
+        autoDetectRegionButton.isEnabled = !hubOn && !autoDetecting
+        autoDetectRegionButton.alpha = if (hubOn) lockedAlpha else normalAlpha
+        ocrRegionStatus.alpha = if (hubOn) lockedAlpha else normalAlpha
+        // Floating row (bars hidden): "Chọn vùng" + "🔍 Tự tìm".
+        pickRegionFloatButton.isEnabled = !hubOn
+        pickRegionFloatButton.alpha = if (hubOn) lockedAlpha else normalAlpha
+        autoDetectFloatButton.isEnabled = !hubOn && !autoDetecting
+        autoDetectFloatButton.alpha = if (hubOn) lockedAlpha else normalAlpha
+        // Fullscreen bar: "Chọn vùng phụ đề" + "🔍 Tự tìm".
+        // (fsRegionButton has no field — it was wired inline in
+        // onCreate — so look it up here.)
+        findViewById<Button>(R.id.fsRegionButton).let { b ->
+            b.isEnabled = !hubOn
+            b.alpha = if (hubOn) lockedAlpha else normalAlpha
+        }
+        fsAutoDetectButton.isEnabled = !hubOn && !autoDetecting
+        fsAutoDetectButton.alpha = if (hubOn) lockedAlpha else normalAlpha
     }
 
     /** v1.0.44 — screen fractions (0..1 of the display) -> pixels

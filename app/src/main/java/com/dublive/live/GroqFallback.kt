@@ -110,6 +110,10 @@ class GroqFallback(
         // experience); it is NOT hosted on Groq.
         private const val DEEPSEEK_CHAT_URL = "https://api.deepseek.com/v1/chat/completions"
         private const val DEEPSEEK_MODEL = "deepseek-chat"
+        // v1.0.53 — cap a hub voice download: a 12 s Edge TTS WAV
+        // is ~600 KB; anything over 4 MB is corrupt, never a real
+        // sentence — refuse it instead of OOM-ing the app.
+        private const val MAX_HUB_WAV_BYTES = 4 * 1024 * 1024
     }
 
     private val http = OkHttpClient.Builder()
@@ -725,44 +729,55 @@ class GroqFallback(
             }
 
             override fun onResponse(call: Call, response: Response) {
-                response.use {
-                    if (!it.isSuccessful) {
-                        if (it.code == 429) {
-                            listener.onError("Hub PC: Whisper hết lượt trong ngày (HTTP 429, miễn phí 2.000 lượt/ngày) — xem tiếp sau, hoặc đổi key Whisper trên PC")
+                // v1.0.53 — an unexpected failure while handling the
+                // hub answer must never escape this OkHttp callback:
+                // a dead dispatcher thread silently stops every
+                // later Hub PC turn (the app looks "dead" with no
+                // error). Route it to onError instead, so the
+                // segment is skipped and the session keeps going.
+                try {
+                    response.use {
+                        if (!it.isSuccessful) {
+                            if (it.code == 429) {
+                                listener.onError("Hub PC: Whisper hết lượt trong ngày (HTTP 429, miễn phí 2.000 lượt/ngày) — xem tiếp sau, hoặc đổi key Whisper trên PC")
+                                return
+                            }
+                            listener.onError("Hub PC HTTP ${it.code}")
                             return
                         }
-                        listener.onError("Hub PC HTTP ${it.code}")
-                        return
-                    }
-                    val json = try {
-                        JSONObject(it.body?.string().orEmpty())
-                    } catch (e: Exception) {
-                        listener.onError("Hub PC trả về không đọc được: ${e.message}")
-                        return
-                    }
-                    if (json.optBoolean("no_speech", false)) {
-                        listener.onNoSpeech()
-                        return
-                    }
-                    val textVi = json.optString("text_vi").trim()
-                    if (textVi.isEmpty()) {
-                        listener.onNoSpeech()
-                        return
-                    }
-                    val audioUrl = json.optString("audio_url").ifEmpty { null }
-                    if (audioUrl == null) {
-                        // TTS failed on the hub (both engines) but
-                        // the sentence still translated (HTTP 200 +
-                        // tts_failed): show the subtitle, let the
-                        // device TTS read it.
-                        if (json.optBoolean("tts_failed", false)) {
-                            listener.onProgress("Hub PC: giọng đọc trên PC lỗi (${json.optString("tts_error").take(60)}), đọc bằng giọng máy")
+                        val json = try {
+                            JSONObject(it.body?.string().orEmpty())
+                        } catch (e: Exception) {
+                            listener.onError("Hub PC trả về không đọc được: ${e.message}")
+                            return
                         }
-                        listener.onResult(textVi, null)
-                        return
+                        if (json.optBoolean("no_speech", false)) {
+                            listener.onNoSpeech()
+                            return
+                        }
+                        val textVi = json.optString("text_vi").trim()
+                        if (textVi.isEmpty()) {
+                            listener.onNoSpeech()
+                            return
+                        }
+                        val audioUrl = json.optString("audio_url").ifEmpty { null }
+                        if (audioUrl == null) {
+                            // TTS failed on the hub (both engines) but
+                            // the sentence still translated (HTTP 200 +
+                            // tts_failed): show the subtitle, let the
+                            // device TTS read it.
+                            if (json.optBoolean("tts_failed", false)) {
+                                listener.onProgress("Hub PC: giọng đọc trên PC lỗi (${json.optString("tts_error").take(60)}), đọc bằng giọng máy")
+                            }
+                            listener.onResult(textVi, null)
+                            return
+                        }
+                        val fullUrl = if (audioUrl.startsWith("http")) audioUrl else base + audioUrl
+                        fetchHubAudio(fullUrl, textVi, listener)
                     }
-                    val fullUrl = if (audioUrl.startsWith("http")) audioUrl else base + audioUrl
-                    fetchHubAudio(fullUrl, textVi, listener)
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Hub PC response handling failed", t)
+                    try { listener.onError("Hub PC: lỗi xử lý kết quả: ${t.message}") } catch (_: Exception) { }
                 }
             }
         })
@@ -780,19 +795,34 @@ class GroqFallback(
             }
 
             override fun onResponse(call: Call, response: Response) {
-                response.use {
-                    if (!it.isSuccessful) {
-                        listener.onResult(textVi, null)
-                        return
+                // v1.0.53 — same rule as transcribeViaHubPc: never
+                // let a failure escape this OkHttp callback. A bad
+                // audio body only costs the hub voice (device TTS
+                // reads the text instead). The size cap stops a
+                // corrupt/huge body from OOM-ing the app.
+                try {
+                    response.use {
+                        if (!it.isSuccessful) {
+                            listener.onResult(textVi, null)
+                            return
+                        }
+                        val bytes = try { it.body?.bytes() } catch (_: Exception) { null }
+                        if (bytes != null && bytes.size > MAX_HUB_WAV_BYTES) {
+                            Log.w(TAG, "Hub PC audio too large (${bytes.size} B), reading with device TTS")
+                            listener.onResult(textVi, null)
+                            return
+                        }
+                        val pcm = bytes?.let { b -> extractWavPcm(b) }
+                        if (pcm == null) {
+                            Log.w(TAG, "Hub PC audio is not a readable 24 kHz mono WAV, reading with device TTS")
+                            listener.onResult(textVi, null)
+                            return
+                        }
+                        listener.onResult(textVi, pcm)
                     }
-                    val bytes = try { it.body?.bytes() } catch (_: Exception) { null }
-                    val pcm = bytes?.let { b -> extractWavPcm(b) }
-                    if (pcm == null) {
-                        Log.w(TAG, "Hub PC audio is not a readable 24 kHz mono WAV, reading with device TTS")
-                        listener.onResult(textVi, null)
-                        return
-                    }
-                    listener.onResult(textVi, pcm)
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Hub PC audio handling failed", t)
+                    try { listener.onResult(textVi, null) } catch (_: Exception) { }
                 }
             }
         })
@@ -804,28 +834,40 @@ class GroqFallback(
      * VoicePlayer.playAudio accepts. Null when the bytes are not
      * such a WAV (the caller falls back to device TTS). */
     private fun extractWavPcm(wav: ByteArray): ByteArray? {
-        if (wav.size < 44) return null
-        fun tagAt(off: Int) = String(wav, off, 4, Charsets.US_ASCII)
-        if (tagAt(0) != "RIFF" || tagAt(8) != "WAVE") return null
-        var off = 12
-        while (off + 8 <= wav.size) {
-            val id = tagAt(off)
-            val size = ByteBuffer.wrap(wav, off + 4, 4).order(ByteOrder.LITTLE_ENDIAN).int
-            if (size < 0 || off + 8 + size > wav.size) return null
-            if (id == "fmt " && size >= 16) {
-                val fmt = ByteBuffer.wrap(wav, off + 8, 16).order(ByteOrder.LITTLE_ENDIAN)
-                fmt.short // audio format (1 = PCM)
-                val channels = fmt.short.toInt()
-                val sampleRate = fmt.int
-                fmt.int // byte rate
-                fmt.short // block align
-                val bits = fmt.short.toInt()
-                if (channels != 1 || sampleRate != 24000 || bits != 16) return null
+        // v1.0.53 — harden the chunk walk: a corrupt chunk size
+        // used to be added in Int arithmetic (overflow could jump
+        // `off` out of range or loop forever) and a malformed file
+        // had no iteration bound. Any problem returns null (the
+        // caller falls back to device TTS) — never throw.
+        try {
+            if (wav.size < 44) return null
+            fun tagAt(off: Int) = String(wav, off, 4, Charsets.US_ASCII)
+            if (tagAt(0) != "RIFF" || tagAt(8) != "WAVE") return null
+            var off = 12
+            var chunks = 0
+            while (off + 8 <= wav.size && chunks < 64) {
+                chunks++
+                val id = tagAt(off)
+                val size = ByteBuffer.wrap(wav, off + 4, 4).order(ByteOrder.LITTLE_ENDIAN).int
+                if (size < 0 || off.toLong() + 8L + size.toLong() > wav.size.toLong()) return null
+                if (id == "fmt " && size >= 16) {
+                    val fmt = ByteBuffer.wrap(wav, off + 8, 16).order(ByteOrder.LITTLE_ENDIAN)
+                    fmt.short // audio format (1 = PCM)
+                    val channels = fmt.short.toInt()
+                    val sampleRate = fmt.int
+                    fmt.int // byte rate
+                    fmt.short // block align
+                    val bits = fmt.short.toInt()
+                    if (channels != 1 || sampleRate != 24000 || bits != 16) return null
+                }
+                if (id == "data") return wav.copyOfRange(off + 8, off + 8 + size)
+                off += 8 + size + (size % 2) // chunks are word-aligned
             }
-            if (id == "data") return wav.copyOfRange(off + 8, off + 8 + size)
-            off += 8 + size + (size % 2) // chunks are word-aligned
+            return null
+        } catch (t: Throwable) {
+            Log.w(TAG, "extractWavPcm failed", t)
+            return null
         }
-        return null
     }
 
     private fun langHint(): String = when (sourceLang) {

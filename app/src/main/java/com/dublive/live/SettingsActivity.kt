@@ -469,7 +469,10 @@ class SettingsActivity : AppCompatActivity() {
         // is on AND a region was saved; without a saved region it
         // has nothing to use.
         ocrManualUseCheck.isEnabled = ocrOn && Prefs.ocrManualRect(this) != null
-        ocrClearRegionButton.isEnabled = Prefs.ocrManualRect(this) != null
+        // v1.0.53 — clearing the saved region is an OCR action too:
+        // it stays tappable in Hub PC mode otherwise (the line above
+        // never checked hubOn). Lock it with the rest.
+        ocrClearRegionButton.isEnabled = !hubOn && Prefs.ocrManualRect(this) != null
     }
 
     /** v1.0.44 — the manual-region status line: the saved rectangle
@@ -494,6 +497,14 @@ class SettingsActivity : AppCompatActivity() {
         val hubPcBefore = Prefs.hubPcModeEnabled(this)
         val langLabel = sourceLangSpinner.selectedItem as String
         val voiceLabel = voiceSpinner.selectedItem as String
+        // v1.0.53 — Hub PC is a HARD exclusive mode: a disabled
+        // CheckBox keeps its checked state, so without this the
+        // saved prefs could hold hubPcMode=true AND ocrMode=true
+        // (the service would still run Hub PC, but the prefs would
+        // lie). When Hub PC is ticked, force-clear every other
+        // mode flag in the saved prefs; when it is off the lines
+        // below are just the checkboxes, unchanged.
+        val hubOn = hubPcModeCheck.isChecked
         Prefs.prefs(this).edit()
             .putString(Prefs.KEY_GEMINI_1, key1Input.text.toString().trim())
             .putString(Prefs.KEY_GEMINI_2, key2Input.text.toString().trim())
@@ -508,24 +519,24 @@ class SettingsActivity : AppCompatActivity() {
             .putInt(Prefs.KEY_DUB_VOLUME, dubVolumeSeek.progress.coerceIn(0, 100))
             .putInt(Prefs.KEY_VAD_THRESHOLD, (vadThresholdSeek.progress + 250).coerceIn(250, 900))
             .putBoolean(Prefs.KEY_SPECTRAL_GATE, spectralGateCheck.isChecked)
-            .putBoolean(Prefs.KEY_FORCE_GROQ, forceGroqCheck.isChecked)
+            .putBoolean(Prefs.KEY_FORCE_GROQ, !hubOn && forceGroqCheck.isChecked)
             // v1.0.33 — accurate mode (Whisper -> Gemini text first).
-            .putBoolean(Prefs.KEY_ACCURATE_MODE, accurateModeCheck.isChecked)
+            .putBoolean(Prefs.KEY_ACCURATE_MODE, !hubOn && accurateModeCheck.isChecked)
             // v1.0.38 — subtitle mode (translate subtitle TEXT).
-            .putBoolean(Prefs.KEY_SUBTITLE_MODE, subtitleModeCheck.isChecked)
+            .putBoolean(Prefs.KEY_SUBTITLE_MODE, !hubOn && subtitleModeCheck.isChecked)
             // v1.0.39 — OCR mode (read burned-in subtitles from the screen).
-            .putBoolean(Prefs.KEY_OCR_MODE, ocrModeCheck.isChecked)
+            .putBoolean(Prefs.KEY_OCR_MODE, !hubOn && ocrModeCheck.isChecked)
             // v1.0.52 — Hub PC mode (the home PC translates) + its
             // URL. Prefs.hubPcUrl normalizes the text (trim, strip
             // trailing "/", add http:// when bare); store the raw
             // text here so the field shows what the user typed.
-            .putBoolean(Prefs.KEY_HUB_PC_MODE, hubPcModeCheck.isChecked)
+            .putBoolean(Prefs.KEY_HUB_PC_MODE, hubOn)
             .putString(Prefs.KEY_HUB_URL, hubPcUrlInput.text.toString().trim())
             // v1.0.44 — use the hand-picked subtitle region (only
             // takes effect when a region was actually saved;
             // Prefs.ocrManualRectUse enforces that too). The region
             // itself is saved by MainActivity on "Xong", not here.
-            .putBoolean(Prefs.KEY_OCR_MANUAL_USE, ocrManualUseCheck.isChecked)
+            .putBoolean(Prefs.KEY_OCR_MANUAL_USE, !hubOn && ocrManualUseCheck.isChecked)
             // v1.0.29 — device voice ("" = automatic best voice),
             // read rate and pitch.
             .putString(

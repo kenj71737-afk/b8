@@ -4693,7 +4693,12 @@ class DubbingService : Service() {
                 val ocrNote = if (ocrMode) {
                     val raw = lastOcrText?.take(25).orEmpty()
                     pruneOcrDiag60(now)
-                    " · OCR ($ocrTextCount chữ, $ocrTranslatedCount đã dịch · đọc: “$raw” · ${ocrDiagRegionShort()} · 60s: ${ocrDiagSeen60.size} dòng/${ocrDiagTranslated60.size} dịch)"
+                    // v1.0.47 — the OCR image size after the 2x
+                    // upscale + contrast + sharpen, so the diag
+                    // proves the enhancement ran (not just the
+                    // region + counts).
+                    val enhanceNote = ocrCapture?.enhanceInfoText?.takeIf { it.isNotEmpty() }?.let { " · ảnh OCR $it" }.orEmpty()
+                    " · OCR ($ocrTextCount chữ, $ocrTranslatedCount đã dịch · đọc: “$raw” · ${ocrDiagRegionShort()} · 60s: ${ocrDiagSeen60.size} dòng/${ocrDiagTranslated60.size} dịch$enhanceNote)"
                 } else ""
                 "\nDịch: OK ${okAgeS}s trước — \"${lastTranslatedText?.take(40).orEmpty()}\" / $read$engine$queueNote$subNote$ocrNote$note"
             }

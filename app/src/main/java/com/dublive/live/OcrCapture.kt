@@ -1,6 +1,10 @@
 package com.dublive.live
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -150,6 +154,18 @@ class OcrCapture(
          * (~30 px tall on a 1080p screen) legible for ML Kit while
          * the frame stays small enough to copy + OCR cheaply. */
         private const val CAPTURE_W = 960
+        /** v1.0.47 — OCR image prep: the subtitle is ~30 px tall
+         * in the 960-px capture (less when the video shrinks in
+         * fullscreen), below what ML Kit reliably reads — v1.0.46
+         * proved the pipeline sound (0 lines, not a filter or a
+         * translate failure). Upscale 2x (bilinear) so glyphs are
+         * ~60 px, contrast 1.4 to lift pale text off dark video,
+         * then a 3x3 sharpen. The pixel cap only bites on a huge
+         * hand-picked region (>1M px); a subtitle band is far
+         * below it, so the band always gets the full 2x. */
+        private const val OCR_UPSCALE = 2.0f
+        private const val OCR_CONTRAST = 1.4f
+        private const val OCR_MAX_UPSCALED_PX = 2_000_000
         /** v1.0.43 — subtitle band inside the VIDEO rect (fractions
          * of its height). The burned-in subtitle of a vertical short
          * drama sits at ~70%..85% of the video; the player's UI bar
@@ -267,6 +283,14 @@ class OcrCapture(
      * Reset in [setManualRect]; only the OCR thread writes it
      * (setManualRect posts the reset there too — see below). */
     @Volatile private var manualCropLogged = false
+    /** v1.0.47 — one-time enhance proof, for the on-screen diag
+     * ("Xem lỗi Live" — DubbingService reads it) + log: the crop
+     * size before/after the 2x upscale, so a screenshot proves
+     * the upscale ran. Written on the OCR thread, read on the
+     * main thread (translateDiagPart). Reset with the crop log
+     * when the region changes / session starts. */
+    @Volatile var enhanceInfoText: String = ""
+    @Volatile private var lastEnhanceLogKey: String? = null
     /** v1.0.41 — stall tracking (see STALL_MS / onStalled):
      * framesSeen counts frames that actually arrived; the poll
      * reports once when none has arrived for a while. */
@@ -323,6 +347,9 @@ class OcrCapture(
         // v1.0.45 — a new crop deserves a fresh one-time crop log
         // (the pixel rect proves the frame and the crop agree).
         manualCropLogged = false
+        // v1.0.47 — same for the enhance proof (new geometry =
+        // new crop size, log it once again).
+        lastEnhanceLogKey = null
         // v1.0.46 — a re-picked region is a FRESH view: the lock
         // reset below is not enough. A subtitle line already on
         // screen when the user re-picks was tracked in the OLD
@@ -389,6 +416,9 @@ class OcrCapture(
         lineTracks.clear()
         emittedLinePolls.clear()
         lastEmittedText = null
+        // v1.0.47 — fresh session = fresh enhance proof.
+        lastEnhanceLogKey = null
+        enhanceInfoText = ""
     }
 
     private val pollRunnable = object : Runnable {
@@ -494,7 +524,136 @@ class OcrCapture(
         // v1.0.43 — the band fractions travel with the crop so the
         // ML Kit line boxes can be mapped back to video-height
         // fractions (adaptive lock).
-        runOcr(cropped.bitmap, bitmap, cropped.bandTopF, cropped.bandBottomF)
+        // v1.0.47 — enhance the crop BEFORE ML Kit reads it: 2x
+        // upscale + contrast + sharpen (see enhanceForOcr). The
+        // enhanced bitmap replaces the raw crop as the one runOcr
+        // owns (lives until the Task completes, v1.0.42 rule);
+        // the mapping in extractLines is fraction-based
+        // (box / crop height), so the 2x scale does not move it.
+        val ocrBitmap = enhanceForOcr(cropped.bitmap)
+        runOcr(ocrBitmap, bitmap, cropped.bandTopF, cropped.bandBottomF)
+    }
+
+    /** v1.0.47 — prepare the crop for ML Kit: upscale 2x +
+     * boost contrast + sharpen, BEFORE the recognizer reads it.
+     * WHY: v1.0.46's diagnosis proved the pipeline sound but ML
+     * Kit returns 0 lines — the subtitle is ~30 px tall in the
+     * 960-px capture (less when the video shrinks in fullscreen),
+     * below what the recognizer reliably sees. 2x bilinear
+     * upscale makes the glyphs ~60 px; contrast 1.4 lifts pale
+     * text off a dark background; a 3x3 sharpen restores the
+     * edge crispness the bilinear pass softened. Takes OWNERSHIP
+     * of [crop] (recycles it once the upscaled copy exists) and
+     * returns the enhanced bitmap; on ANY failure it returns
+     * [crop] itself, un-recycled, so the poll still runs on the
+     * raw crop instead of dying. The returned bitmap is the one
+     * runOcr owns — it lives until the ML Kit Task completes,
+     * exactly like the raw crop did (v1.0.42 rule). */
+    private fun enhanceForOcr(crop: Bitmap): Bitmap {
+        var up: Bitmap? = null
+        return try {
+            val srcW = crop.width
+            val srcH = crop.height
+            // 2x, but cap the total pixels: a huge hand-picked
+            // region must not blow up memory or the recognizer
+            // input (the cap only bites on regions > ~1M px,
+            // far above a subtitle band).
+            var scale = OCR_UPSCALE
+            val upPx = (srcW * scale).toDouble() * (srcH * scale).toDouble()
+            if (upPx > OCR_MAX_UPSCALED_PX) {
+                scale = kotlin.math.sqrt(OCR_MAX_UPSCALED_PX.toDouble() / (srcW.toDouble() * srcH)).toFloat()
+            }
+            val dstW = (srcW * scale).toInt().coerceAtLeast(1)
+            val dstH = (srcH * scale).toInt().coerceAtLeast(1)
+            up = Bitmap.createScaledBitmap(crop, dstW, dstH, true)
+            // createScaledBitmap allocates new pixels whenever
+            // the size changes, so the source crop is now
+            // unreferenced — free it (never when it returned
+            // the same object, i.e. scale exactly 1.0).
+            if (up !== crop) {
+                try { crop.recycle() } catch (_: Exception) { }
+            }
+            // Contrast pass: draw the upscaled bitmap through a
+            // contrast ColorMatrix onto a fresh bitmap.
+            val out = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            val paint = Paint().apply { colorFilter = ColorMatrixColorFilter(contrastMatrix()) }
+            canvas.drawBitmap(up, 0f, 0f, paint)
+            try { up.recycle() } catch (_: Exception) { }
+            up = null
+            // Sharpen pass (in place; never throws — see below).
+            sharpenInPlace(out)
+            // One-time proof (per crop geometry): the exact sizes,
+            // so a later screenshot/log shows the upscale ran.
+            val key = "${srcW}x${srcH}->${dstW}x${dstH}"
+            if (key != lastEnhanceLogKey) {
+                lastEnhanceLogKey = key
+                val scaleStr = String.format(java.util.Locale.US, "%.1f", scale)
+                enhanceInfoText = "${dstW}x${dstH} (gốc ${srcW}x${srcH}, x$scaleStr)"
+                Log.i(TAG, "ocr enhance: crop ${srcW}x${srcH} -> ${dstW}x${dstH} (x$scaleStr + contrast $OCR_CONTRAST + sharpen)")
+            }
+            out
+        } catch (e: Exception) {
+            Log.w(TAG, "ocr enhance failed, using raw crop", e)
+            try { up?.let { if (it !== crop) it.recycle() } } catch (_: Exception) { }
+            crop
+        }
+    }
+
+    /** v1.0.47 — contrast lift for the OCR crop (pivot mid-grey):
+     * scale 1.4 around 128, so pale subtitle text stands out
+     * from a dark video background without blowing out whites. */
+    private fun contrastMatrix(): ColorMatrix {
+        val s = OCR_CONTRAST
+        val t = 128f * (1f - s)
+        return ColorMatrix(floatArrayOf(
+            s, 0f, 0f, 0f, t,
+            0f, s, 0f, 0f, t,
+            0f, 0f, s, 0f, t,
+            0f, 0f, 0f, 1f, 0f
+        ))
+    }
+
+    /** v1.0.47 — 3x3 sharpen ([0,-1,0;-1,5,-1;0,-1,0]) in place:
+     * restores the edge crispness the bilinear upscale softened,
+     * so ML Kit sees hard glyph edges instead of grey mush.
+     * No library, no extra bitmap (one IntArray pass over the
+     * pixels). Never throws: any failure leaves the bitmap
+     * as-is (upscale + contrast already applied). */
+    private fun sharpenInPlace(bmp: Bitmap) {
+        try {
+            val w = bmp.width
+            val h = bmp.height
+            if (w < 3 || h < 3) return
+            val src = IntArray(w * h)
+            bmp.getPixels(src, 0, w, 0, 0, w, h)
+            val dst = IntArray(w * h)
+            for (y in 0 until h) {
+                val row = y * w
+                for (x in 0 until w) {
+                    val i = row + x
+                    if (x == 0 || y == 0 || x == w - 1 || y == h - 1) {
+                        dst[i] = src[i]
+                        continue
+                    }
+                    val c = src[i]
+                    val l = src[i - 1]
+                    val r = src[i + 1]
+                    val u = src[i - w]
+                    val d = src[i + w]
+                    var rr = 5 * ((c shr 16) and 0xFF) - ((l shr 16) and 0xFF) - ((r shr 16) and 0xFF) - ((u shr 16) and 0xFF) - ((d shr 16) and 0xFF)
+                    var gg = 5 * ((c shr 8) and 0xFF) - ((l shr 8) and 0xFF) - ((r shr 8) and 0xFF) - ((u shr 8) and 0xFF) - ((d shr 8) and 0xFF)
+                    var bb = 5 * (c and 0xFF) - (l and 0xFF) - (r and 0xFF) - (u and 0xFF) - (d and 0xFF)
+                    if (rr < 0) rr = 0 else if (rr > 255) rr = 255
+                    if (gg < 0) gg = 0 else if (gg > 255) gg = 255
+                    if (bb < 0) bb = 0 else if (bb > 255) bb = 255
+                    dst[i] = (0xFF shl 24) or (rr shl 16) or (gg shl 8) or bb
+                }
+            }
+            bmp.setPixels(dst, 0, w, 0, 0, w, h)
+        } catch (e: Exception) {
+            Log.w(TAG, "ocr sharpen failed (kept upscale+contrast)", e)
+        }
     }
 
     /** Convert an RGBA_8888 Image to a Bitmap (handles row stride

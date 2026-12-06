@@ -1325,11 +1325,15 @@ class MainActivity : AppCompatActivity() {
                     topChromeRelayoutTries = 0
                     return@addOnLayoutChangeListener
                 }
-                val first = fileRow.getChildAt(0) ?: return@addOnLayoutChangeListener
+                // fileRow is declared as View — its children need
+                // the ViewGroup view of it.
+                val group = fileRow as? ViewGroup
+                    ?: return@addOnLayoutChangeListener
+                val first = group.getChildAt(0) ?: return@addOnLayoutChangeListener
                 val bw = first.width
                 val expected =
                     (rowW - fileRow.paddingLeft - fileRow.paddingRight) /
-                        fileRow.childCount.coerceAtLeast(1)
+                        group.childCount.coerceAtLeast(1)
                 if (bw > 0 && expected > 0 && bw * 2 < expected) {
                     // Collapsed: a button at less than half its
                     // equal share (in a correct layout every button

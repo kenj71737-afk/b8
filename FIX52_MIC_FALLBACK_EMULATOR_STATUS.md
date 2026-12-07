@@ -115,11 +115,69 @@ input source.
 
 ### Build
 
-- (fill after Actions run)
+- Commit `4ab03aff374dfb01ad32c6610f63ab7185249b7b`, tag `v1.2.31-fix52`,
+  run **47816977560** ("Android CI", push tag, 07/12 12:08 UTC).
+- Job "Build APK": **success**. Job "Create GitHub Release": **failure**
+  (same release-step failure as the DubLive v1.0.51–v1.0.53 runs —
+  the APK itself built fine; the artifact is used instead).
+- Artifact `alad-apks` (id 16059560762, 25.772.220 byte), downloaded
+  via `gh.py download-artifact` (direct API download returns 401).
+- APK verified with `aapt2 dump badging`: package `com.alad.app`,
+  **versionCode 36, versionName 1.2.31**, minSdk 29.
+  MD5 `f62ab9c3876c9db397ea1c6978e886e1`, 57.296.981 byte (Debug).
+  Saved as `ALDA-v10-FIX52.apk` in the goal files + `your_files` symlink.
+  Build attempt 1 of max 3 — no rebuild needed.
 
 ### Emulator test (MEmu 9.5.9.0, instance MEmu-Android12, Android 12)
 
-- (fill after test)
+Test run 19:23–19:44 07/12 (agent test, report in `~/workspace/alad-memu-test/`):
+
+- **VB-Cable: already installed, loopback VERIFIED.** Endpoints CABLE
+  Input / CABLE Output / CABLE In 16ch all OK, no reinstall needed.
+  After setting default playback → CABLE Input, Volume Mixer showed
+  MEmu-Android12 routed under CABLE Input, and the CABLE Output
+  meter jumped (2→4 green bars) with audio — the cable carries
+  signal. Default devices were recorded before the test and
+  **restored after**: playback back to Headphones (Default),
+  recording CABLE Output (unchanged); speakers verified playing
+  normally again.
+- **FIX52 install BLOCKED — signature mismatch.** `adb install -r`
+  exited silently; `pm install -r` reported
+  `INSTALL_FAILED_UPDATE_INCOMPATIBLE: Package com.alad.app
+  signatures do not match previously installed version`. The FIX52
+  debug APK is signed with a different debug keystore than FIX50 —
+  each GitHub runner generates a fresh debug keystore (same failure
+  as DubLive 1.0.37 on 05/12). The emulator still runs FIX50
+  (1.2.29). No overwrite install is possible without uninstalling,
+  and uninstalling wipes the app data including the Gemini key.
+- **Voice/subtitle/delay NOT measured** — FIX52 never ran, so there
+  is no logcat "Capture source:" / "MIC fallback started" /
+  "AcousticEchoCanceler" line yet. The FIX50 session left running on
+  the emulator stayed at "Waiting for speech input..." (0 subtitles)
+  the whole time, consistent with playback capture being dead on
+  the emulator.
+- **Key location (for the reinstall decision):** the Gemini key is
+  NOT in shared_prefs — it lives in Jetpack DataStore
+  `/data/data/com.alad.app/files/datastore/alad_settings.preferences_pb`
+  (273 byte). adbd on the emulator runs as root (uid=0), so a root
+  backup/restore of `/data/data/com.alad.app/` is possible; the
+  DubLive 05/12 precedent (shared_prefs restore) worked. Risk: if
+  the DataStore file is encrypted with an AndroidKeyStore key, the
+  key is deleted with the app on uninstall and restore cannot save
+  it — then the user re-enters the key (they have done it once).
+- **Next — user decides:** (1) try root backup → uninstall →
+  install FIX52 → restore + chown; (2) clean uninstall/reinstall
+  and the user re-enters the Gemini key; (3) rebuild FIX52 signed
+  with the same keystore as FIX50 (only possible if that keystore
+  still exists — the FIX50 debug keystore was generated on a
+  transient runner, so in practice this means pinning a debug
+  keystore in the repo/workflow, i.e. a FIX53 change).
+
+### VB-Cable loopback (update 07/12 19:44)
+
+User agreed 19:08 to install VB-Cable for the FIX52 test. It turned
+out to be already installed and working — no reinstall was needed,
+and the loopback was verified with the meter as above.
 
 ### Known limit (told to the user at delivery)
 

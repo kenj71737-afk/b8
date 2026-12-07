@@ -101,6 +101,17 @@ class AudioDubbingForegroundService : Service() {
 
     private var mediaProjection: MediaProjection? = null
     private var audioCaptureManager: AudioCaptureManager? = null
+    // FIX52: every capture manager reports which input the session is
+    // actually listening to (system capture or MIC fallback) on the
+    // status line, so a silent session says why instead of just
+    // showing "Waiting for speech input..." forever.
+    private fun newCaptureManager(): AudioCaptureManager {
+        return AudioCaptureManager().apply {
+            onSourceChanged = { source ->
+                DubbingSessionRepository.setConnectionStatus(source.statusText)
+            }
+        }
+    }
     private var audioPlayerManager: AudioPlayerManager? = null
     // FIX29: filtered-background player (notification stream since
     // FIX49; was the alarm stream), external-app mode only.
@@ -1041,7 +1052,7 @@ class AudioDubbingForegroundService : Service() {
                     // stereo feeds the background player. Browser mode: the
                     // background player is the only original audio, so keep
                     // feeding it even if the tap comes alive later.
-                    audioCaptureManager = AudioCaptureManager()
+                    audioCaptureManager = newCaptureManager()
                     audioCaptureManager?.startCaptureStereo(
                         projection, applicationInfo.uid,
                         onMonoAudioData = { pcmData ->
@@ -1057,8 +1068,12 @@ class AudioDubbingForegroundService : Service() {
                             backgroundAudioPlayer?.feedPcm(stereoData)
                         }
                     )
+                    // FIX52: this message overwrites the capture-source
+                    // status set by the onSourceChanged callback above,
+                    // so keep the MIC note here when the fallback is on.
+                    val micNote = if (audioCaptureManager?.activeSource?.isMic == true) " (đang nghe bằng mic)" else ""
                     DubbingSessionRepository.setConnectionStatus(
-                        "Trang web chặn âm thanh — tiếng gốc đang trễ theo hình qua kênh thông báo"
+                        "Trang web chặn âm thanh — tiếng gốc đang trễ theo hình qua kênh thông báo$micNote"
                     )
                 }
 
@@ -1102,7 +1117,7 @@ class AudioDubbingForegroundService : Service() {
                                     !delayedBackgroundActive.get()) {
                                     activateDelayedBackground(projectionForFallback!!)
                                 } else {
-                                    audioCaptureManager = AudioCaptureManager()
+                                    audioCaptureManager = newCaptureManager()
                                     audioCaptureManager?.startCapture(projectionForFallback!!, applicationInfo.uid) { pcmData ->
                                         if (BrowserAudioBridge.isActive) return@startCapture
                                         firstAudioSentAtMs.compareAndSet(0L, SystemClock.elapsedRealtime())
@@ -1117,7 +1132,7 @@ class AudioDubbingForegroundService : Service() {
                     }
                 )
 
-                audioCaptureManager = AudioCaptureManager()
+                audioCaptureManager = newCaptureManager()
                 val appUid = applicationInfo.uid
                 // FIX19: external-app mode always uses system capture (the
                 // video is in another app); otherwise keep the old rule.

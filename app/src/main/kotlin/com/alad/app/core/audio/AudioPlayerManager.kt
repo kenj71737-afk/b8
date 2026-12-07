@@ -7,6 +7,7 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -158,6 +159,14 @@ class AudioPlayerManager(private val context: Context) {
     // the player takes a chunk; reset whenever the queue is known empty so
     // a DROP_OLDEST discard can never leave a stale count behind.
     private val pendingAudioBytes = AtomicLong(0L)
+    // FIX53: half-duplex echo gate for the MIC fallback path (see
+    // isDubSounding). totalFramesWritten counts 16-bit mono frames
+    // actually handed to the AudioTrack; lastDubSoundEndMs is the
+    // wall-clock time the last of it will have sounded (plus the
+    // hangover). Both reset in start()/switchToAlarmStream()/stop()
+    // so a rebuilt track never inherits a stale position.
+    @Volatile private var totalFramesWritten = 0L
+    @Volatile private var lastDubSoundEndMs = 0L
     @Volatile private var initialVoiceDelayMs: Long = 0L
     @Volatile private var initialVoiceDelayApplied: Boolean = false
 
@@ -201,6 +210,10 @@ class AudioPlayerManager(private val context: Context) {
         private const val NORM_SILENCE_FLOOR = 32f // ~0.001 FS: hold the gain, don't chase noise
         private const val SOFT_LIMIT_KNEE = 31129f // 0.95 * 32767
         private const val LEVEL_DECAY = 0.9f // peak-hold decay per chunk (HUD meter)
+        // FIX53: half-duplex echo gate — how long the mic stays held
+        // after the last dub frame sounds, so the room tail dies
+        // before the mic re-opens.
+        private const val ECHO_GATE_HANGOVER_MS = 250L
     }
 
     @Volatile private var currentVolume: Float = 1.0f
@@ -322,6 +335,9 @@ class AudioPlayerManager(private val context: Context) {
      */
     fun start(useAlarmStream: Boolean = false) {
         alarmMode = useAlarmStream
+        // FIX53: fresh echo-gate state for the new track.
+        totalFramesWritten = 0L
+        lastDubSoundEndMs = 0L
         audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
         try {
@@ -525,7 +541,11 @@ class AudioPlayerManager(private val context: Context) {
                     // actually written (after normalization + limiter).
                     levelEma = if (outPeak > levelEma) outPeak else levelEma * LEVEL_DECAY
 
-                    audioTrack?.write(processedChunk, 0, processedChunk.size)
+                    // FIX53: count frames actually handed to the
+                    // track — the echo gate (isDubSounding) compares
+                    // this against the playback head position.
+                    val written = audioTrack?.write(processedChunk, 0, processedChunk.size) ?: 0
+                    if (written > 0) totalFramesWritten += written / 2
                 } catch (e: Exception) {
                     Log.e(TAG, "Error writing audio chunk", e)
                 }
@@ -603,6 +623,11 @@ class AudioPlayerManager(private val context: Context) {
             Log.w(TAG, "Error stopping audioTrack for alarm switch", e)
         }
         audioTrack = null
+        // FIX53: the rebuilt track starts its head position at 0 —
+        // the old frame count would keep the echo gate closed for
+        // the rest of the session.
+        totalFramesWritten = 0L
+        lastDubSoundEndMs = 0L
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_NOTIFICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
@@ -640,6 +665,48 @@ class AudioPlayerManager(private val context: Context) {
     fun getPendingAudioMs(): Long {
         val bytes = pendingAudioBytes.get().coerceAtLeast(0L)
         return bytes * 1000L / (SAMPLE_RATE * 2)
+    }
+
+    /**
+     * FIX53: is the dub voice currently sounding (or about to sound)
+     * on the speaker? Used by the service's half-duplex echo gate
+     * for the MIC fallback path: while the dub is sounding, the mic
+     * hears it and would feed it back to Gemini (FIX52 emulator
+     * test looped one Vietnamese sentence forever:
+     * inputTranscription == outputTranscription).
+     *
+     * The estimate is the audio still in the pipeline: bytes queued
+     * in the channel plus frames written to the track but not yet
+     * rendered (totalFramesWritten minus the playback head
+     * position), at the current playback speed. Once the pipeline
+     * drains, the gate stays closed for a 250 ms hangover so the
+     * room tail dies before the mic re-opens. Returns false when
+     * there is no track and nothing queued (session not started /
+     * dub muted — muted chunks are dropped, never written, so they
+     * never hold the gate).
+     */
+    fun isDubSounding(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        val queuedMs = pendingAudioBytes.get().coerceAtLeast(0L) * 1000L / (SAMPLE_RATE * 2)
+        val track = audioTrack
+        var remainingMs = 0L
+        if (track != null) {
+            val head = try {
+                track.playbackHeadPosition.toLong()
+            } catch (e: Exception) {
+                -1L
+            }
+            if (head >= 0) {
+                val speed = currentPlaybackSpeed.coerceIn(0.75f, 1.35f)
+                remainingMs = ((totalFramesWritten - head).coerceAtLeast(0L) * 1000L / (SAMPLE_RATE * speed)).toLong()
+            }
+        }
+        val pipelineMs = remainingMs + queuedMs
+        if (pipelineMs > 0) {
+            lastDubSoundEndMs = now + pipelineMs + ECHO_GATE_HANGOVER_MS
+            return true
+        }
+        return now < lastDubSoundEndMs
     }
 
     /** FIX16: drop translated-audio chunks queued for the pre-seek position,
@@ -688,6 +755,42 @@ class AudioPlayerManager(private val context: Context) {
         }
     }
 
+    /**
+     * FIX53: when the MIC fallback is the live input, the media
+     * stream must be audible — the mic hears the speakers, and
+     * alarm mode muted STREAM_MUSIC at session start (FIX52
+     * emulator test: STREAM_MUSIC stayed 0, the mic heard silence
+     * and Gemini closed the session every 2 minutes for
+     * inactivity). Restores the pre-session level (start() already
+     * floors it to 70% of max when the saved level was 0, so a
+     * silent phone still gets a usable level; if it is somehow
+     * still <= 0, use ~50% of max — the level measured clean on
+     * the emulator, ~8/15). No-op outside alarm mode (nothing was
+     * muted there). Called by the service as soon as the capture
+     * source flips to MIC; stop() still restores the same saved
+     * level at session end, so the user's volume is unchanged
+     * overall.
+     *
+     * Investigation note: the mute does NOT break the
+     * AudioPlaybackCapture path on a real phone — ALAD dubs fine
+     * there with the same alarm-mode mute, because playback
+     * capture taps the mix before the stream volume reaches the
+     * speaker. Only the MIC path (which hears the actual speaker
+     * output) needs the restore, so the fix is scoped to MIC
+     * fallback only.
+     */
+    fun restoreMusicVolumeForMicCapture() {
+        if (!alarmMode) return
+        try {
+            val target = if (initialMusicVolume > 0) initialMusicVolume
+                else (maxMusicVolume * 0.5f).toInt().coerceAtLeast(1)
+            audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+            Log.i(TAG, "FIX53: MIC fallback active — STREAM_MUSIC restored to $target/$maxMusicVolume (was muted for alarm mode)")
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not restore STREAM_MUSIC for MIC fallback", e)
+        }
+    }
+
     fun stop() {
         // Restore original system music volume
         if (initialMusicVolume >= 0) {
@@ -716,6 +819,10 @@ class AudioPlayerManager(private val context: Context) {
         // FIX51: a new session starts with no fixed voice until the
         // service sets it again (mirroring until then).
         fixedDubVoice = ""
+
+        // FIX53: gate state must not leak into the next session.
+        totalFramesWritten = 0L
+        lastDubSoundEndMs = 0L
 
         // FIX44: stop watching output-device changes.
         HeadphoneRouter.unregisterCallback(audioManager, deviceCallback)

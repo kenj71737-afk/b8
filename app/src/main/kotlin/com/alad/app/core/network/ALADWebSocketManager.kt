@@ -27,7 +27,11 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
     // never has to stop/start the dub by hand. Deliberate disconnect()
     // calls never reach this: disconnect() nulls the socket first, so the
     // stale socket's callbacks return early on the identity guard below.
-    var onDisconnected: (() -> Unit)? = null
+    // FIX53: carries the close code + reason so the service can tell
+    // an idle-session close (1008 "Session closed due to client
+    // inactivity") from a real drop — the idle close must NOT rotate
+    // the Gemini key, it just reconnects on the same key.
+    var onDisconnected: ((code: Int, reason: String) -> Unit)? = null
 
     companion object {
         private const val TAG = "ALADWebSocketManager"
@@ -203,7 +207,7 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
                 isSetupComplete = false
                 Log.d(TAG, "Closing: $code $reason")
                 onStatusChanged?.invoke("Disconnected: $reason")
-                onDisconnected?.invoke()
+                onDisconnected?.invoke(code, reason)
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
@@ -217,7 +221,7 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
                     onKeyError?.invoke(t.message ?: "HTTP 429")
                 } else {
                     onStatusChanged?.invoke("Error: ${t.message}")
-                    onDisconnected?.invoke()
+                    onDisconnected?.invoke(-1, t.message ?: "unknown")
                 }
             }
         })

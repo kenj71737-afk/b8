@@ -109,6 +109,14 @@ class AudioDubbingForegroundService : Service() {
         return AudioCaptureManager().apply {
             onSourceChanged = { source ->
                 DubbingSessionRepository.setConnectionStatus(source.statusText)
+                // FIX53: the MIC fallback hears the speakers — alarm
+                // mode muted STREAM_MUSIC at session start, which
+                // would leave the mic listening to silence. Restore
+                // it as soon as the fallback engages (no-op on the
+                // system path / outside alarm mode).
+                if (source.isMic) {
+                    audioPlayerManager?.restoreMusicVolumeForMicCapture()
+                }
             }
         }
     }
@@ -392,6 +400,33 @@ class AudioDubbingForegroundService : Service() {
                     reconnectNow()
                 }
 
+                // FIX53: half-duplex echo gate for the MIC fallback
+                // path. While the dub voice is sounding on the
+                // speaker, the MIC hears it and would feed it back
+                // to Gemini (FIX52 emulator test: the session looped
+                // one Vietnamese sentence forever). Mic chunks are
+                // dropped while the gate is closed (+250 ms hangover
+                // for the room tail, inside isDubSounding). Only on
+                // the MIC path: system capture never hears our own
+                // voice (its usages are excluded from the capture
+                // config) and the WebAudio tap is page audio, not
+                // the mic — gating either would drop real input.
+                // Logs only on transitions so the log stays readable.
+                val micEchoGateClosed = AtomicBoolean(false)
+                fun micInputHeld(): Boolean {
+                    val manager = audioCaptureManager ?: return false
+                    if (manager.activeSource?.isMic != true) return false
+                    val held = audioPlayerManager?.isDubSounding() == true
+                    if (held) {
+                        if (micEchoGateClosed.compareAndSet(false, true)) {
+                            Log.i(TAG, "FIX53 echo gate CLOSED: dub sounding, MIC input held")
+                        }
+                    } else if (micEchoGateClosed.compareAndSet(true, false)) {
+                        Log.i(TAG, "FIX53 echo gate OPEN: dub finished, MIC input flowing")
+                    }
+                    return held
+                }
+
                 // Sync repository values into the active session
                 DubbingSessionRepository.setDubbingVolume(volumeRatio)
                 DubbingSessionRepository.setDubbingMuted(isDubbingMuted)
@@ -524,7 +559,7 @@ class AudioDubbingForegroundService : Service() {
                 // NOTE: no `return@onDisconnected` here — a lambda assigned
                 // to a property has no implicit label (that broke the first
                 // FIX28 build), so this is plain if/else.
-                webSocketManager?.onDisconnected = {
+                webSocketManager?.onDisconnected = { code, reason ->
                     if (DubbingSessionRepository.isDubbingRunning.value) {
                         if (failedReconnects.get() >= MAX_AUTO_RECONNECTS) {
                             DubbingSessionRepository.setConnectionStatus(
@@ -535,7 +570,21 @@ class AudioDubbingForegroundService : Service() {
                             serviceScope.launch {
                                 delay(2000)
                                 if (DubbingSessionRepository.isDubbingRunning.value) {
-                                    rotateKeyAndReconnect("disconnect")
+                                    // FIX53: Gemini closes an idle
+                                    // session with 1008 "Session closed
+                                    // due to client inactivity" after
+                                    // ~2 min with no audio in. That is
+                                    // not a key/quota failure — rotating
+                                    // to the other key every 2 minutes
+                                    // just burns both keys. Reconnect
+                                    // on the SAME key instead.
+                                    if (code == 1008 && reason.contains("inactivity", ignoreCase = true)) {
+                                        Log.i(TAG, "FIX53: session closed for inactivity — reconnecting on the same key (no failover)")
+                                        DubbingSessionRepository.setConnectionStatus("Phiên đóng do không có tiếng vào — đang nối lại bằng key hiện tại")
+                                        reconnectNow()
+                                    } else {
+                                        rotateKeyAndReconnect("disconnect")
+                                    }
                                 }
                             }
                         }
@@ -1057,6 +1106,10 @@ class AudioDubbingForegroundService : Service() {
                         projection, applicationInfo.uid,
                         onMonoAudioData = { pcmData ->
                             if (BrowserAudioBridge.isActive) return@startCaptureStereo
+                            // FIX53: half-duplex echo gate (MIC path
+                            // only) — drop the chunk while the dub
+                            // voice is sounding on the speaker.
+                            if (micInputHeld()) return@startCaptureStereo
                             firstAudioSentAtMs.compareAndSet(0L, SystemClock.elapsedRealtime())
                             webSocketManager?.sendAudioData(pcmData)
                             val currentAmp = DubbingSessionRepository.audioAmplitude.value
@@ -1065,6 +1118,15 @@ class AudioDubbingForegroundService : Service() {
                             )
                         },
                         onStereoAudioData = { stereoData ->
+                            // FIX53: never feed the background player
+                            // from the MIC — the mic hears the
+                            // speakers, so the delayed background
+                            // would be re-captured and echoed back
+                            // into Gemini a delay later. The live
+                            // original is audible directly (FIX53
+                            // STREAM_MUSIC restore), so nothing is
+                            // lost by skipping the delayed copy.
+                            if (audioCaptureManager?.activeSource?.isMic == true) return@startCaptureStereo
                             backgroundAudioPlayer?.feedPcm(stereoData)
                         }
                     )
@@ -1120,6 +1182,10 @@ class AudioDubbingForegroundService : Service() {
                                     audioCaptureManager = newCaptureManager()
                                     audioCaptureManager?.startCapture(projectionForFallback!!, applicationInfo.uid) { pcmData ->
                                         if (BrowserAudioBridge.isActive) return@startCapture
+                                        // FIX53: half-duplex echo gate (MIC path
+                                        // only) — drop the chunk while the dub
+                                        // voice is sounding on the speaker.
+                                        if (micInputHeld()) return@startCapture
                                         firstAudioSentAtMs.compareAndSet(0L, SystemClock.elapsedRealtime())
                                         webSocketManager?.sendAudioData(pcmData)
                                         val amp = DubbingSessionRepository.audioAmplitude.value
@@ -1147,6 +1213,10 @@ class AudioDubbingForegroundService : Service() {
                             projection, appUid,
                             onMonoAudioData = { pcmData ->
                                 if (BrowserAudioBridge.isActive) return@startCaptureStereo
+                                // FIX53: half-duplex echo gate (MIC path
+                                // only) — drop the chunk while the dub
+                                // voice is sounding on the speaker.
+                                if (micInputHeld()) return@startCaptureStereo
                                 firstAudioSentAtMs.compareAndSet(0L, SystemClock.elapsedRealtime())
                                 webSocketManager?.sendAudioData(pcmData)
                                 val currentAmp = DubbingSessionRepository.audioAmplitude.value
@@ -1162,6 +1232,12 @@ class AudioDubbingForegroundService : Service() {
                                 // alive later. External mode keeps the old
                                 // guard.
                                 if (externalAppMode && BrowserAudioBridge.isActive) return@startCaptureStereo
+                                // FIX53: never feed the background player
+                                // from the MIC (see the other stereo
+                                // callback) — the delayed background
+                                // would be re-captured and echoed back
+                                // into Gemini a delay later.
+                                if (audioCaptureManager?.activeSource?.isMic == true) return@startCaptureStereo
                                 backgroundAudioPlayer?.feedPcm(stereoData)
                             }
                         )
@@ -1170,6 +1246,10 @@ class AudioDubbingForegroundService : Service() {
                             // Once a non-silent WebAudio block arrives, stop forwarding
                             // system-captured copies to prevent duplicate Gemini input.
                             if (BrowserAudioBridge.isActive) return@startCapture
+                            // FIX53: half-duplex echo gate (MIC path
+                            // only) — drop the chunk while the dub
+                            // voice is sounding on the speaker.
+                            if (micInputHeld()) return@startCapture
                             firstAudioSentAtMs.compareAndSet(0L, SystemClock.elapsedRealtime())
                             webSocketManager?.sendAudioData(pcmData)
                             val currentAmp = DubbingSessionRepository.audioAmplitude.value

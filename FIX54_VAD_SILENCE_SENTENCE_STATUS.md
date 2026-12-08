@@ -162,4 +162,145 @@ session**:
 
 ## Verification
 
-<!-- Filled in after build + emulator test. -->
+### Build
+- Commit `2bc3695a7b152740469507f69ebcee5f59c4c9b5`, tag `v1.2.33-fix54`,
+  GitHub Actions run **47958104760** ("Android CI"): job "Build APK" success,
+  job "Create GitHub Release" failure (same release-step failure as every
+  previous FIX run; APK unaffected). Build attempt 1/3.
+- APK (Debug) verified with `aapt2 dump badging`: package `com.alad.app`,
+  **versionCode 38, versionName 1.2.33**, minSdk 29.
+  **MD5 `698bd7cdeadad1042832f002f0389af4`, 57.304.853 byte.**
+  Files: `~/workspace/goals/alda-v10-tvb-style-dubbing-sync/files/ALDA-v10-FIX54.apk`
+  (+ symlink `~/workspace/your_files/ALDA-v10-FIX54.apk`).
+
+### Emulator install (root-backup route) — 08/12 08:29–08:33 VN
+- Emulator: MEmu 9.5.9.0, instance "MEmu-Android12" (Android 12, adb
+  `127.0.0.1:21513`). Fresh backup of `/data/data/com.alad.app/`:
+  `alad-backup-fix54-20261208.tar.gz` (9.739.884 byte, 529 files, includes
+  `files/datastore/alad_settings.preferences_pb` 273 byte — name/size only,
+  contents never read).
+- Uninstall FIX53 (1.2.32, UID 10085) → install FIX54 → restore + `chown -R
+  10086:10086` + `restorecon -R`: **OK**. dumpsys: versionName 1.2.33,
+  versionCode 38, UID 10086. Overlay permission re-granted via appops.
+- **Keys still present** (Settings UI: both Gemini key fields filled,
+  "Đang dùng: Key 1"). Session connected to Gemini Live on the first try.
+
+### Emulator test — 08/12 08:47–09:03 VN
+Setup: VB-Cable loopback (playback default → CABLE Input, recording
+default = CABLE Output), emulator media volume 8/15, CCTV 《新闻联播》
+20261206 (`v=N9Ifc6OPvTo`), ALAD **browser mode** (WebView held up this
+time; Chrome fallback not needed). Session started 08:47:19 (START NOW
+tapped at the true bounds centre (936,535) from `uiautomator dump` —
+visual estimates were ~90–140 px too far left and hit CANCEL twice).
+Session stopped cleanly 09:01 (both services stopped via adb;
+bubble + floating controller gone; media volume back to saved 8/15).
+
+- **Bug 1 (bubble accumulates) — FIXED, confirmed visually.** Log shows
+  `FIX54: new sentence — '...'` 6× in the analysed window. Screenshots:
+  `223-fix54-bubble-2.png` (video 3:46, one long sentence) →
+  `224-fix54-bubble-3.png` (video 4:52, bubble REPLACED by a new short
+  sentence) → `225-fix54-bubble-4.png` (video 7:07, again a new sentence)
+  → `226-fix54-bubble-5.png` (video 9:06, same sentence growing to its
+  final clause, then it resets at the next boundary). The bubble now shows
+  only the current sentence (growing until its final punctuation, then
+  replaced) — it no longer grows indefinitely across sentences.
+  Note: the bubble does NOT auto-appear in browser mode — the overlay
+  service only auto-starts for external-app mode (FIX19); it had to be
+  started manually (`am startservice ...OverlayWidgetService`). The
+  180-char cap still truncates very long sentences.
+
+- **Bug 2 (~0.5 s bursts) — CLEARLY IMPROVED, measured from the gate
+  log.** 20 gate CLOSED→OPEN segments in the analysed window:
+  **min 0.51 s, median 1.60 s, mean 1.63 s, max 2.63 s; 17/20 > 1 s,
+  5/20 > 2 s, only 3/20 ≈ 0.5 s.** FIX53 for comparison: 64 segments,
+  median 0.51 s, 62/64 ≈ 0.5 s. `FIX54: voice resumed after N silent
+  chunks dropped` fired 18× (N = 5–13 chunks), confirming the silence
+  filter now removes dead chunks from the playback path so the gate
+  measures real voice. Median speech segment ~3.1× longer than FIX53.
+  Caveat: the dub voice on the emulator goes through the voice-call
+  channel and is NOT audible/recordable on the PC, so smoothness is
+  inferred from gate + segment lengths, not heard by ear.
+
+- **Bug 3 (minutes-long backlog at start) — FIXED.** First
+  `inputTranscription` at **08:49:02** — **~103 s after START NOW
+  (08:47:19) and ~47 s after audio actually reached the mic** (video was
+  muted until ~08:48:15; the anchor's speech starts ~0:20 into the
+  video). FIX53 session 2 took ~40 min to the first transcription.
+  The VAD never lowered its threshold (stayed 600/32768 the whole
+  session — mic RMS at volume 8/15 already exceeds it), **0 "FIX54 mic
+  watch" warnings**, 0 inactivity disconnects. The remaining ~47 s is
+  Gemini Live's first-response warm-up + pipeline, not a deaf input.
+  Log: `FIX54: MIC fallback active — STREAM_MUSIC restored to 8/15
+  (saved 8, floor 7; was muted for alarm mode)` — the 50% floor works
+  (saved was already 8, so it stayed 8).
+
+- **Latency (steady state) — ~8–11 s, same range as FIX53.** Measured two
+  ways: (1) app's own auto-delay display: 14.8 s at video 2:01 →
+  **11.0 s ("10 giây 962 ms") at video 7:07**; (2) one direct
+  cross-check: app `inputTranscription` "我们要" at 08:56:58 for speech
+  spoken ~08:56:50 (~8 s). A 60 s CABLE recording
+  (`alad-fix54-60s.wav`, 08:56:52–08:57:52) was transcribed with Groq
+  Whisper (`alad-fix54-60s-zh.json`, 24 segments, all Chinese) to
+  establish the ground-truth speech timeline, but the app's logcat
+  buffer rotates too fast (TimeStats spam ~60 lines/s) to retain more
+  than 1–2 app transcription lines per window, so only the single
+  direct measurement above survived. FIX54 did not make latency worse.
+
+- **Echo — NO feedback loop.** Across all 3 log files (24 IN, 25 OUT):
+  inputTranscriptions are Chinese fragments; the only Vietnamese-looking
+  IN ("Quảng Đại Vĩ cao đoan hóa", 08:58:02) is a misrecognition of
+  Chinese speech, not the app hearing its own dub voice, and it appears
+  once (FIX52's loop repeated the same Vietnamese sentence endlessly).
+  No IN equals a recent OUT (same single line aside).
+
+- **Key rotation — NONE.** Single connect 08:47:22 → `setupComplete`
+  08:47:23; **0× `Closing: 1008`** in any retained log over ~13 min of
+  session (FIX53 had 23 inactivity closes in one session). Settings
+  still "Đang dùng: Key 1" at the end. FIX54's "don't fail over on
+  inactivity close" + healthy audio flow both hold.
+
+### Audio devices — RESTORED
+Playback default returned to **Headphones** (the "Ready" entry, jack
+plugged in — not the "Not plugged in" one); recording default unchanged
+**CABLE Output**. Verified in the Sound panel (Playback + Recording
+tabs) after the test. Emulator media volume left at 8/15.
+
+### Issues hit during this test
+- MCP server on the PC had died (task last run 07:47) — restarted via
+  `schtasks /run /tn "agentic-windows-mcp-server"`; tunnel watchdog
+  restarted itself.
+- `memuc start -i 1` via SSH runs the emulator in Session 0 (no window,
+  adb stuck `offline` ~10 min). Fixed by a one-time highest-privilege
+  interactive task (`MEmuStart12`, deleted after use) — and by MEmu's
+  own "repair runtime environment" prompt (admin rights) the first time
+  the console was opened. **From now on: start the emulator via that
+  task pattern or the GUI, never `memuc start` directly over SSH.**
+- MCP `App launch_executable` with `args` fails with a JSON parse error;
+  use `{"mode": "launch", "name": "..."}` instead (Control Panel
+  launched fine; Sound opened by clicking its Control Panel item).
+- `start /b` and `Start-Process` on a .bat do not launch ffmpeg over
+  SSH; a scheduled task (`AladRec60`, deleted after use) works.
+- Groq Whisper transcription via the connector helper needed a Chrome
+  User-Agent (Cloudflare 403 error 1010 without it); script kept at
+  `/tmp/groq-transcribe.py`.
+- MT5 untouched throughout (terminal64.exe PID 4632, balance $114.28
+  at 08:12–09:07). Machine not restarted.
+
+### Files
+- Backup: `~/workspace/alad-memu-test/alad-backup-fix54-20261208.tar.gz`
+  (MD5 `5aa7a18442b6ba6ccaf2735f7f3e2a85`).
+- Logcats: `fix54-logcat-1.txt`, `fix54-logcat-2.txt`,
+  `fix54-logcat-3.txt`, `fix54-logcat-final.txt`.
+- Recording + Whisper: `alad-fix54-60s.wav`,
+  `alad-fix54-60s-zh.json`.
+- Screenshots: `200-…` … `227-fix54-session-stopped.png`
+  (bubble evidence: 223, 224, 225, 226; final state: 227).
+- Record script: `rec60.bat` (on PC, deleted with the task).
+
+### Still open
+- Real-phone test of FIX54 (dub-voice smoothness by ear, AEC behaviour
+  on real hardware) — the emulator cannot prove the voice is smooth,
+  only that the segments are longer and the gate measures real voice.
+- The bubble still needs a manual overlay start in browser mode.
+- Very long sentences still hit the 180-char cap.
+

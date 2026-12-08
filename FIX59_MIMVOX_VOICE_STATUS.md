@@ -218,28 +218,110 @@ Changed:
 
 ## 6. Verification
 
-Static review done this round (code reading only):
-- Gemini-voice drop is at the single playback choke point,
-  after liveness accounting, before latency/burst/playback.
-- Echo gate: Mimvox PCM goes through `playAudioData`, so
-  `isDubSounding()` + 250 ms hangover cover it; paced feeding
-  keeps the player queue non-empty for the whole utterance.
-- Merge/drop policy, poll timeout, submit retries, and every
-  error branch reviewed against §3.
-- Cleartext boundary reviewed against §4.
+End-to-end emulator test done 2026-12-08 17:34–18:21 (VN),
+part C: FIX59 APK (1.2.38 / 43, MD5
+`f6b3142a27c40df54e83ee9a7c96fe74`) installed on
+MEmu-Android12 over FIX58 via the root backup/restore dance
+(fresh backup 11,251,407 bytes pulled to the test folder,
+restore + chown to the new UID + restorecon, RECORD_AUDIO and
+overlay re-granted). Both Gemini keys survived (Settings: two
+masked fields, "Đang dùng: Key 2"); key contents never read.
+Hub was already running (`1.4.0-mimvox-bridge`, health 200 on
+8080 HTTPS and 8081); Mimvox API started OFF. Screenshots
+327–408 and the full logcat stream are in the test folder
+(`~/workspace/alad-memu-test/`, log extract
+`fix59-log-extract.txt`).
 
-NOT yet verified (next round, end-to-end on the emulator with
-the real hub from part A):
-- Real hub round-trip: voices list, submit, poll, download,
-  decode of the actual Mimvox file format, playback audibility
-  (voice channel on the emulator — check by log + level meter
-  if it cannot be heard there).
-- Sentence accumulation against real outputTranscription
-  deltas; gender assignment timing vs. the speaker.
-- Queue behaviour under real synthesis times (merge sizes,
-  drop rate, status-line lag estimate vs. reality).
-- Mode switching mid-session (IN density unchanged, no voice
-  overlap), hub-down / API-off messages, echo gate on the MIC
-  path with Mimvox speaking.
-- Install over FIX58 keeping the entered Gemini keys
-  (backup/restore dance, debug signatures differ per build).
+- **API-off state:** with the Mimvox API off, the picker
+  showed "Hub nối được nhưng Mimvox chưa bật API nội bộ trên
+  máy tính (Settings của Mimvox)" — distinct from hub
+  unreachable, no hang/crash (the ~2 s hub reply is absorbed).
+- **Voice list + assignment:** after enabling the API in
+  Mimvox Settings, reload showed "Mimvox sẵn sàng — 8 giọng
+  trên máy tính" (4 designed + 4 pre-existing, all listed as
+  expected). Defaults were already Nữ 1=`nu-tre-sang`,
+  Nữ 2=`nu-trung-nien-am`, Nam=`nam-tram-am-v2`; only these
+  three were used. Assignments and Mimvox mode persisted
+  across picker close/reopen and a full app restart. Settings
+  card: hub `http://192.168.1.7:8081` (unchanged all test),
+  auto-fallback OFF.
+- **Session:** browser mode, CCTV 《新闻联播》20261206
+  (`v=N9Ifc6OPvTo`), VB-Cable loopback (playback CABLE Input,
+  recording CABLE Output), started muted → MIC fallback
+  (`Capture source: MIC`, VADthr=300, media 8/15), unmuted
+  17:54:37. Mimvox mode ran 17:54:37–18:16:16 (21m39s,
+  ≥15 min criterion met); probe at session start:
+  `status=READY voices=8`. Status line present on pill +
+  bubble footer throughout ("Giọng Mimvox: chờ N câu, trễ
+  ~X phút", observed ~1.9–6.4 min).
+- **Jobs played (6 jobs, 7 sentences):** #1 FEMALE_1
+  `nu-tre-sang` 40 chars, submit 17:54:43, synth 80 s, played
+  17:56:04, audio 2.72 s; #13+#14 merged MALE
+  `nam-tram-am-v2` 216 chars, synth 230 s, played 17:59:55,
+  12.78 s; #37 FEMALE_1 293 chars, synth 283 s, played
+  18:04:47, 18.5 s; #69 MALE 111 chars, synth 77 s, played
+  18:06:19, 6.5 s; #81 FEMALE_1 132 chars, synth 198 s,
+  played 18:09:39, 8.26 s; #101 FEMALE_1 205 chars, synth
+  238 s, played 18:13:42, 14.54 s. First sentence reached
+  playback ~87 s after it completed (video ~0:13 → voice at
+  video ~1:40). Downloaded MP3 verified real (job #1:
+  111,888 bytes, ffprobe duration 2.720 s, matches hub
+  `duration_s` and the app's PCM decode 130,560 bytes);
+  emulator dub voice rides the voice channel, so playback
+  was verified by log + file, not by ear.
+- **Queue policy under real synthesis:** 152 sentences queued
+  (avg 162 chars — long news sentences), 138 dropped by the
+  240 s lag cap, max waiting 4. Only one merge happened
+  (#13+#14, same slot, 215 chars ≤ 300, no gender-boundary
+  crossing); most batches were single long sentences, so the
+  queue is synthesis-bound: real synth 77–283 s/job vs. hub
+  estimates 72–274 s. The drop policy works as designed but
+  is aggressive with long sentences — only ~5% of sentences
+  were ever spoken; the rest were dropped oldest-first while
+  subtitles stayed real-time. Lag estimate on the status line
+  tracked the in-flight + waiting estimates sensibly.
+- **Gender assignment:** classifier final utterances during
+  the session: FEMALE_1 43, FEMALE_2 11, MALE 27, UNCERTAIN
+  120 (of 201). Queued sentences: FEMALE_1 81, FEMALE_2 20,
+  MALE 51 — a second female cluster DID form this time
+  (FEMALE_2 → `nu-trung-nien-am` submissions logged, though
+  those batches fell in the API-off window and never
+  synthesized). Played jobs: female anchor/narration →
+  `nu-tre-sang`, male → `nam-tram-am-v2`, no wrong-gender
+  job observed; UNCERTAIN keeps the previous slot, so some
+  sentences inherit the prior speaker's voice by design.
+- **No overlap / regression:** Gemini voice chunks dropped
+  at the choke point (5,000+ dropped by switch time, counter
+  in log); subtitle bubble real-time throughout.
+  inputTranscription fragments steady ~59/min during Mimvox
+  mode, longest gap 2.6 s; key rotation setupComplete at
+  18:00/18:06/18:12, 0 closes 1008, vadThr=300 throughout.
+  No echo loop observed (IN stayed Chinese narration; one
+  brief Thai-script IN fragment at ~18:02, no runaway).
+- **API off mid-session + switch to Gemini:** API turned off
+  in Mimvox Settings at 18:12 with job #101 synthesizing —
+  that job still completed and played (generation already
+  running). Subsequent submits failed `MIMVOX_API_OFF`,
+  retried 3× at ~12 s per batch, then moved on (queue never
+  wedged, no crash); pill + bubble showed "Mimvox chưa bật
+  API nội bộ trên máy tính — giọng Mimvox đang chờ, bấm
+  Giọng để chuyển về Gemini". Tapping "Chuyển về giọng
+  Gemini" at 18:16:16 switched immediately
+  (`voice mode MIMVOX -> GEMINI`), translation kept flowing,
+  and FIX58 gender switching worked again: reconnects to
+  Callirrhoe (FEMALE_2), Charon (MALE), Aoede (FEMALE_1)
+  within the next 4 minutes. Session stopped cleanly 18:20,
+  pill + bubble gone.
+- **Restore:** Mimvox API left OFF (Settings shows Off and
+  `GET /api/mimvox/voices` returns `MIMVOX_API_OFF`), PC
+  playback default back to Headphones "Ready", recording
+  CABLE Output (both verified), hub address in app still the
+  default, MT5 untouched (same PID throughout), no key dumps
+  created; the on-device backup copy was deleted after the
+  test, the pulled backup stays in the test folder.
+
+Still NOT verified: real-phone audibility/AEC/lip-sync of
+the Mimvox voice (emulator voice channel only), FEMALE_2
+synthesis actually playing (its batches hit the API-off
+window), and behaviour when the hub PC is fully off
+(unreachable vs. API-off was only checked at picker level).

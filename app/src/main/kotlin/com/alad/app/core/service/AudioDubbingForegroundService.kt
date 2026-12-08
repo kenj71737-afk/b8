@@ -27,6 +27,7 @@ import com.alad.app.core.audio.RotationPolicy
 import com.alad.app.core.audio.SentenceDurationTracker
 import com.alad.app.core.network.ALADWebSocketManager
 import com.alad.app.core.util.LagLog
+import com.alad.app.core.util.LagTracker
 import com.alad.app.core.util.UtteranceFilter
 import com.alad.app.data.repository.DubbingSessionRepository
 import com.alad.app.data.repository.UserPreferencesRepository
@@ -132,6 +133,7 @@ class AudioDubbingForegroundService : Service() {
     private fun newCaptureManager(): AudioCaptureManager {
         return AudioCaptureManager().apply {
             onSourceChanged = { source ->
+                currentCaptureSourceName = source.name
                 LagLog.event("CAPTURE_SOURCE", source.name)
                 DubbingSessionRepository.setConnectionStatus(source.statusText)
                 // FIX53: the MIC fallback hears the speakers — alarm
@@ -159,6 +161,9 @@ class AudioDubbingForegroundService : Service() {
     private var catchUpJob: Job? = null
     private var keyWatchdogJob: Job? = null
     private var levelWatchdogJob: Job? = null
+    // FIX62: 5 s capture heartbeat into the lag log.
+    private var heartbeatJob: Job? = null
+    @Volatile private var currentCaptureSourceName: String = "NONE"
     // FIX55: true when THIS session auto-started the overlay widget
     // (it was not already running), so stopDubbing removes it again.
     // A widget the user started manually from the main screen is not
@@ -542,6 +547,14 @@ class AudioDubbingForegroundService : Service() {
                     audioPlayerManager?.onRoutingWarning = { warning ->
                         DubbingSessionRepository.setRoutingWarningDub(warning)
                     }
+                    // FIX62: every played voice segment feeds the
+                    // lag tracker for per-segment lag measurement.
+                    audioPlayerManager?.onVoiceSegmentStart = { writeMs, audibleMs, pendingMs ->
+                        LagTracker.onVoiceSegmentStart(writeMs, audibleMs, pendingMs)
+                    }
+                    audioPlayerManager?.onVoiceSegmentEnd = { endMs, durMs ->
+                        LagTracker.onVoiceSegmentEnd(endMs, durMs)
+                    }
                     // FIX29: alarm mode mutes the other app (STREAM_MUSIC
                     // -> 0) and moves the dub onto the notification stream
                     // (FIX49; was the alarm stream).
@@ -708,6 +721,7 @@ class AudioDubbingForegroundService : Service() {
 
                 webSocketManager?.onTextMessageReceived = { textDelta ->
                     LagLog.countOut()
+                    LagTracker.onOut(SystemClock.elapsedRealtime())
                     LagLog.event("OUT", textDelta)
                     // FIX28: translated output proves the key is alive.
                     lastOutputAtMs.set(SystemClock.elapsedRealtime())
@@ -717,6 +731,7 @@ class AudioDubbingForegroundService : Service() {
 
                 webSocketManager?.onSourceTextReceived = { sourceChunk ->
                     LagLog.countIn()
+                    LagTracker.onIn(SystemClock.elapsedRealtime())
                     LagLog.event("IN", sourceChunk)
                     // FIX56: input transcription is the stall
                     // watchdog's liveness signal (see
@@ -861,8 +876,15 @@ class AudioDubbingForegroundService : Service() {
                     // phrases, so samples now arrive per phrase.
                     val isBurstStart = isVoiceChunk && burstDetector.onChunk(nowMs)
                     if (isBurstStart) {
-                        val uStart = webSocketManager?.lastUtteranceStartMs() ?: -1L
-                        val burstLatency = if (uStart > 0L) nowMs - uStart else -1L
+                        // FIX62: burst age is the bounded phrase-
+                        // segment estimate (LagTracker), NOT time
+                        // since the utterance opened — continuous
+                        // dialogue keeps one utterance open for
+                        // minutes and the old age accumulated to
+                        // 164 s on the user's phone. The auto-delay
+                        // sampler below keeps its own anchor and
+                        // 20 s guard; dubbing behaviour is unchanged.
+                        val burstLatency = LagTracker.burstOnsetAgeMs(nowMs)
                         LagLog.countBurst(burstLatency)
                         LagLog.event("VOICE_BURST", "utterance_start_age_ms=$burstLatency pending_ms=${audioPlayerManager?.getPendingAudioMs() ?: -1}")
                     }
@@ -925,6 +947,7 @@ class AudioDubbingForegroundService : Service() {
                 }
 
                 LagLog.init(applicationContext)
+                LagTracker.resetSession()
                 LagLog.sessionStart(
                     "mode=${if (externalAppMode) "external" else "browser"} " +
                     "voice=${dubVoice.ifEmpty { "mirror" }} persona=$voicePersona " +
@@ -1264,6 +1287,38 @@ class AudioDubbingForegroundService : Service() {
                     }
                 }
 
+                // FIX62: capture heartbeat into the lag log every
+                // 5 s. A translation gap in the log can then be
+                // attributed: quiet scene (peak_rms low, fed_s
+                // still growing), dead capture (peak_rms 0, fed_s
+                // frozen), deaf gate (peak_rms high, sent_real_s
+                // frozen) or model stall (speech flowing, in_ago
+                // growing). speech_voice_diff_s is cumulative real
+                // speech seconds sent minus voice seconds written:
+                // a steadily growing diff means the dub is falling
+                // behind; in browser mode it also includes the
+                // deliberate media delay.
+                heartbeatJob?.cancel()
+                heartbeatJob = serviceScope.launch {
+                    while (isActive) {
+                        delay(5000L)
+                        val manager = webSocketManager ?: continue
+                        val voiceSec = audioPlayerManager?.cumVoiceWrittenSec() ?: 0.0
+                        val diffSec = manager.sentRealSec() - voiceSec
+                        LagLog.event(
+                            "CAPTURE_HB",
+                            "source=$currentCaptureSourceName " +
+                                manager.captureHeartbeat() + " " +
+                                "voice_written_s=${"%.1f".format(voiceSec)} " +
+                                "speech_voice_diff_s=${"%.1f".format(diffSec)} " +
+                                "pending_ms=${audioPlayerManager?.getPendingAudioMs() ?: -1} " +
+                                "in_ago_ms=${LagTracker.inAgoMs()} " +
+                                "out_ago_ms=${LagTracker.outAgoMs()} " +
+                                "pending_phrases=${LagTracker.pendingPhrases()}"
+                        )
+                    }
+                }
+
                 // FIX41: switch on the delayed-background mode mid-session.
                 // The WebAudio tap can die AFTER session start (the CORS/
                 // DRM fallback fires ~2s after the video starts playing),
@@ -1506,6 +1561,8 @@ class AudioDubbingForegroundService : Service() {
         keyWatchdogJob = null
         levelWatchdogJob?.cancel()
         levelWatchdogJob = null
+        heartbeatJob?.cancel()
+        heartbeatJob = null
 
         mediaProjection?.stop()
         mediaProjection = null

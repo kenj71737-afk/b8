@@ -17,8 +17,13 @@ import java.util.Locale
  *   <elapsedRealtimeMs> <wallClock HH:mm:ss.SSS> <EVENT> <details>
  * Events: SESSION_START/END, CAPTURE_SOURCE, SETUP_COMPLETE, IN
  * (source transcription fragment), OUT (translated fragment),
- * VOICE_BURST (first voice chunk of a burst arrived),
- * VOICE_WRITE (first real chunk written to the track after a gap),
+ * ONSET (speech phrase segment started, FIX62), VOICE_BURST
+ * (first voice chunk of a burst arrived; age is the bounded
+ * phrase-segment estimate since FIX62, not utterance age),
+ * VOICE_SEG / VOICE_SEG_END (every played voice segment with
+ * precomputed onset/in/out lags, FIX62), VOICE_WRITE (first real
+ * chunk written to the track after a gap), CAPTURE_HB (5 s
+ * capture heartbeat: source, levels, fed/sent counters, FIX62),
  * AUTO_DELAY (latency sample), KEY_ROTATE, DISCONNECT (with code,
  * incl. 1008), RECONNECT, SUMMARY.
  * Text fragments are included (they are the subtitles the user
@@ -41,6 +46,10 @@ object LagLog {
     private var burstCount = 0
     private val burstLatencySamples = mutableListOf<Long>()
     private val autoDelaySamples = mutableListOf<Long>()
+    // FIX62: per-segment lag samples for the SUMMARY line.
+    private val onsetToVoiceSamples = mutableListOf<Long>()
+    private val outToVoiceSamples = mutableListOf<Long>()
+    private val inToOutSamples = mutableListOf<Long>()
 
     @Synchronized
     fun init(context: Context) {
@@ -78,6 +87,8 @@ object LagLog {
         sessionStartMs = SystemClock.elapsedRealtime()
         inCount = 0; outCount = 0; burstCount = 0
         burstLatencySamples.clear(); autoDelaySamples.clear()
+        onsetToVoiceSamples.clear(); outToVoiceSamples.clear()
+        inToOutSamples.clear()
         event("SESSION_START", details)
     }
 
@@ -94,7 +105,13 @@ object LagLog {
                 "burst_latency_ms median=${median(burstLatencySamples)} " +
                 "p90=${p90(burstLatencySamples)} n=${burstLatencySamples.size} " +
                 "auto_delay_sample_ms median=${median(autoDelaySamples)} " +
-                "p90=${p90(autoDelaySamples)} n=${autoDelaySamples.size}"
+                "p90=${p90(autoDelaySamples)} n=${autoDelaySamples.size} " +
+                "onset_to_voice_ms median=${median(onsetToVoiceSamples)} " +
+                "p90=${p90(onsetToVoiceSamples)} n=${onsetToVoiceSamples.size} " +
+                "out_to_voice_ms median=${median(outToVoiceSamples)} " +
+                "p90=${p90(outToVoiceSamples)} n=${outToVoiceSamples.size} " +
+                "in_out_ms median=${median(inToOutSamples)} " +
+                "p90=${p90(inToOutSamples)} n=${inToOutSamples.size}"
         )
         event("SESSION_END", "")
         sessionStartMs = 0L
@@ -109,6 +126,9 @@ object LagLog {
     @Synchronized fun countAutoDelay(sampleMs: Long) {
         if (sampleMs in 0..30000) autoDelaySamples.add(sampleMs)
     }
+    @Synchronized fun countOnsetToVoice(ms: Long) { onsetToVoiceSamples.add(ms) }
+    @Synchronized fun countOutToVoice(ms: Long) { outToVoiceSamples.add(ms) }
+    @Synchronized fun countInToOut(ms: Long) { inToOutSamples.add(ms) }
 
     private fun median(v: List<Long>): Long =
         if (v.isEmpty()) -1 else v.sorted()[v.size / 2]

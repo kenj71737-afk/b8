@@ -7,6 +7,7 @@ import com.alad.app.core.audio.PendingAudioQueue
 import com.alad.app.core.audio.QueuedAudioBlock
 import com.alad.app.core.audio.SpeechSendGate
 import com.alad.app.core.util.LagLog
+import com.alad.app.core.util.LagTracker
 import okhttp3.*
 import okio.ByteString
 import org.json.JSONArray
@@ -66,6 +67,15 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
     // FIX30: VAD send gate — music, sound effects and room noise never
     // reach Gemini, so the model cannot invent translations for them.
     private val sendGate = SpeechSendGate()
+
+    init {
+        // FIX62: phrase-segment onsets feed the lag tracker (see
+        // SpeechSendGate / LagTracker). The manager is recreated
+        // per dubbing session, so the wiring never outlives it.
+        sendGate.onSpeechSegment = { id, onsetMs, offsetMs, closed ->
+            LagTracker.onSpeechSegment(id, onsetMs, offsetMs, closed)
+        }
+    }
 
     /** FIX32: start of the most recent utterance the gate has seen, or -1. */
     fun lastUtteranceStartMs(): Long = sendGate.lastUtteranceStartMs()
@@ -409,6 +419,34 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
             // FIX57: periodic VAD threshold, so a test can prove it
             // survives reconnects instead of bouncing back to 600.
             "vadThr=${(sendGate.effectiveSpeechRms * 32768f).toInt()}"
+    }
+
+    /** FIX62: cumulative real speech seconds handed to the socket
+     * (heartbeat speech-vs-voice drift check). */
+    fun sentRealSec(): Double = sentRealBytes.get() / 32000.0
+
+    /** FIX62: capture heartbeat fields for the lag log, read every
+     * ~5 s by the service. Distinguishes a quiet scene (peak low,
+     * fed still growing) from dead capture (peak 0, fed frozen)
+     * and from a deaf gate (peak high, sent real frozen). */
+    fun captureHeartbeat(): String {
+        fun sec(bytes: Long) = "%.1f".format(bytes / 32000.0)
+        val lastSpeech = sendGate.lastSpeechAtMs()
+        val speechAgo = if (lastSpeech < 0L) -1L
+            else SystemClock.elapsedRealtime() - lastSpeech
+        return "fed_s=${sec(fedBytes.get())} " +
+            "sent_real_s=${sec(sentRealBytes.get())} " +
+            "sent_silence_s=${sec(sentSilenceBytes.get())} " +
+            "queue_blk=${pendingAudio.size()} " +
+            "dropped_oldest=${pendingAudio.droppedOldest} " +
+            "congested=${congestedEvents.get()} " +
+            "rms=${(sendGate.lastBlockRms * 32768f).toInt()} " +
+            "peak_rms=${(sendGate.consumePeakRms() * 32768f).toInt()} " +
+            "vad_thr=${(sendGate.effectiveSpeechRms * 32768f).toInt()} " +
+            "sending=${if (sendGate.isSending()) 1 else 0} " +
+            "segment_open=${if (sendGate.segmentOpen()) 1 else 0} " +
+            "speech_ago_ms=$speechAgo " +
+            "continuous=${if (sendGate.continuousStream) 1 else 0}"
     }
 
     /** True when every sample is zero (digital silence). */

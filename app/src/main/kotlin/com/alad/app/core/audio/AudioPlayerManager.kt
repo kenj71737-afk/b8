@@ -170,6 +170,20 @@ class AudioPlayerManager(private val context: Context) {
     @Volatile private var lastDubSoundEndMs = 0L
     // FIX61: last real voice chunk written (lag log VOICE_WRITE gaps).
     @Volatile private var lastVoiceWriteMs = 0L
+    // FIX62: voice-segment tracking for the lag log. A segment is a
+    // run of real voice chunks separated by >= 700 ms without a
+    // write (same boundary as VOICE_WRITE, but EVERY segment is
+    // reported, not only sparse gap markers). The service pairs
+    // segment starts with speech phrase onsets (LagTracker).
+    // cumVoiceFramesWritten never resets on track rebuilds
+    // (switchToAlarmStream zeroes totalFramesWritten), so the
+    // heartbeat's cumulative speech-vs-voice seconds stay honest.
+    @Volatile var onVoiceSegmentStart: ((writeMs: Long, audibleMs: Long, pendingMs: Long) -> Unit)? = null
+    @Volatile var onVoiceSegmentEnd: ((endMs: Long, durMs: Long) -> Unit)? = null
+    @Volatile private var cumVoiceFramesWritten = 0L
+    @Volatile private var voiceSegOpen = false
+    @Volatile private var voiceSegFrames = 0L
+    @Volatile private var voiceSegAudibleStartMs = 0L
     // FIX54: how many consecutive digital-silence chunks were dropped
     // from the model output (see launchPlaybackLoop). Only used for
     // the resume log; reset with the gate state in start()/stop().
@@ -350,6 +364,11 @@ class AudioPlayerManager(private val context: Context) {
         totalFramesWritten = 0L
         lastDubSoundEndMs = 0L
         silentChunksDropped = 0
+        // FIX62: fresh voice-segment state for the new session.
+        cumVoiceFramesWritten = 0L
+        voiceSegOpen = false
+        voiceSegFrames = 0L
+        lastVoiceWriteMs = 0L
         audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
         try {
@@ -593,6 +612,23 @@ class AudioPlayerManager(private val context: Context) {
                     // FIX53: count frames actually handed to the
                     // track — the echo gate (isDubSounding) compares
                     // this against the playback head position.
+                    // FIX62: audible-start estimate for a segment
+                    // beginning with this chunk: frames already in
+                    // the track ahead of it, at playback speed.
+                    val segGapMs = SystemClock.elapsedRealtime() - lastVoiceWriteMs
+                    val isSegStart = lastVoiceWriteMs == 0L || segGapMs >= 700L
+                    var audibleMs = 0L
+                    if (isSegStart) {
+                        val head = try {
+                            audioTrack?.playbackHeadPosition?.toLong() ?: -1L
+                        } catch (e: Exception) { -1L }
+                        val speed = currentPlaybackSpeed.coerceIn(0.75f, 1.35f)
+                        val aheadMs = if (head >= 0L)
+                            ((totalFramesWritten - head).coerceAtLeast(0L) * 1000L /
+                                (SAMPLE_RATE * speed)).toLong()
+                        else 0L
+                        audibleMs = SystemClock.elapsedRealtime() + aheadMs
+                    }
                     val written = audioTrack?.write(processedChunk, 0, processedChunk.size) ?: 0
                     if (written > 0) {
                         // FIX61: first real chunk written after a
@@ -600,11 +636,28 @@ class AudioPlayerManager(private val context: Context) {
                         // the track (audible start follows within the
                         // track buffer). Logged for lag analysis.
                         val writeNow = SystemClock.elapsedRealtime()
-                        if (writeNow - lastVoiceWriteMs >= 700L) {
+                        if (isSegStart) {
                             LagLog.event("VOICE_WRITE", "gap_ms=${if (lastVoiceWriteMs == 0L) -1 else writeNow - lastVoiceWriteMs} pending_ms=${getPendingAudioMs()}")
+                            // FIX62: close the previous segment, then
+                            // report this one (every segment, so
+                            // per-segment lag can be computed).
+                            if (voiceSegOpen) {
+                                val speed = currentPlaybackSpeed.coerceIn(0.75f, 1.35f)
+                                val durMs = (voiceSegFrames * 1000L /
+                                    (SAMPLE_RATE * speed)).toLong()
+                                onVoiceSegmentEnd?.invoke(
+                                    voiceSegAudibleStartMs + durMs, durMs)
+                            }
+                            voiceSegOpen = true
+                            voiceSegFrames = 0L
+                            voiceSegAudibleStartMs = audibleMs
+                            onVoiceSegmentStart?.invoke(
+                                writeNow, audibleMs, getPendingAudioMs())
                         }
                         lastVoiceWriteMs = writeNow
                         totalFramesWritten += written / 2
+                        cumVoiceFramesWritten += written / 2
+                        voiceSegFrames += written / 2
                     }
                 } catch (e: Exception) {
                     Log.e(TAG, "Error writing audio chunk", e)
@@ -727,6 +780,10 @@ class AudioPlayerManager(private val context: Context) {
         val bytes = pendingAudioBytes.get().coerceAtLeast(0L)
         return bytes * 1000L / (SAMPLE_RATE * 2)
     }
+
+    /** FIX62: cumulative real voice seconds written this session
+     * (heartbeat speech-vs-voice drift check). */
+    fun cumVoiceWrittenSec(): Double = cumVoiceFramesWritten / SAMPLE_RATE.toDouble()
 
     /**
      * FIX53: is the dub voice currently sounding (or about to sound)
@@ -889,6 +946,15 @@ class AudioPlayerManager(private val context: Context) {
         // FIX51: a new session starts with no fixed voice until the
         // service sets it again (mirroring until then).
         fixedDubVoice = ""
+
+        // FIX62: close the open voice segment for the lag log.
+        if (voiceSegOpen) {
+            val speed = currentPlaybackSpeed.coerceIn(0.75f, 1.35f)
+            val durMs = (voiceSegFrames * 1000L / (SAMPLE_RATE * speed)).toLong()
+            onVoiceSegmentEnd?.invoke(voiceSegAudibleStartMs + durMs, durMs)
+            voiceSegOpen = false
+            voiceSegFrames = 0L
+        }
 
         // FIX53: gate state must not leak into the next session.
         totalFramesWritten = 0L

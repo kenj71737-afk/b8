@@ -67,6 +67,19 @@ package com.alad.app.core.audio
  * sent to Gemini (clipping / noise-floor amplification) and needs
  * its own test, while the threshold change addresses the measured
  * root cause directly.
+ *
+ * FIX62: phrase-segment onsets for lag measurement. The FIX61 lag
+ * log measured voice-burst age from lastUtteranceStartMs, but an
+ * utterance only closes after 450 ms of silence — in continuous
+ * dialogue (pauses under 450 ms) one utterance stays open for
+ * minutes, so the logged age accumulated to 164 s on the user's
+ * phone (external-app mode) and said nothing about true voice lag.
+ * The gate now also tracks phrase segments: a segment starts at a
+ * speech onset after a micro-pause (>= 300 ms below threshold) and
+ * is force-split every 6 s of continuous speech, so onsets keep
+ * resetting in every mode (browser / external / MIC — all capture
+ * paths feed this gate). Segment events go to onSpeechSegment;
+ * they never affect what is sent.
  */
 class SpeechSendGate(
     private val sampleRateHz: Int = 16000,
@@ -96,6 +109,22 @@ class SpeechSendGate(
     // closes, so the watchdog can tell a quiet scene from a dead key, and
     // can wait for a quiet moment before rotating keys).
     @Volatile private var lastSpeechAtMs: Long = -1L
+    // FIX62: phrase segment for lag measurement (see class doc).
+    // segOnsetMs = start of the current phrase segment, -1 when no
+    // segment is open; segLastSpeechMs = its most recent speech
+    // frame. onSpeechSegment fires on onset (closed=false) and on
+    // close (closed=true, offset = last speech frame). Called from
+    // feed() under the gate lock — the listener must be cheap and
+    // must not call back into the gate.
+    private var segOnsetMs: Long = -1L
+    private var segLastSpeechMs: Long = -1L
+    private var segSeq: Long = 0L
+    @Volatile var onSpeechSegment: ((id: Long, onsetMs: Long, offsetMs: Long, closed: Boolean) -> Unit)? = null
+    // FIX62: peak block RMS since the last consumePeakRms() — the
+    // capture heartbeat reads it every ~5 s so a quiet scene (low
+    // peak, blocks still fed) is distinguishable from dead capture
+    // (peak 0 / fed counters frozen).
+    private var peakRmsSinceRead: Float = 0f
     private val preRoll = ArrayDeque<ByteArray>()
     private var preRollBytes: Int = 0
     private var sending: Boolean = false
@@ -180,6 +209,13 @@ class SpeechSendGate(
         // relaxation clock. Brief peak-triggered sends (a loud peak
         // opens an utterance, ~450 ms tail, closes) stay below it.
         private const val SUSTAINED_SEND_MS = 1000L
+        // FIX62: phrase-segment bounds for lag measurement. A
+        // micro-pause of 300 ms ends a phrase (shorter than the
+        // 450 ms utterance close, so dialogue phrases reset even
+        // while the utterance stays open); 6 s of unbroken speech
+        // force-splits so onsets can never age into minutes.
+        private const val SEGMENT_GAP_MS = 300L
+        private const val SEGMENT_MAX_MS = 6000L
     }
 
     /** Duration of [bytes] of 16-bit mono PCM at [sampleRateHz]. */
@@ -216,6 +252,44 @@ class SpeechSendGate(
         return out
     }
 
+    /** FIX62: advance phrase-segment tracking with one block.
+     * [speech] is the segment-level speech decision (above
+     * threshold and not spectral-rejected). Never affects sending. */
+    private fun updateSegment(speech: Boolean, nowMs: Long) {
+        if (speech) {
+            if (segOnsetMs < 0) {
+                segOnsetMs = nowMs
+                segSeq++
+                onSpeechSegment?.invoke(segSeq, nowMs, -1L, false)
+            } else if (nowMs - segOnsetMs >= SEGMENT_MAX_MS) {
+                // Force-split continuous speech: close at the last
+                // speech frame, open the next phrase right here.
+                onSpeechSegment?.invoke(segSeq, segOnsetMs, segLastSpeechMs, true)
+                segOnsetMs = nowMs
+                segSeq++
+                onSpeechSegment?.invoke(segSeq, nowMs, -1L, false)
+            }
+            segLastSpeechMs = nowMs
+        } else if (segOnsetMs >= 0 && segLastSpeechMs >= 0 &&
+            nowMs - segLastSpeechMs >= SEGMENT_GAP_MS
+        ) {
+            onSpeechSegment?.invoke(segSeq, segOnsetMs, segLastSpeechMs, true)
+            segOnsetMs = -1L
+            segLastSpeechMs = -1L
+        }
+    }
+
+    /** FIX62: peak block RMS since the last call (heartbeat). */
+    @Synchronized
+    fun consumePeakRms(): Float {
+        val peak = peakRmsSinceRead
+        peakRmsSinceRead = 0f
+        return peak
+    }
+
+    /** FIX62: whether a phrase segment is currently open. */
+    @Synchronized fun segmentOpen(): Boolean = segOnsetMs >= 0
+
     /**
      * Feed one PCM block (16-bit mono at [sampleRateHz]). Returns the
      * blocks to send to Gemini now (pre-roll flushed + this block), or
@@ -228,6 +302,7 @@ class SpeechSendGate(
     fun feed(pcm: ByteArray, nowMs: Long): List<ByteArray> {
         val rms = rmsOf(pcm)
         lastBlockRms = rms
+        if (rms > peakRmsSinceRead) peakRmsSinceRead = rms
         if (firstBlockAtMs < 0) firstBlockAtMs = nowMs
         // FIX54: adaptive threshold — the FIX53 test stayed deaf for
         // ~50 min because the mic input sat just below the fixed
@@ -267,10 +342,17 @@ class SpeechSendGate(
         // FIX56: in continuous mode the rejected block becomes a
         // silence block of the same size — the model hears a pause
         // where the music was, and the stream keeps real-time pace.
+        // FIX62: segment speech decision mirrors the send decision
+        // (loud but spectral-rejected music opens no phrase), and
+        // the segment clock advances on every block — including
+        // rejected ones — so an open phrase still closes on time.
+        var spectralRejected = false
         if (rms >= effectiveSpeechRms && spectralGateEnabled && !sending) {
-            if (!spectralGate.isSpeechLike(firstFrameSamples(pcm))) {
-                return if (continuousStream) silenceBlocks(pcm.size, pcm.size) else emptyList()
-            }
+            spectralRejected = !spectralGate.isSpeechLike(firstFrameSamples(pcm))
+        }
+        updateSegment(rms >= effectiveSpeechRms && !spectralRejected, nowMs)
+        if (spectralRejected) {
+            return if (continuousStream) silenceBlocks(pcm.size, pcm.size) else emptyList()
         }
         if (rms >= effectiveSpeechRms) {
             if (utteranceStartMs < 0) {
@@ -356,6 +438,14 @@ class SpeechSendGate(
 
     @Synchronized
     fun reset() {
+        // FIX62: close any open phrase segment; segSeq keeps
+        // counting across reconnects so ids stay unique per session.
+        if (segOnsetMs >= 0) {
+            onSpeechSegment?.invoke(segSeq, segOnsetMs, segLastSpeechMs, true)
+            segOnsetMs = -1L
+            segLastSpeechMs = -1L
+        }
+        peakRmsSinceRead = 0f
         utteranceStartMs = -1L
         lastSpeechMs = -1L
         lastUtteranceStartMs = -1L

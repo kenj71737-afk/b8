@@ -38,6 +38,35 @@ package com.alad.app.core.audio
  * pre-roll hold, so the model's audio clock matches wall clock.
  * The system-capture path (real phone) keeps the old drop
  * behaviour: no echo gate there, no mid-word holes, and it works.
+ *
+ * FIX57: the adaptive threshold must survive reconnects, and its
+ * relaxation clock must measure starvation, not silence. The FIX56
+ * long-session test proved the continuous stream byte-exact yet
+ * recognition still stalled after ~5 minutes: the FIX54 threshold
+ * had relaxed 600 -> 300 during the muted intro (mic level on this
+ * path sits near 600: 1.5 s of blocks >=600 vs 23.7 s >=300 in a
+ * 90 s recording), then the 5-minute key rotation called reset(),
+ * restoring 600 — and relaxation could never re-fire while quiet
+ * speech was present, because it required 60 s with no speech
+ * frame and stray loud peaks kept resetting that clock. Real audio
+ * sent froze (+13.1 s in 9 minutes); every watchdog reconnect reset
+ * the threshold again, so the recovery mechanism perpetuated the
+ * deafness it detected. Fixes: (1) reset() keeps the adapted
+ * threshold and its clocks, like continuousStream — the gate lives
+ * for one dubbing session (the manager is recreated per session),
+ * so the threshold survives rotations/reconnects but starts fresh
+ * next session; (2) relaxation is based on time since real audio
+ * was last sent in a sustained episode (>=1 s), so quiet speech
+ * that cannot pass the gate no longer blocks relaxation, and brief
+ * peak-triggered trickle sends do not reset the clock; (3) the MIC
+ * path starts at the relaxed-mid level (300) instead of earning it
+ * after 60 s of deafness — the spectral gate and the 150 ms span
+ * rule still filter music/transients, and 300 is inside the range
+ * FIX54 sessions already ran at after relaxing. Gain normalization
+ * was considered and rejected for this fix: it rewrites the audio
+ * sent to Gemini (clipping / noise-floor amplification) and needs
+ * its own test, while the threshold change addresses the measured
+ * root cause directly.
  */
 class SpeechSendGate(
     private val sampleRateHz: Int = 16000,
@@ -73,13 +102,27 @@ class SpeechSendGate(
 
     // FIX54: last block's RMS (diagnostics) + the effective speech
     // threshold. Starts at speechRms and relaxes down while the mic
-    // is live but no speech is detected (see feed()); kept for the
-    // session, reset in reset().
+    // is live but no speech is detected (see feed()).
+    // FIX57: kept across reset() (reconnects / key rotations) like
+    // continuousStream — the adapted threshold is a property of the
+    // input level, not of the Gemini session, and resetting it on
+    // every reconnect was the FIX56 stall root cause. The gate is
+    // recreated with the manager each dubbing session, so a fresh
+    // session still starts from the default.
     @Volatile var lastBlockRms: Float = 0f
         private set
     @Volatile var effectiveSpeechRms: Float = speechRms
         private set
     private var firstBlockAtMs: Long = -1L
+    // FIX57: starvation clock for threshold relaxation — the last
+    // time real (non-silence) audio was sent in a sustained episode
+    // (see feed()). Kept across reset() for the same reason as the
+    // threshold itself.
+    private var lastRealAudioSentAtMs: Long = -1L
+    // FIX57: real-audio duration accumulated in the current sending
+    // episode; brief peak-triggered trickle sends stay below the
+    // sustained bar and do not reset the starvation clock.
+    private var episodeRealMs: Long = 0L
 
     // FIX56: continuous-stream mode (see the class doc). Set by the
     // service when the capture source is the MIC fallback; cleared
@@ -91,6 +134,19 @@ class SpeechSendGate(
 
     fun setContinuousStream(enabled: Boolean) {
         continuousStream = enabled
+        // FIX57: the MIC path starts at the relaxed-mid threshold.
+        // Measured mic level on this path sits near the 600 default
+        // (1.5 s of blocks >=600 vs 23.7 s >=300 in 90 s), so at 600
+        // the gate is deaf until relaxation earns 300 after 60 s —
+        // and cold-start speech at that level may never earn it.
+        // 300 is inside the range FIX54 sessions already ran at
+        // after relaxing; the spectral gate + 150 ms span rule still
+        // filter music/transients. Only ever lowers: switching back
+        // to system capture does not raise an adapted threshold
+        // (that could re-deafen a quiet input).
+        if (enabled && effectiveSpeechRms > MIC_DEFAULT_RMS) {
+            effectiveSpeechRms = MIC_DEFAULT_RMS
+        }
     }
 
     /** Silence blocks totalling [totalBytes], chunked like the input
@@ -110,12 +166,25 @@ class SpeechSendGate(
 
     companion object {
         // FIX54: VAD relaxation steps (raw sample units / 32768):
-        // 600 (default) -> 300 after 60 s with no speech -> 200
-        // after 120 s. Floor 200 keeps quiet room noise out while
-        // still admitting a quiet speaker.
+        // 600 (default) -> 300 after 60 s starved -> 200 after
+        // 120 s. Floor 200 keeps quiet room noise out while still
+        // admitting a quiet speaker.
         private const val RELAXED_MID_RMS = 300f / 32768f
         private const val RELAXED_MIN_RMS = 200f / 32768f
+        // FIX57: MIC-path starting threshold (see
+        // setContinuousStream). Same level as the first relaxation
+        // step, applied immediately instead of after 60 s deaf.
+        private const val MIC_DEFAULT_RMS = RELAXED_MID_RMS
+        // FIX57: a sending episode must carry at least this much
+        // real audio to count as "audio is flowing" for the
+        // relaxation clock. Brief peak-triggered sends (a loud peak
+        // opens an utterance, ~450 ms tail, closes) stay below it.
+        private const val SUSTAINED_SEND_MS = 1000L
     }
+
+    /** Duration of [bytes] of 16-bit mono PCM at [sampleRateHz]. */
+    private fun durationMs(bytes: Int): Long =
+        bytes * 1000L / (sampleRateHz * 2L)
 
     // FIX44: spectral music filter (ported from DubLive v1.0.8). When
     // enabled, a loud block may only open / advance an utterance while
@@ -167,16 +236,25 @@ class SpeechSendGate(
         // seen for 60 s while blocks keep arriving, the threshold
         // steps down 600 -> 300 -> 200 (floor) so a quiet input can
         // still open the gate. The 150 ms span rule + the spectral
-        // gate still filter transients and music; the relaxed
-        // threshold is kept for the session (reset in reset()).
-        if (!sending) {
-            val quietSince = if (lastSpeechAtMs >= 0) lastSpeechAtMs else firstBlockAtMs
-            val quietMs = nowMs - quietSince
-            if (quietMs >= 120_000L && effectiveSpeechRms > RELAXED_MIN_RMS) {
-                effectiveSpeechRms = RELAXED_MIN_RMS
-            } else if (quietMs >= 60_000L && effectiveSpeechRms > RELAXED_MID_RMS) {
-                effectiveSpeechRms = RELAXED_MID_RMS
-            }
+        // gate still filter transients and music.
+        // FIX57: the clock now measures starvation — time since real
+        // audio was last sent in a sustained episode — not time
+        // since the last speech frame. The old basis could never
+        // relax while quiet speech was present: stray peaks above
+        // the threshold kept updating lastSpeechAtMs even though
+        // almost no audio passed the gate (FIX56: +13.1 s real audio
+        // in 9 minutes, threshold stuck at 600 after rotation).
+        // Brief trickle sends do not reset this clock (see
+        // SUSTAINED_SEND_MS); sustained dialogue does, so a healthy
+        // session never relaxes spuriously. Checked on every block:
+        // while a sustained episode is flowing the basis is ~now,
+        // so no separate !sending guard is needed.
+        val starvedSince = maxOf(lastRealAudioSentAtMs, firstBlockAtMs)
+        val starvedMs = nowMs - starvedSince
+        if (starvedMs >= 120_000L && effectiveSpeechRms > RELAXED_MIN_RMS) {
+            effectiveSpeechRms = RELAXED_MIN_RMS
+        } else if (starvedMs >= 60_000L && effectiveSpeechRms > RELAXED_MID_RMS) {
+            effectiveSpeechRms = RELAXED_MID_RMS
         }
         // FIX44: spectral gate — a loud block that does not look like
         // speech (music / noise) is dropped while the utterance has not
@@ -226,6 +304,9 @@ class SpeechSendGate(
             preRoll.clear()
             preRollBytes = 0
             sending = false
+            // FIX57: sending episode over; the next utterance starts
+            // a fresh episode for the starvation clock.
+            episodeRealMs = 0L
             return if (continuousStream) {
                 silenceBlocks(droppedBytes + pcm.size, pcm.size)
             } else {
@@ -240,6 +321,17 @@ class SpeechSendGate(
             preRollBytes = 0
             sending = true
             out.add(pcm)
+            // FIX57: real audio is flowing. Once this episode has
+            // carried a sustained amount, stamp the starvation clock
+            // (and keep stamping while it flows). Brief
+            // peak-triggered trickle episodes never reach the bar,
+            // so they cannot block threshold relaxation.
+            var sentBytes = 0
+            for (block in out) sentBytes += block.size
+            episodeRealMs += durationMs(sentBytes)
+            if (episodeRealMs >= SUSTAINED_SEND_MS) {
+                lastRealAudioSentAtMs = nowMs
+            }
             return out
         }
         preRoll.addLast(pcm)
@@ -272,10 +364,18 @@ class SpeechSendGate(
         preRoll.clear()
         preRollBytes = 0
         sending = false
-        // FIX54: fresh VAD state for the new session.
+        episodeRealMs = 0L
         lastBlockRms = 0f
-        effectiveSpeechRms = speechRms
-        firstBlockAtMs = -1L
+        // FIX57: effectiveSpeechRms, firstBlockAtMs and
+        // lastRealAudioSentAtMs are deliberately NOT reset. reset()
+        // runs on every (re)connect — key rotation, stall watchdog,
+        // output-stall switch — while the input level that the
+        // threshold adapted to survives reconnects. Restoring 600
+        // here was the FIX56 stall root cause: after rotation the
+        // gate went deaf and could never re-relax while quiet
+        // speech was present. The gate itself is recreated with the
+        // manager each dubbing session, so a fresh user session
+        // still starts from the default threshold.
         // FIX56: continuousStream is NOT reset here — it follows the
         // capture source, which survives reconnects (see the field).
     }

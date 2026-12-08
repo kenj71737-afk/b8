@@ -374,7 +374,11 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
     fun setContinuousStream(enabled: Boolean) {
         if (sendGate.continuousStream != enabled) {
             sendGate.setContinuousStream(enabled)
-            Log.i(TAG, "FIX56: continuous stream ${if (enabled) "ON (MIC fallback: gate-held time sent as silence)" else "OFF (system capture: gate drops as before)"}")
+            // FIX57: enabling the MIC path also drops the VAD
+            // threshold to the MIC default (300) if it was higher —
+            // log the resulting threshold so a test can follow it
+            // across reconnects (it must NOT bounce back to 600).
+            Log.i(TAG, "FIX56: continuous stream ${if (enabled) "ON (MIC fallback: gate-held time sent as silence)" else "OFF (system capture: gate drops as before)"} VADthr=${(sendGate.effectiveSpeechRms * 32768f).toInt()}/32768")
         }
     }
 
@@ -399,7 +403,10 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
             "(real=${sec(sentRealBytes.get())}s silence=${sec(sentSilenceBytes.get())}s) " +
             "queue=${pendingAudio.size()}blk droppedOldest=${pendingAudio.droppedOldest} " +
             "congested=${congestedEvents.get()} socketQ=${socketQueueKb}KB " +
-            "continuous=${sendGate.continuousStream}"
+            "continuous=${sendGate.continuousStream} " +
+            // FIX57: periodic VAD threshold, so a test can prove it
+            // survives reconnects instead of bouncing back to 600.
+            "vadThr=${(sendGate.effectiveSpeechRms * 32768f).toInt()}"
     }
 
     /** True when every sample is zero (digital silence). */
@@ -435,11 +442,13 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
         // comes back as silence blocks instead of vanishing, so the
         // stream keeps real-time pace (see SpeechSendGate).
         val toSend = sendGate.feed(pcmData, SystemClock.elapsedRealtime())
-        // FIX54: log VAD threshold relaxations (see SpeechSendGate).
+        // FIX54/FIX57: log every VAD threshold change (MIC default,
+        // starvation relaxation). It must never bounce back up on
+        // reconnect — that was the FIX56 stall root cause.
         val thr = sendGate.effectiveSpeechRms
         if (thr != lastLoggedVadThreshold) {
             lastLoggedVadThreshold = thr
-            Log.d(TAG, "FIX54: VAD threshold now ${(thr * 32768f).toInt()}/32768 (mic too quiet for the fixed threshold)")
+            Log.i(TAG, "FIX57: VAD threshold now ${(thr * 32768f).toInt()}/32768")
         }
         for (block in toSend) {
             pendingAudio.add(

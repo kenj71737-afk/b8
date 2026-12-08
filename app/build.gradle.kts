@@ -11,8 +11,8 @@ android {
         applicationId = "com.alad.app"
         minSdk = 29
         targetSdk = 34
-        versionCode = 41
-        versionName = "1.2.36"
+        versionCode = 46
+        versionName = "1.2.41"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -21,6 +21,26 @@ android {
     }
 
     signingConfigs {
+        // FIX61: pinned debug keystore so every CI build shares one
+        // signature and installs over the previous build, keeping
+        // settings + keys. Keystore committed at repo root as
+        // alad-debug.jks (debug key for a personally sideloaded app,
+        // standard debug credentials — NOT a release signing key;
+        // repo is public, user informed 08/12). If the file is
+        // absent, Gradle's default debug signing applies.
+        getByName("debug") {
+            val pinnedDebugKeystore = rootProject.file("alad-debug.jks")
+            if (pinnedDebugKeystore.exists()) {
+                storeFile = pinnedDebugKeystore
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+                enableV4Signing = true
+            }
+        }
         create("release") {
             val releaseKeystore = rootProject.file("alad-release.jks")
             val legacyKeystore = rootProject.file("alad-key.jks")
@@ -50,6 +70,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

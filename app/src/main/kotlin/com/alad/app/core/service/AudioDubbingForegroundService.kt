@@ -26,6 +26,7 @@ import com.alad.app.core.audio.LatencyEma
 import com.alad.app.core.audio.RotationPolicy
 import com.alad.app.core.audio.SentenceDurationTracker
 import com.alad.app.core.network.ALADWebSocketManager
+import com.alad.app.core.util.LagLog
 import com.alad.app.core.util.UtteranceFilter
 import com.alad.app.data.repository.DubbingSessionRepository
 import com.alad.app.data.repository.UserPreferencesRepository
@@ -131,6 +132,7 @@ class AudioDubbingForegroundService : Service() {
     private fun newCaptureManager(): AudioCaptureManager {
         return AudioCaptureManager().apply {
             onSourceChanged = { source ->
+                LagLog.event("CAPTURE_SOURCE", source.name)
                 DubbingSessionRepository.setConnectionStatus(source.statusText)
                 // FIX53: the MIC fallback hears the speakers — alarm
                 // mode muted STREAM_MUSIC at session start, which
@@ -366,6 +368,7 @@ class AudioDubbingForegroundService : Service() {
                         else -> "Key ${2 - other} hết hạn mức — đã chuyển sang Key ${other + 1}"
                     }
                     Log.i(TAG, "Gemini key failover ($reason): $msg")
+                    LagLog.event("KEY_ROTATE", "reason=$reason to_key=${other + 1}")
                     DubbingSessionRepository.setConnectionStatus(msg)
                     return true
                 }
@@ -631,6 +634,7 @@ class AudioDubbingForegroundService : Service() {
                 // to a property has no implicit label (that broke the first
                 // FIX28 build), so this is plain if/else.
                 webSocketManager?.onDisconnected = { code, reason ->
+                    LagLog.event("DISCONNECT", "code=$code reason=$reason")
                     if (DubbingSessionRepository.isDubbingRunning.value) {
                         if (failedReconnects.get() >= MAX_AUTO_RECONNECTS) {
                             DubbingSessionRepository.setConnectionStatus(
@@ -703,6 +707,8 @@ class AudioDubbingForegroundService : Service() {
                 var autoDelaySamples = 0
 
                 webSocketManager?.onTextMessageReceived = { textDelta ->
+                    LagLog.countOut()
+                    LagLog.event("OUT", textDelta)
                     // FIX28: translated output proves the key is alive.
                     lastOutputAtMs.set(SystemClock.elapsedRealtime())
                     burstTranslatedText.append(textDelta)
@@ -710,6 +716,8 @@ class AudioDubbingForegroundService : Service() {
                 }
 
                 webSocketManager?.onSourceTextReceived = { sourceChunk ->
+                    LagLog.countIn()
+                    LagLog.event("IN", sourceChunk)
                     // FIX56: input transcription is the stall
                     // watchdog's liveness signal (see
                     // IN_STALL_TIMEOUT_MS) — arm it, stamp it, and
@@ -736,6 +744,8 @@ class AudioDubbingForegroundService : Service() {
                                 DubbingSessionRepository.setEstimatedDubbingDelayMs(updated)
                             }
                             Log.i(TAG, "FIX56: auto-delay sample #$autoDelaySamples ${duration + TRANSLATION_OVERHEAD_MS}ms (whole-sentence: source ${duration}ms + overhead, EMA ${latencyEma.ema()}ms, delay $current -> ${updated ?: current}ms)")
+                            LagLog.countAutoDelay(duration + TRANSLATION_OVERHEAD_MS)
+                            LagLog.event("AUTO_DELAY", "sample_ms=${duration + TRANSLATION_OVERHEAD_MS} whole_sentence=1 ema_ms=${latencyEma.ema()} delay_ms=${updated ?: current}")
                         }
                     }
                 }
@@ -850,6 +860,12 @@ class AudioDubbingForegroundService : Service() {
                     // FIX55). Voice bursts have real pauses between
                     // phrases, so samples now arrive per phrase.
                     val isBurstStart = isVoiceChunk && burstDetector.onChunk(nowMs)
+                    if (isBurstStart) {
+                        val uStart = webSocketManager?.lastUtteranceStartMs() ?: -1L
+                        val burstLatency = if (uStart > 0L) nowMs - uStart else -1L
+                        LagLog.countBurst(burstLatency)
+                        LagLog.event("VOICE_BURST", "utterance_start_age_ms=$burstLatency pending_ms=${audioPlayerManager?.getPendingAudioMs() ?: -1}")
+                    }
                     // FIX34: a new burst resets the gate's text, so the
                     // burst is judged only by its own words.
                     if (isBurstStart) burstTranslatedText.clear()
@@ -879,6 +895,8 @@ class AudioDubbingForegroundService : Service() {
                             // so sampling density is measurable in a
                             // test log.
                             Log.i(TAG, "FIX56: auto-delay sample #$autoDelaySamples ${sampleMs}ms (EMA ${latencyEma.ema()}ms, delay $current -> ${updated ?: current}ms)")
+                            LagLog.countAutoDelay(sampleMs)
+                            LagLog.event("AUTO_DELAY", "sample_ms=$sampleMs ema_ms=${latencyEma.ema()} delay_ms=${updated ?: current}")
                         }
                     }
                     if (activeDubbingMode != UserPreferencesRepository.MODE_SUBTITLE_ONLY) {
@@ -906,6 +924,12 @@ class AudioDubbingForegroundService : Service() {
                     }
                 }
 
+                LagLog.init(applicationContext)
+                LagLog.sessionStart(
+                    "mode=${if (externalAppMode) "external" else "browser"} " +
+                    "voice=${dubVoice.ifEmpty { "mirror" }} persona=$voicePersona " +
+                    "wholeSentence=$wholeSentence target=$targetLang"
+                )
                 webSocketManager?.connect(
                     apiKey = currentGeminiKey(),
                     sourceLang = "",
@@ -1456,6 +1480,7 @@ class AudioDubbingForegroundService : Service() {
     }
 
     private fun stopDubbing() {
+        LagLog.sessionEnd()
         BrowserAudioBridge.reset()
         DubbingSessionRepository.resetSession()
 

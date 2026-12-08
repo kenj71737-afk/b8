@@ -1,0 +1,126 @@
+package com.alad.app.core.util
+
+import android.content.Context
+import android.os.SystemClock
+import android.util.Log
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * FIX61: detailed per-fragment lag log so lip-sync can be checked
+ * from data instead of screen recordings (recording stops the dub
+ * because it fights the capture for MediaProjection).
+ *
+ * One line per event:
+ *   <elapsedRealtimeMs> <wallClock HH:mm:ss.SSS> <EVENT> <details>
+ * Events: SESSION_START/END, CAPTURE_SOURCE, SETUP_COMPLETE, IN
+ * (source transcription fragment), OUT (translated fragment),
+ * VOICE_BURST (first voice chunk of a burst arrived),
+ * VOICE_WRITE (first real chunk written to the track after a gap),
+ * AUTO_DELAY (latency sample), KEY_ROTATE, DISCONNECT (with code,
+ * incl. 1008), RECONNECT, SUMMARY.
+ * Text fragments are included (they are the subtitles the user
+ * already sees); API keys and credentials are NEVER logged.
+ *
+ * Stored in app-private files/laglog/alad-lag-log.txt, rotated at
+ * ~2 MB (one .1 backup). Writes are synchronized appends; event
+ * rate is tens per minute, so this never slows the pipeline.
+ */
+object LagLog {
+    private const val TAG = "LagLog"
+    private const val MAX_BYTES = 2_000_000L
+    private var file: File? = null
+    private val wallFmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+
+    // Session stats for the SUMMARY line.
+    private var sessionStartMs = 0L
+    private var inCount = 0
+    private var outCount = 0
+    private var burstCount = 0
+    private val burstLatencySamples = mutableListOf<Long>()
+    private val autoDelaySamples = mutableListOf<Long>()
+
+    @Synchronized
+    fun init(context: Context) {
+        if (file != null) return
+        val dir = File(context.filesDir, "laglog")
+        dir.mkdirs()
+        file = File(dir, "alad-lag-log.txt")
+    }
+
+    fun logFile(context: Context): File {
+        init(context)
+        return file!!
+    }
+
+    @Synchronized
+    fun event(name: String, details: String = "") {
+        val f = file ?: return
+        try {
+            if (f.exists() && f.length() > MAX_BYTES) {
+                val backup = File(f.parentFile, "alad-lag-log.1.txt")
+                backup.delete()
+                f.renameTo(backup)
+            }
+            val now = SystemClock.elapsedRealtime()
+            val wall = wallFmt.format(Date())
+            val clean = details.replace('\n', ' ').take(300)
+            f.appendText("$now $wall $name $clean\n")
+        } catch (e: Exception) {
+            Log.w(TAG, "lag log write failed", e)
+        }
+    }
+
+    @Synchronized
+    fun sessionStart(details: String) {
+        sessionStartMs = SystemClock.elapsedRealtime()
+        inCount = 0; outCount = 0; burstCount = 0
+        burstLatencySamples.clear(); autoDelaySamples.clear()
+        event("SESSION_START", details)
+    }
+
+    @Synchronized
+    fun sessionEnd() {
+        val durS = if (sessionStartMs > 0)
+            (SystemClock.elapsedRealtime() - sessionStartMs) / 1000 else 0
+        event(
+            "SUMMARY",
+            "dur_s=$durS in=$inCount out=$outCount bursts=$burstCount " +
+                "burst_latency_ms median=${median(burstLatencySamples)} " +
+                "p90=${p90(burstLatencySamples)} n=${burstLatencySamples.size} " +
+                "auto_delay_ms median=${median(autoDelaySamples)} " +
+                "p90=${p90(autoDelaySamples)} n=${autoDelaySamples.size}"
+        )
+        event("SESSION_END", "")
+        sessionStartMs = 0L
+    }
+
+    @Synchronized fun countIn() { inCount++ }
+    @Synchronized fun countOut() { outCount++ }
+    @Synchronized fun countBurst(latencyMs: Long) {
+        burstCount++
+        if (latencyMs in 0..30000) burstLatencySamples.add(latencyMs)
+    }
+    @Synchronized fun countAutoDelay(sampleMs: Long) {
+        if (sampleMs in 0..30000) autoDelaySamples.add(sampleMs)
+    }
+
+    private fun median(v: List<Long>): Long =
+        if (v.isEmpty()) -1 else v.sorted()[v.size / 2]
+
+    private fun p90(v: List<Long>): Long =
+        if (v.isEmpty()) -1 else v.sorted()[((v.size - 1) * 0.9).toInt()]
+
+    @Synchronized
+    fun clear(context: Context) {
+        init(context)
+        try {
+            file?.delete()
+            File(file!!.parentFile, "alad-lag-log.1.txt").delete()
+        } catch (e: Exception) {
+            Log.w(TAG, "lag log clear failed", e)
+        }
+    }
+}

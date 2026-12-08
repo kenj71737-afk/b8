@@ -6,6 +6,7 @@ import android.util.Log
 import com.alad.app.core.audio.PendingAudioQueue
 import com.alad.app.core.audio.QueuedAudioBlock
 import com.alad.app.core.audio.SpeechSendGate
+import com.alad.app.core.util.LagLog
 import okhttp3.*
 import okio.ByteString
 import org.json.JSONArray
@@ -173,6 +174,7 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
                         }
                     } else if (json.has("setupComplete") || json.has("setup_complete")) {
                         isSetupComplete = true
+                        LagLog.event("SETUP_COMPLETE", "voice=${currentFixedDubVoice.ifEmpty { "mirror" }} persona=$currentVoicePersona")
                         Log.d(TAG, "Gemini Setup Complete - Ready for audio streaming")
                         onStatusChanged?.invoke("Gemini Ready")
                         // FIX36: no flush here — the backlog drains through

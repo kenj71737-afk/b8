@@ -9,6 +9,7 @@ import android.media.AudioTrack
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
+import com.alad.app.core.util.LagLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -167,6 +168,8 @@ class AudioPlayerManager(private val context: Context) {
     // so a rebuilt track never inherits a stale position.
     @Volatile private var totalFramesWritten = 0L
     @Volatile private var lastDubSoundEndMs = 0L
+    // FIX61: last real voice chunk written (lag log VOICE_WRITE gaps).
+    @Volatile private var lastVoiceWriteMs = 0L
     // FIX54: how many consecutive digital-silence chunks were dropped
     // from the model output (see launchPlaybackLoop). Only used for
     // the resume log; reset with the gate state in start()/stop().
@@ -591,7 +594,18 @@ class AudioPlayerManager(private val context: Context) {
                     // track — the echo gate (isDubSounding) compares
                     // this against the playback head position.
                     val written = audioTrack?.write(processedChunk, 0, processedChunk.size) ?: 0
-                    if (written > 0) totalFramesWritten += written / 2
+                    if (written > 0) {
+                        // FIX61: first real chunk written after a
+                        // >=700 ms gap = a new voice segment reaching
+                        // the track (audible start follows within the
+                        // track buffer). Logged for lag analysis.
+                        val writeNow = SystemClock.elapsedRealtime()
+                        if (writeNow - lastVoiceWriteMs >= 700L) {
+                            LagLog.event("VOICE_WRITE", "gap_ms=${if (lastVoiceWriteMs == 0L) -1 else writeNow - lastVoiceWriteMs} pending_ms=${getPendingAudioMs()}")
+                        }
+                        lastVoiceWriteMs = writeNow
+                        totalFramesWritten += written / 2
+                    }
                 } catch (e: Exception) {
                     Log.e(TAG, "Error writing audio chunk", e)
                 }

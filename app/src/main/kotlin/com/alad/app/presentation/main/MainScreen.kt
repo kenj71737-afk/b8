@@ -1064,6 +1064,56 @@ fun MainScreen(
                     }
                 }
 
+                // FIX61: lag-measurement log — share it so lip-sync
+                // can be checked from data (screen recording stops
+                // the dub). Clear starts a fresh log.
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp)
+                    ) {
+                        Text(
+                            text = "Log đo trễ lồng tiếng",
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            fontSize = 15.sp
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Xem lồng tiếng xong bấm gửi log để kiểm tra khớp hình",
+                            fontSize = 12.sp,
+                            color = TextSecondary
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(onClick = {
+                                try {
+                                    val logFile = com.alad.app.core.util.LagLog.logFile(context)
+                                    if (!logFile.exists()) logFile.writeText("")
+                                    val uri = androidx.core.content.FileProvider.getUriForFile(
+                                        context, context.packageName + ".fileprovider", logFile
+                                    )
+                                    val share = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_STREAM, uri)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    context.startActivity(Intent.createChooser(share, "Gửi log đo trễ"))
+                                } catch (e: Exception) {
+                                    android.util.Log.w("MainScreen", "share lag log failed", e)
+                                }
+                            }) { Text("Gửi log đo trễ") }
+                            Button(onClick = {
+                                com.alad.app.core.util.LagLog.clear(context)
+                            }) { Text("Xóa log") }
+                        }
+                    }
+                }
+
                 // 7. Start/Stop Dubbing Action Button
                 StartStopDubbingButton(
                     isConnected = isConnected,

@@ -72,4 +72,28 @@ tag `v1.2.41-fix61`.
 
 ## 5. Verification
 
-(Filled in after build/emulator test — see commit after tag.)
+
+
+### Verification results (2026-12-08 evening)
+
+- Branch `alda-fix57-perfect` from FIX57 `03097f3a`; commit
+  `9ab695ac`, tag `v1.2.41-fix61`. Build run 48067922862:
+  Build APK success attempt 1 and attempt 2 (rerun); Release job
+  failure as usual. Cert SHA-256 both builds:
+  `f09e70e8d35e256c31309b6bc5e2f21ba39df22836838ec147ab30a0afd6a557`,
+  matching the pinned keystore. Build 1 APK 57,347,357 bytes,
+  MD5 `e950c63008e637eab452a5ffef94edd4`.
+- Emulator (MEmu Android 12): root backup, uninstall, install
+  build 1, restore (keys kept), then `pm install -r` build 2
+  WITHOUT uninstall: Success, same UID, keys/settings kept —
+  pinned signing proven. No Mimvox/gender-voice UI.
+- 10.6-minute CCTV session, MIC fallback: IN 284 / OUT 354
+  (26.8/33.4 per min), longest IN gap 12.3 s, 0 disconnects,
+  key rotation normal. Lag log: IN→first OUT median 278 ms
+  p90 352 ms; VOICE_BURST utterance age median 1,599 ms
+  p90 3,407 ms; auto-delay converged ~14,970 → ~4,200 ms.
+  Share sheet opens with `alad-lag-log.txt`. PC audio restored
+  (Headphones Ready / CABLE Output), MT5 untouched.
+- Small fix after test (this commit, tag `v1.2.41-fix61b`):
+  SUMMARY/SESSION_END no longer written twice when stopDubbing
+  runs twice; SUMMARY field renamed `auto_delay_sample_ms`.

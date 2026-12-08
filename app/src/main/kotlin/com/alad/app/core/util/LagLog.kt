@@ -83,6 +83,9 @@ object LagLog {
 
     @Synchronized
     fun sessionEnd() {
+        // stopDubbing can run twice (stop button + projection
+        // callback); only the first end writes SUMMARY/SESSION_END.
+        if (sessionStartMs == 0L) return
         val durS = if (sessionStartMs > 0)
             (SystemClock.elapsedRealtime() - sessionStartMs) / 1000 else 0
         event(
@@ -90,7 +93,7 @@ object LagLog {
             "dur_s=$durS in=$inCount out=$outCount bursts=$burstCount " +
                 "burst_latency_ms median=${median(burstLatencySamples)} " +
                 "p90=${p90(burstLatencySamples)} n=${burstLatencySamples.size} " +
-                "auto_delay_ms median=${median(autoDelaySamples)} " +
+                "auto_delay_sample_ms median=${median(autoDelaySamples)} " +
                 "p90=${p90(autoDelaySamples)} n=${autoDelaySamples.size}"
         )
         event("SESSION_END", "")

@@ -129,6 +129,12 @@ class AudioDubbingForegroundService : Service() {
     private var catchUpJob: Job? = null
     private var keyWatchdogJob: Job? = null
     private var levelWatchdogJob: Job? = null
+    // FIX55: true when THIS session auto-started the overlay widget
+    // (it was not already running), so stopDubbing removes it again.
+    // A widget the user started manually from the main screen is not
+    // session-owned and survives the session.
+    @Volatile
+    private var overlayAutoStartedBySession = false
 
     override fun onCreate() {
         super.onCreate()
@@ -812,12 +818,31 @@ class AudioDubbingForegroundService : Service() {
                 // Start it automatically when the overlay permission is
                 // already granted; otherwise the user turns it on from the
                 // widget card on the main screen.
-                if (externalAppMode && android.provider.Settings.canDrawOverlays(applicationContext)) {
-                    try {
-                        applicationContext.startService(Intent(applicationContext, OverlayWidgetService::class.java))
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Could not auto-start overlay widget", e)
+                // FIX55: browser mode too. BrowserActivity has no subtitle
+                // UI of its own, so the floating bubble is the subtitle
+                // display there as well — but it only auto-started for
+                // external-app mode, so in the browser the user saw no
+                // subtitles unless they had enabled the widget by hand
+                // first (FIX54 test had to start it over adb). Auto-start
+                // in both modes when the permission is granted, and
+                // remember whether THIS session started it so stopDubbing
+                // removes it again; a manually started widget is left
+                // alone. Re-starting a running widget is a safe no-op
+                // (views attach once in its onCreate).
+                if (android.provider.Settings.canDrawOverlays(applicationContext)) {
+                    if (DubbingSessionRepository.isDubbingRunning.value) {
+                        try {
+                            if (!OverlayWidgetService.isWidgetActive.value) {
+                                overlayAutoStartedBySession = true
+                            }
+                            applicationContext.startService(Intent(applicationContext, OverlayWidgetService::class.java))
+                            Log.i(TAG, "FIX55: overlay widget auto-started (${if (externalAppMode) "external" else "browser"} mode, session-owned=$overlayAutoStartedBySession)")
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Could not auto-start overlay widget", e)
+                        }
                     }
+                } else {
+                    Log.i(TAG, "FIX55: overlay permission not granted — bubble not auto-started")
                 }
 
                 // Dynamic observation for audio controls and settings
@@ -1314,6 +1339,21 @@ class AudioDubbingForegroundService : Service() {
 
         mediaProjection?.stop()
         mediaProjection = null
+
+        // FIX55: remove the overlay widget this session auto-started,
+        // so stopping the session cleans up the bubble + controller
+        // pill (before, the pill persisted after the session and had
+        // to be stopped by hand). A widget the user started manually
+        // from the main screen is not session-owned and stays.
+        if (overlayAutoStartedBySession) {
+            overlayAutoStartedBySession = false
+            try {
+                stopService(Intent(this, OverlayWidgetService::class.java))
+                Log.i(TAG, "FIX55: overlay widget stopped with session")
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not stop overlay widget", e)
+            }
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? {

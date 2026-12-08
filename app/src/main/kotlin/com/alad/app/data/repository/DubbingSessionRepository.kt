@@ -193,6 +193,54 @@ object DubbingSessionRepository {
         return tail
     }
 
+    // FIX55: cap a single very long sentence for the bubble. The old
+    // code kept the text from the first space at/after length-130 —
+    // for Chinese (no spaces) that fell back to takeLast(130), an
+    // arbitrary mid-phrase cut, and for Vietnamese it cut mid-clause;
+    // the bubble also sawtoothed 180 -> ~130 chars as the sentence
+    // grew. Now, when the current sentence exceeds the 180-char cap,
+    // keep the newest ~150 chars cut at the nearest clause boundary
+    // (、，,；;：: or space) so the visible tail starts at a clause
+    // and always shows the latest words. The cap itself is unchanged
+    // so the bubble does not grow.
+    private fun capLongSentence(sentence: String, kind: String): String {
+        val cap = 180
+        val targetTail = 150
+        if (sentence.length <= cap) return sentence
+        // Acceptable cut starts keep a tail of 80..cap chars; pick the
+        // clause boundary whose tail is closest to targetTail. Ties
+        // keep the earlier boundary (more context).
+        val minStart = sentence.length - cap
+        val maxStart = sentence.length - 80
+        val idealStart = sentence.length - targetTail
+        var bestStart = -1
+        var bestDist = Int.MAX_VALUE
+        for (i in minStart until sentence.length) {
+            val c = sentence[i]
+            if (c == '、' || c == '，' || c == ',' || c == '；' || c == ';' ||
+                c == '：' || c == ':' || c == ' '
+            ) {
+                val start = i + 1
+                if (start > maxStart) break
+                val dist = kotlin.math.abs(start - idealStart)
+                if (dist < bestDist) {
+                    bestDist = dist
+                    bestStart = start
+                }
+            }
+        }
+        val tail = if (bestStart > 0) {
+            sentence.substring(bestStart).trimStart()
+        } else {
+            sentence.takeLast(targetTail)
+        }
+        Log.d(
+            "DubbingSessionRepository",
+            "FIX55: long sentence trimmed ($kind) ${sentence.length} -> ${tail.length} chars — '$tail'"
+        )
+        return tail
+    }
+
     fun appendSubtitleText(textChunk: String) {
         val trimmed = textChunk.trim()
         if (trimmed.isEmpty()) return
@@ -220,14 +268,7 @@ object DubbingSessionRepository {
             }
         }
 
-        _liveSubtitleText.value = takeCurrentSentence(updated).let { sentence ->
-            if (sentence.length > 180) {
-                val spaceIndex = sentence.indexOf(' ', sentence.length - 130)
-                if (spaceIndex != -1) sentence.substring(spaceIndex + 1) else sentence.takeLast(130)
-            } else {
-                sentence
-            }
-        }
+        _liveSubtitleText.value = capLongSentence(takeCurrentSentence(updated), "vi")
     }
 
     fun appendSourceSubtitleText(textChunk: String) {
@@ -257,14 +298,7 @@ object DubbingSessionRepository {
             }
         }
 
-        _liveSourceSubtitleText.value = takeCurrentSentence(updated).let { sentence ->
-            if (sentence.length > 180) {
-                val spaceIndex = sentence.indexOf(' ', sentence.length - 130)
-                if (spaceIndex != -1) sentence.substring(spaceIndex + 1) else sentence.takeLast(130)
-            } else {
-                sentence
-            }
-        }
+        _liveSourceSubtitleText.value = capLongSentence(takeCurrentSentence(updated), "zh")
     }
 
     fun onTurnComplete() {

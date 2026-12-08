@@ -163,4 +163,110 @@ gate and therefore no mid-word holes; it is not changed.
 
 ## Verification
 
-(Pending — filled after the emulator test.)
+Build: commit `fa94a2e1f02d5967a52b7cd8f31846935821d410`, tag
+`v1.2.35-fix56`, Actions run 47984854824. Attempt 1 failed in
+Gradle dependency resolution (Maven Central HTTP 429 to the
+runner — infrastructure, not code); re-run (attempt 2/3) "Build
+APK" success, "Create GitHub Release" failure as usual. APK
+Debug: com.alad.app, versionName 1.2.35, versionCode 40,
+minSdk 29, 57,314,405 bytes, MD5
+`de07866de09a2dd97736f5ad389719b2`.
+
+Install: root-backup route (fresh tar of `/data/data/com.alad.app/`,
+11,080,365 bytes, 548 entries; uninstall FIX55, install FIX56
+UID 10088, restore + chown + restorecon, RECORD_AUDIO + overlay
+appop re-granted). Keys intact (both fields filled, "Đang dùng:
+Key 2"); session connected to Gemini Live first try.
+
+Emulator test 08/12 11:37:12–11:52:30 VN (15m18s session,
+browser mode, CCTV 《新闻联播》20261206 from 0:00, MIC fallback,
+VB-Cable loopback, media volume 8/15, auto delay). Network:
+Mimvox light install was downloading on the same PC during the
+first part of the session (83–85% at start, Whisper model;
+3.92 MB/s measured 11:30, ~1.25 MB/s at 11:32); install
+finished during the session, 0.11 MB/s after. MT5 untouched
+(terminal64 PID 4632 throughout). Playback device restored to
+Headphones afterwards (Recording stayed CABLE Output, as
+baseline); temp tasks/files removed.
+
+What worked:
+
+- **Continuous stream is byte-exact.** 91 stream-stat ticks:
+  fed 910.2 s vs sent 909.9 s over the session, max |fed−sent|
+  0.6 s, droppedOldest=0, congested=0, socketQ=0 KB throughout.
+  Time compression on the MIC path is eliminated. No 1008
+  inactivity closes (continuous silence keeps the session up).
+- **Auto-delay sampling fixed.** 55 samples in 13.5 min (FIX55:
+  2 in 13.75 min); delay converged 14.9 s → 3.2–4.7 s
+  (median 3.73 s, last 4.03 s). Caveat: samples measure
+  IN→voice pipeline timing, not recognition backlog, so the
+  readout cannot show a minutes-scale content lag.
+- **Stall watchdog fires and reconnects as designed.** 5
+  same-key stall reconnects (11:44:01, 11:45:21, 11:47:31,
+  11:49:21, 11:50:31; no-IN 45–51 s with speech flowing), plus
+  the 5-minute rotation 11:43:11 (Key 2→1) and one 60 s
+  output-stall key switch 11:48:31 (→Key 2). Each reconnect
+  produced a few IN fragments within ~15–50 s.
+- **First sentence fast.** Unmute 11:38:15 → first IN
+  11:38:17.13, first OUT 11:38:17.38, voice 11:38:18.66.
+  IN→OUT stayed 0.07–0.34 s all session. Bubble auto-show/hide
+  intact (overlay auto-started 11:37:11, stopped with session
+  11:52:30). Gate cycles 110, median 0.83 s, 50/110 >1 s.
+- **No acoustic echo loop.** 13/144 IN fragments look Vietnamese
+  (e.g. 'Khi tôi', ' Trung Quốc chỉ' with IN=OUT) — the setup
+  sends `echoTargetLanguage:true`, so the model mirrors target
+  text into input transcription; the dub voice cannot reach the
+  CABLE loopback (voice-communication channel), and Chinese
+  content kept advancing. Not a feedback loop.
+
+What did NOT work — recognition still stalls after ~5 minutes:
+
+- IN density: 20–28 fragments/min 11:38–11:42, then 4, 2, 1,
+  5, 0, 2, 2, 2, 5 per minute. Longest IN gap 101 s
+  (11:46:40→11:48:21); 8 gaps >20 s. Total 144 IN / 176 OUT.
+- 90 s CABLE recording at session end (11:47:58–11:49:28,
+  video 10:12–11:42) contains continuous clear Chinese speech
+  (Whisper: 31 segments); only 2 IN fragments arrived in that
+  window. Bubble content lagged the video by ~3 minutes.
+  Lip-sync on the emulator MIC path is still NOT achieved.
+- The dense window matches FIX55 by video position, not session
+  age: dense IN video ~0:31–5:22 in both tests. Collapse is
+  content/level-driven, not a session-age quota.
+
+Root cause found in the log (supersedes the time-compression
+theory as the main mechanism): **the FIX54 adaptive VAD
+threshold is reset on every reconnect and then can never relax
+again while speech is present.**
+
+- Mic level on this path sits near the 600/32768 threshold
+  (90 s recording: RMS 0.0104, peak 0.231; only 1.5 s of blocks
+  ≥600 vs 23.7 s ≥300). The session only worked because 60 s of
+  muted intro relaxed the threshold 600→300 at 11:38:11, just
+  before unmute.
+- Key rotation 11:43:11 called `reset()`, restoring 600.
+  Real-audio sent froze at 92.9 s and grew only +13.1 s over
+  the remaining 9 minutes — utterances almost never open at
+  600 with this mic level.
+- Relaxation requires 60 s with no speech frame, but occasional
+  loud peaks keep updating `lastSpeechAtMs`, so the threshold
+  never relaxes while quiet speech is present (no "now 300" log
+  after 11:43:11). Each watchdog reconnect resets it again —
+  the recovery mechanism perpetuates the deafness it detects.
+- Spectral music filter was checked and cleared: simulating
+  `SpectralGate` over the 90 s narration recording passes 73%
+  of loud frames at threshold 300 and would send 73.6 s real
+  audio; the app sent ~1–2 s in that window because of the
+  600 threshold, not spectral rejects.
+
+FIX57 candidates (not in this fix): keep the relaxed VAD
+threshold across `reset()`/reconnects (like `continuousStream`);
+base relaxation on time since audio was last actually sent
+(`sending`) instead of last speech frame; consider gain
+normalization or a lower default threshold on the MIC path.
+Until then, the emulator MIC path stalls ~5 minutes into
+quiet-level content regardless of stream continuity; the
+real-phone system-capture path does not use the echo gate and
+its mic level differs, so this verdict is emulator-path only —
+phone lip-sync still needs a real-device test (dub voice is on
+the voice-communication channel and cannot be heard/recorded on
+the PC).

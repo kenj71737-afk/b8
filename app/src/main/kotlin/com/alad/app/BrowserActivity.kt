@@ -44,7 +44,7 @@ class BrowserActivity : Activity() {
     private var customVideoContainer: FrameLayout? = null
     private lateinit var address: EditText
     private lateinit var delayLabel: TextView
-    private var delayMs = 5000
+    private var delayMs = 3000 // FIX63: seed near the segment-lag target, not 5s
     private var autoSyncEnabled = true
     private lateinit var modeButton: Button
     private lateinit var toolbarView: LinearLayout
@@ -268,7 +268,7 @@ class BrowserActivity : Activity() {
                     modeButton.text = "Đồng bộ: THỦ CÔNG"
                     delayMs = seconds * 1000
                     DubbingSessionRepository.setSelectedMediaDelayMs(delayMs)
-                    seek.progress = (delayMs - 3000) / 10
+                    seek.progress = ((delayMs - 3000) / 10).coerceAtLeast(0) // FIX63: auto delay can be < 3s
                     delayLabel.text = "Độ trễ âm thanh + hình ảnh: ${seconds} giây 0 ms"
                     webView.evaluateJavascript(
                         "if(window.__aladSetDelay){window.__aladSetDelay(${seconds}.0)}", null

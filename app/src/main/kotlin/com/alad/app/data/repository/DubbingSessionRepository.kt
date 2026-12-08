@@ -27,25 +27,25 @@ object DubbingSessionRepository {
 
     private val _audioAmplitude = MutableStateFlow(0f)
     // Estimated delay from first captured audio to first translated audio response.
-    private val _estimatedDubbingDelayMs = MutableStateFlow(5000)
+    private val _estimatedDubbingDelayMs = MutableStateFlow(3000)
     val estimatedDubbingDelayMs: StateFlow<Int> = _estimatedDubbingDelayMs.asStateFlow()
 
     fun setEstimatedDubbingDelayMs(value: Int) {
         // FIX31: auto delay cap raised 10s -> 20s so long sentences and
         // slow networks can still sync (was clipping real latency).
-        val bounded = value.coerceIn(3000, 20000)
+        val bounded = value.coerceIn(1500, 20000) // FIX63: floor 3s -> 1.5s, estimator now tracks segment lag
         _estimatedDubbingDelayMs.value = bounded
         if (_autoSyncEnabled.value) _selectedMediaDelayMs.value = bounded
     }
 
-    private val _selectedMediaDelayMs = MutableStateFlow(5000)
+    private val _selectedMediaDelayMs = MutableStateFlow(3000)
     val selectedMediaDelayMs: StateFlow<Int> = _selectedMediaDelayMs.asStateFlow()
     private val _autoSyncEnabled = MutableStateFlow(true)
     val autoSyncEnabled: StateFlow<Boolean> = _autoSyncEnabled.asStateFlow()
     fun setAutoSyncEnabled(enabled: Boolean) { _autoSyncEnabled.value = enabled }
     fun setSelectedMediaDelayMs(value: Int) {
         // FIX31: cap 10s -> 20s (matches the auto estimate above).
-        _selectedMediaDelayMs.value = value.coerceIn(3000, 20000)
+        _selectedMediaDelayMs.value = value.coerceIn(1500, 20000) // FIX63: auto delay may go below the 3s manual slider floor
     }
     val audioAmplitude: StateFlow<Float> = _audioAmplitude.asStateFlow()
 
@@ -376,8 +376,8 @@ object DubbingSessionRepository {
         _routedDeviceDub.value = "chưa rõ"
         _routedDeviceBackground.value = "chưa rõ"
         _dubLevelText.value = "Mức giọng lồng: — • Kênh thông báo: —"
-        _estimatedDubbingDelayMs.value = 5000
-        _selectedMediaDelayMs.value = 5000
+        _estimatedDubbingDelayMs.value = 3000
+        _selectedMediaDelayMs.value = 3000
         _autoSyncEnabled.value = true
         clearSubtitle()
     }

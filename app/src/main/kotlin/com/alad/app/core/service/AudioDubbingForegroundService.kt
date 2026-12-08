@@ -24,7 +24,6 @@ import com.alad.app.core.audio.BackgroundAudioPlayer
 import com.alad.app.core.audio.BrowserAudioBridge
 import com.alad.app.core.audio.LatencyEma
 import com.alad.app.core.audio.RotationPolicy
-import com.alad.app.core.audio.SentenceDurationTracker
 import com.alad.app.core.network.ALADWebSocketManager
 import com.alad.app.core.util.LagLog
 import com.alad.app.core.util.LagTracker
@@ -83,10 +82,6 @@ class AudioDubbingForegroundService : Service() {
         private const val FORCE_ROTATION_MS = 6 * 60 * 1000L
         private const val ROTATION_QUIET_MS = 3000L
         private const val STALL_TIMEOUT_MS = 60_000L
-        // FIX39: translation overhead added to a source sentence's
-        // duration to estimate the whole-sentence latency (the model
-        // needs ~1-2 s after the sentence ends to translate it).
-        private const val TRANSLATION_OVERHEAD_MS = 1500L
         private const val STALL_CHECK_INTERVAL_MS = 10_000L
         private const val MAX_AUTO_RECONNECTS = 5
         // FIX56: input-transcription stall watchdog. In the FIX55
@@ -711,7 +706,6 @@ class AudioDubbingForegroundService : Service() {
                 // the EMA (30%/sample) + 500 ms deadband still smooth out
                 // any noisy sample from a mid-phrase pause.
                 val burstDetector = AudioBurstDetector(500L)
-                val sentenceDurationTracker = SentenceDurationTracker()
                 // FIX56: count of auto-delay latency samples taken
                 // this session (logged with every sample so a test
                 // can count them; FIX55 managed only 2 in 13.75 min
@@ -741,33 +735,16 @@ class AudioDubbingForegroundService : Service() {
                     inputTranscriptionSeen.set(true)
                     consecutiveInStalls.set(0)
                     DubbingSessionRepository.appendSourceSubtitleText(sourceChunk)
-                    // FIX39: whole-sentence mode — time source sentences
-                    // from the live transcription. Burst sampling fails
-                    // here: the model speaks continuously with no >= 1 s
-                    // gap, so no burst start ever fires and the delay
-                    // freezes at its seed (16.134 s on the user's phone).
-                    // A source sentence's duration + the translation
-                    // overhead IS the latency in this mode (the model
-                    // waits for the full sentence, then translates it).
-                    if (wholeSentence && !activeExternalMode) {
-                        val nowMs = SystemClock.elapsedRealtime()
-                        for (duration in sentenceDurationTracker.onText(sourceChunk, nowMs)) {
-                            val current = DubbingSessionRepository.estimatedDubbingDelayMs.value
-                            val updated = latencyEma.sample(duration + TRANSLATION_OVERHEAD_MS, current.toLong())
-                            autoDelaySamples++
-                            if (updated != null) {
-                                DubbingSessionRepository.setEstimatedDubbingDelayMs(updated)
-                                // FIX62: applied delay changes jump the
-                                // picture frame + DelayNode offset;
-                                // log each one so voice/picture
-                                // stutter can be matched to them.
-                                LagLog.event("DELAY_CHANGE", "old_ms=$current new_ms=$updated sample_ms=${duration + TRANSLATION_OVERHEAD_MS} ema_ms=${latencyEma.ema()} whole_sentence=1")
-                            }
-                            Log.i(TAG, "FIX56: auto-delay sample #$autoDelaySamples ${duration + TRANSLATION_OVERHEAD_MS}ms (whole-sentence: source ${duration}ms + overhead, EMA ${latencyEma.ema()}ms, delay $current -> ${updated ?: current}ms)")
-                            LagLog.countAutoDelay(duration + TRANSLATION_OVERHEAD_MS)
-                            LagLog.event("AUTO_DELAY", "sample_ms=${duration + TRANSLATION_OVERHEAD_MS} whole_sentence=1 ema_ms=${latencyEma.ema()} delay_ms=${updated ?: current}")
-                        }
-                    }
+                    // FIX63: no whole-sentence duration sampler
+                    // here any more. FIX39 fed sentence duration
+                    // + 1.5 s overhead as the latency sample, so
+                    // long sentences inflated the auto delay far
+                    // beyond the real voice lag (phone browser
+                    // log 09/12: sample median 5.7 s, applied
+                    // delay median 8.2 s, measured onset->voice
+                    // median 1.1 s). The burst sampler below now
+                    // feeds the measured segment lag in both
+                    // modes.
                 }
 
                 // FIX32/FIX33: continuous auto-delay adaptation. Before
@@ -838,7 +815,13 @@ class AudioDubbingForegroundService : Service() {
                             // 18 s lets the seed reach the 20 s delay cap.
                             val elapsed = (SystemClock.elapsedRealtime() - sentAt).coerceIn(0L, 18000L)
                             firstTranslatedAudioMeasured.set(true)
-                            latencyEma.seed(elapsed)
+                            // FIX63: cold-start latency (connect +
+                            // first phrase) is not steady state;
+                            // cap the seed so the picture does not
+                            // start 10-20 s behind and crawl back
+                            // 750 ms per sample.
+                            val seedSample = elapsed.coerceAtMost(LatencyEma.MAX_SEED_MS)
+                            latencyEma.seed(seedSample)
                             if (activeExternalMode) {
                                 // FIX19: the video plays in another app and is
                                 // NOT delayed, so there is nothing to align
@@ -852,8 +835,8 @@ class AudioDubbingForegroundService : Service() {
                             } else {
                                 // Add a modest playback safety margin; keep the automatic range bounded.
                                 // FIX31: adaptive delay cap 10s -> 20s.
-                                val adaptiveDelay = (elapsed + 2000L).coerceIn(3000L, 20000L).toInt()
-                                LagLog.event("DELAY_CHANGE", "old_ms=${DubbingSessionRepository.estimatedDubbingDelayMs.value} new_ms=$adaptiveDelay sample_ms=$elapsed seed=1")
+                                val adaptiveDelay = (seedSample + 1000L).coerceIn(1500L, 20000L).toInt()
+                                LagLog.event("DELAY_CHANGE", "old_ms=${DubbingSessionRepository.estimatedDubbingDelayMs.value} new_ms=$adaptiveDelay sample_ms=$elapsed seed_capped_ms=$seedSample seed=1")
                                 DubbingSessionRepository.setEstimatedDubbingDelayMs(adaptiveDelay)
                                 val selectedDelay = DubbingSessionRepository.selectedMediaDelayMs.value
                                 val remainingVoiceDelay = (selectedDelay - elapsed).coerceAtLeast(0L)
@@ -881,6 +864,9 @@ class AudioDubbingForegroundService : Service() {
                     // FIX55). Voice bursts have real pauses between
                     // phrases, so samples now arrive per phrase.
                     val isBurstStart = isVoiceChunk && burstDetector.onChunk(nowMs)
+                    // FIX63: hoisted so the auto-delay sampler below
+                    // can feed the same segment-lag estimate.
+                    val burstLatency = if (isBurstStart) LagTracker.burstOnsetAgeMs(nowMs) else -1L
                     if (isBurstStart) {
                         // FIX62: burst age is the bounded phrase-
                         // segment estimate (LagTracker), NOT time
@@ -890,7 +876,6 @@ class AudioDubbingForegroundService : Service() {
                         // 164 s on the user's phone. The auto-delay
                         // sampler below keeps its own anchor and
                         // 20 s guard; dubbing behaviour is unchanged.
-                        val burstLatency = LagTracker.burstOnsetAgeMs(nowMs)
                         LagLog.countBurst(burstLatency)
                         LagLog.event("VOICE_BURST", "utterance_start_age_ms=$burstLatency pending_ms=${audioPlayerManager?.getPendingAudioMs() ?: -1}")
                     }
@@ -898,34 +883,32 @@ class AudioDubbingForegroundService : Service() {
                     // burst is judged only by its own words.
                     if (isBurstStart) burstTranslatedText.clear()
                     if (!activeExternalMode && isBurstStart) {
-                        // FIX38: whole-sentence mode translates per
-                        // sentence, so its latency is measured from the
-                        // sentence start — measuring from the last clause
-                        // (a pause over 450 ms opens a new utterance)
-                        // understates the latency, leaves the picture
-                        // under-delayed, and the voice trails the lips.
-                        // Phrase mode keeps the utterance start.
-                        val utteranceStart = if (wholeSentence) {
-                            webSocketManager?.lastSentenceStartMs() ?: -1L
-                        } else {
-                            webSocketManager?.lastUtteranceStartMs() ?: -1L
-                        }
-                        if (utteranceStart > 0L && nowMs - utteranceStart <= 20000L) {
+                        // FIX63: sample the measured segment lag
+                        // (phrase onset -> this voice burst, the
+                        // bounded LagTracker estimate logged as
+                        // onset_to_voice_ms on VOICE_SEG) in BOTH
+                        // modes. The old anchors — sentence start
+                        // in whole-sentence mode, utterance start
+                        // in phrase mode — counted how long the
+                        // source sentence/utterance had been open,
+                        // so samples ran 5.7 s median (max 19.6 s)
+                        // on the user's phone while the voice
+                        // actually arrived ~1.1 s after the last
+                        // phrase onset, and the picture sat ~8 s
+                        // behind for no benefit. Segment lag is
+                        // what the picture delay must cover.
+                        val sampleMs = burstLatency
+                        if (sampleMs in 0L..20000L) {
                             val current = DubbingSessionRepository.estimatedDubbingDelayMs.value
-                            val sampleMs = nowMs - utteranceStart
                             val updated = latencyEma.sample(sampleMs, current.toLong())
                             autoDelaySamples++
                             if (updated != null) {
                                 DubbingSessionRepository.setEstimatedDubbingDelayMs(updated)
-                                LagLog.event("DELAY_CHANGE", "old_ms=$current new_ms=$updated sample_ms=$sampleMs ema_ms=${latencyEma.ema()}")
+                                LagLog.event("DELAY_CHANGE", "old_ms=$current new_ms=$updated sample_ms=$sampleMs ema_ms=${latencyEma.ema()} src=segment")
                             }
-                            // FIX56: log EVERY sample (with its
-                            // running count), not only delay changes,
-                            // so sampling density is measurable in a
-                            // test log.
-                            Log.i(TAG, "FIX56: auto-delay sample #$autoDelaySamples ${sampleMs}ms (EMA ${latencyEma.ema()}ms, delay $current -> ${updated ?: current}ms)")
+                            Log.i(TAG, "FIX63: auto-delay sample #$autoDelaySamples ${sampleMs}ms segment lag (EMA ${latencyEma.ema()}ms, delay $current -> ${updated ?: current}ms)")
                             LagLog.countAutoDelay(sampleMs)
-                            LagLog.event("AUTO_DELAY", "sample_ms=$sampleMs ema_ms=${latencyEma.ema()} delay_ms=${updated ?: current}")
+                            LagLog.event("AUTO_DELAY", "sample_ms=$sampleMs src=segment ema_ms=${latencyEma.ema()} delay_ms=${updated ?: current}")
                         }
                     }
                     if (activeDubbingMode != UserPreferencesRepository.MODE_SUBTITLE_ONLY) {

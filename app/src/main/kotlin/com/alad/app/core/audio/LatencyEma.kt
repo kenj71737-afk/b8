@@ -14,6 +14,23 @@ package com.alad.app.core.audio
  *
  * Pure Kotlin, no Android dependencies, unit-testable.
  *
+ * FIX63: the sample fed here is now the measured segment lag
+ * (phrase onset -> dubbed voice start, LagTracker), not the
+ * source sentence duration. The old whole-sentence sampler fed
+ * sentence duration + 1.5 s overhead and the burst sampler fed
+ * time since sentence start, so a 6 s sentence produced a ~7.5 s
+ * sample even though the voice arrived ~1.1 s after the last
+ * phrase onset (user's phone browser log 09/12: sample median
+ * 5.7 s, applied delay median 8.2 s, onset->voice median 1.1 s).
+ * Sentence duration was counted twice: once in the sample and
+ * again because the voice itself speaks the whole sentence
+ * while the delayed picture replays it. Margin drops 2 s -> 1 s
+ * and the floor 3 s -> 1.5 s so the target tracks the real
+ * segment lag (~2-3 s typical); samples are capped at 8 s so a
+ * single slow turn cannot drag the picture far behind, and the
+ * seed is capped at 3 s (cold-start latency is not steady
+ * state). Step cap + deadband from FIX62 unchanged.
+ *
  * FIX62: rate-limit the applied delay change. The picture delay is
  * a canvas frame buffer (the shown frame is picked at
  * now - delay) and the original audio is a WebAudio DelayNode, so
@@ -31,15 +48,15 @@ package com.alad.app.core.audio
  * bounding every jump; the 500 ms deadband is unchanged.
  */
 class LatencyEma(
-    private val marginMs: Long = 2000L,
-    private val minDelayMs: Long = 3000L,
+    private val marginMs: Long = 1000L,
+    private val minDelayMs: Long = 1500L,
     private val maxDelayMs: Long = 20000L
 ) {
     private var emaMs: Long? = null
 
     /** Seed the estimate (the first translation's latency). */
     fun seed(latencyMs: Long) {
-        emaMs = latencyMs.coerceIn(0L, maxDelayMs - marginMs)
+        emaMs = latencyMs.coerceIn(0L, MAX_SEED_MS)
     }
 
     /**
@@ -49,7 +66,7 @@ class LatencyEma(
      * deadband (so the picture does not jitter on every turn).
      */
     fun sample(latencyMs: Long, currentDelayMs: Long, deadbandMs: Long = 500L): Int? {
-        val sample = latencyMs.coerceIn(0L, maxDelayMs - marginMs)
+        val sample = latencyMs.coerceIn(0L, MAX_SAMPLE_MS)
         emaMs = if (emaMs == null) sample else (emaMs!! * 7 + sample * 3) / 10
         val target = (emaMs!! + marginMs).coerceIn(minDelayMs, maxDelayMs)
         // FIX62: bound each applied step (see class doc).
@@ -68,5 +85,10 @@ class LatencyEma(
     companion object {
         // FIX62: largest applied delay change per sample.
         const val MAX_STEP_MS = 750L
+        // FIX63: one slow turn must not drag the picture far
+        // behind; steady segment lag is ~1-2 s, p90 ~2-6 s.
+        const val MAX_SAMPLE_MS = 8000L
+        // FIX63: cold-start first latency is not steady state.
+        const val MAX_SEED_MS = 3000L
     }
 }

@@ -26,6 +26,8 @@ import com.alad.app.core.audio.LatencyEma
 import com.alad.app.core.audio.RotationPolicy
 import com.alad.app.core.audio.SpeakerPitchClassifier
 import com.alad.app.core.audio.SentenceDurationTracker
+import com.alad.app.core.mimvox.MimvoxClient
+import com.alad.app.core.mimvox.MimvoxDubEngine
 import com.alad.app.core.network.ALADWebSocketManager
 import com.alad.app.core.util.UtteranceFilter
 import com.alad.app.data.repository.DubbingSessionRepository
@@ -162,6 +164,10 @@ class AudioDubbingForegroundService : Service() {
     // FIX58: gender-voice switch loop + manual "Giọng Gemini"
     // request collector for the running session.
     private var voiceSwitchJob: Job? = null
+    // FIX59: Mimvox dub engine for the running session (null
+    // between sessions). Created per session in startDubbing;
+    // started/stopped as the voice mode switches.
+    private var mimvoxEngine: MimvoxDubEngine? = null
     // FIX55: true when THIS session auto-started the overlay widget
     // (it was not already running), so stopDubbing removes it again.
     // A widget the user started manually from the main screen is not
@@ -221,6 +227,11 @@ class AudioDubbingForegroundService : Service() {
                 // the new picture. The WebAudio/frame delay re-syncs itself
                 // in JS (see __aladSeekAt in BrowserActivity).
                 audioPlayerManager?.clearPendingAudio()
+                // FIX59: Mimvox sentences belong to the old
+                // position too — discard the queue + in-flight
+                // job so nothing from the old scene is read
+                // over the new picture minutes later.
+                mimvoxEngine?.clearQueue("video-seek")
                 DubbingSessionRepository.clearSubtitle()
                 Log.i(TAG, "Re-sync after video seek: pending audio + subtitle cleared")
             }
@@ -322,6 +333,145 @@ class AudioDubbingForegroundService : Service() {
                     "FEMALE_2" -> femaleVoice2.get()
                     else -> maleVoice.get()
                 }
+
+                // FIX59: Mimvox voice mode. Gemini Live still
+                // translates; in Mimvox mode its voice chunks
+                // are dropped (see onBinaryMessageReceived) and
+                // the Vietnamese outputTranscription is read by
+                // Mimvox on the PC through the hub bridge,
+                // minutes behind the picture (user accepted the
+                // lag on 08/12). Switching modes never
+                // reconnects the Gemini session, so translation
+                // density (IN fragments) is unaffected; a Mimvox
+                // voice change is just a different voice_id on
+                // the next hub request.
+                val voiceMode = AtomicReference(repository.voiceModeFlow.first())
+                val hubBaseUrl = AtomicReference(repository.hubBaseUrlFlow.first())
+                val mimvoxGenderEnabled = AtomicBoolean(repository.mimvoxGenderEnabledFlow.first())
+                val mimvoxFemaleVoice1 = AtomicReference(repository.mimvoxFemaleVoice1Flow.first())
+                val mimvoxFemaleVoice2 = AtomicReference(repository.mimvoxFemaleVoice2Flow.first())
+                val mimvoxMaleVoice = AtomicReference(repository.mimvoxMaleVoiceFlow.first())
+                val mimvoxFixedVoice = AtomicReference(repository.mimvoxFixedVoiceFlow.first())
+                val mimvoxAutoFallback = AtomicBoolean(repository.mimvoxAutoFallbackFlow.first())
+                // Declared here (was next to the audio callback)
+                // so applyVoiceMode can suppress the first-audio
+                // latency seed after a Mimvox -> Gemini switch:
+                // measuring from session start then would seed a
+                // bogus 18 s delay.
+                val firstTranslatedAudioMeasured = AtomicBoolean(false)
+                fun mimvoxVoiceForSlot(slot: String): String = when (slot) {
+                    "FEMALE_1" -> mimvoxFemaleVoice1.get()
+                    "FEMALE_2" -> mimvoxFemaleVoice2.get()
+                    else -> mimvoxMaleVoice.get()
+                }
+                Log.i(TAG, "FIX59 voice mode=${voiceMode.get()} hub=${hubBaseUrl.get()} mimvoxGender=${mimvoxGenderEnabled.get()} mimvoxF1=${mimvoxFemaleVoice1.get()} mimvoxF2=${mimvoxFemaleVoice2.get()} mimvoxMale=${mimvoxMaleVoice.get()} mimvoxFixed=${mimvoxFixedVoice.get()} autoFallback=${mimvoxAutoFallback.get()}")
+
+                // Probe the hub so a dead PC / disabled Mimvox
+                // API is reported the moment Mimvox mode starts,
+                // not only when the first sentence fails.
+                fun probeMimvox(reason: String) {
+                    serviceScope.launch {
+                        val result = MimvoxClient.fetchVoices(hubBaseUrl.get())
+                        Log.i(TAG, "FIX59 Mimvox probe ($reason): status=${result.status} voices=${result.voices.size} error='${result.error}'")
+                        if (voiceMode.get() != UserPreferencesRepository.VOICE_MODE_MIMVOX) return@launch
+                        if (result.status != MimvoxClient.Status.READY) {
+                            mimvoxEngine?.reportExternalError(
+                                MimvoxClient.statusText(result, hubBaseUrl.get()) +
+                                    " — bấm Giọng để chuyển về Gemini"
+                            )
+                        }
+                    }
+                }
+
+                fun applyVoiceMode(mode: String, reason: String) {
+                    val prev = voiceMode.getAndSet(mode)
+                    if (mode == UserPreferencesRepository.VOICE_MODE_MIMVOX) {
+                        if (prev == mode && mimvoxEngine?.isRunning() == true) return
+                        if (prev != mode) {
+                            // Drop queued Gemini voice so the two
+                            // voices never overlap.
+                            audioPlayerManager?.clearPendingAudio()
+                        }
+                        // Mimvox audio is already minutes late:
+                        // no initial voice hold, and no persona
+                        // DSP on top of the Mimvox voice (the
+                        // "mimvox" sentinel is a non-empty fixed
+                        // voice, which skips the DSP in the
+                        // player exactly like a preset voice).
+                        audioPlayerManager?.setInitialVoiceDelayMs(0L)
+                        audioPlayerManager?.setFixedDubVoice("mimvox")
+                        if (audioPlayerManager == null) {
+                            Log.w(TAG, "FIX59 Mimvox mode ($reason) but no audio player (subtitle-only mode) — engine not started")
+                            DubbingSessionRepository.setMimvoxStatus(
+                                "Giọng Mimvox cần chế độ có tiếng — đang ở chế độ chỉ phụ đề"
+                            )
+                        } else {
+                            mimvoxEngine?.start()
+                            probeMimvox(reason)
+                        }
+                    } else {
+                        if (prev == mode) return
+                        // Discard the Mimvox queue + abort the
+                        // in-flight job so no Mimvox audio sounds
+                        // over the Gemini voice afterwards.
+                        mimvoxEngine?.stop(reason)
+                        audioPlayerManager?.setFixedDubVoice(activeDubVoice.get())
+                        DubbingSessionRepository.setMimvoxStatus("")
+                        if (prev == UserPreferencesRepository.VOICE_MODE_MIMVOX) {
+                            firstTranslatedAudioMeasured.set(true)
+                        }
+                    }
+                    Log.i(TAG, "FIX59 voice mode $prev -> $mode ($reason)")
+                }
+
+                mimvoxEngine?.stop("new-session")
+                mimvoxEngine = MimvoxDubEngine(
+                    context = applicationContext,
+                    hubUrlProvider = { hubBaseUrl.get() },
+                    voiceResolver = {
+                        if (mimvoxGenderEnabled.get()) {
+                            // Slot at sentence-completion time;
+                            // UNCERTAIN utterances never update
+                            // lastClassifiedSlot, so an unclear
+                            // speaker keeps the previous slot.
+                            val slot = lastClassifiedSlot.get()
+                            slot to mimvoxVoiceForSlot(slot)
+                        } else {
+                            "FIXED" to mimvoxFixedVoice.get()
+                        }
+                    },
+                    playerProvider = { audioPlayerManager },
+                    onStatus = { status ->
+                        DubbingSessionRepository.setMimvoxStatus(status)
+                    },
+                    onHardFailure = { failure ->
+                        // Default OFF: never switch voices on
+                        // our own. Only the user's opt-in
+                        // auto-fallback lands here.
+                        if (mimvoxAutoFallback.get() &&
+                            voiceMode.get() == UserPreferencesRepository.VOICE_MODE_MIMVOX
+                        ) {
+                            Log.w(TAG, "FIX59 Mimvox hard failure ($failure) — auto-fallback to Gemini voice (user opt-in)")
+                            serviceScope.launch {
+                                try {
+                                    repository.updateVoiceMode(
+                                        UserPreferencesRepository.VOICE_MODE_GEMINI
+                                    )
+                                } catch (_: Exception) {
+                                }
+                            }
+                            applyVoiceMode(
+                                UserPreferencesRepository.VOICE_MODE_GEMINI,
+                                "auto-fallback:$failure"
+                            )
+                            DubbingSessionRepository.setConnectionStatus(
+                                "Giọng Mimvox lỗi — đã tự chuyển về giọng Gemini"
+                            )
+                        } else {
+                            Log.w(TAG, "FIX59 Mimvox hard failure ($failure) — staying in Mimvox mode (auto-fallback off), user can switch with the Giọng button")
+                        }
+                    }
+                )
                 val dubbingMode = repository.dubbingModeFlow.first()
                 val showDualSubtitles = repository.showDualSubtitlesFlow.first()
                 val externalAppMode = repository.externalAppModeFlow.first()
@@ -573,9 +723,22 @@ class AudioDubbingForegroundService : Service() {
                 fun handleSpeakerDecision(d: SpeakerPitchClassifier.Decision) {
                     Log.i(TAG, "FIX58 utterance #${d.utteranceId} final=${d.final} f0=${"%.1f".format(d.medianF0Hz)}Hz frames=${d.confidentFrames} voiced=${d.voicedMs}ms slot=${d.slot} clusters=${"%.0f".format(d.femaleCluster1Hz)}/${"%.0f".format(d.femaleCluster2Hz)}Hz activeVoice=${activeDubVoice.get()} activeSlot=${activeSpeakerSlot.get()}")
                     if (d.slot == SpeakerPitchClassifier.Slot.UNCERTAIN) return
-                    if (!genderVoiceEnabled.get() || manualVoiceOverride.get()) return
                     val slot = d.slot.name
+                    // FIX59: always track the classified slot —
+                    // Mimvox sentences are assigned by it even
+                    // when the Gemini gender switch is off. An
+                    // UNCERTAIN utterance returns above, so the
+                    // previous slot stands.
                     lastClassifiedSlot.set(slot)
+                    if (voiceMode.get() == UserPreferencesRepository.VOICE_MODE_MIMVOX) {
+                        // No Gemini reconnect for a speaker
+                        // change in Mimvox mode: the next
+                        // sentence simply carries another
+                        // voice_id.
+                        Log.i(TAG, "FIX59 Mimvox speaker slot=$slot (next sentences use voice=${if (mimvoxGenderEnabled.get()) mimvoxVoiceForSlot(slot) else mimvoxFixedVoice.get()})")
+                        return
+                    }
+                    if (!genderVoiceEnabled.get() || manualVoiceOverride.get()) return
                     val voice = voiceForSlot(slot)
                     if (voice == activeDubVoice.get()) {
                         candidateSlot.set("")
@@ -603,7 +766,15 @@ class AudioDubbingForegroundService : Service() {
                 }
 
                 fun feedSpeakerClassifier(pcmData: ByteArray, held: Boolean = false) {
-                    if (!genderVoiceEnabled.get() || manualVoiceOverride.get()) return
+                    // FIX59: the classifier also feeds Mimvox
+                    // slot assignment, so it runs in Mimvox
+                    // gender mode even when the Gemini gender
+                    // switch / manual override would stop it.
+                    val classifierNeeded =
+                        (genderVoiceEnabled.get() && !manualVoiceOverride.get()) ||
+                            (voiceMode.get() == UserPreferencesRepository.VOICE_MODE_MIMVOX &&
+                                mimvoxGenderEnabled.get())
+                    if (!classifierNeeded) return
                     try {
                         val decisions = speakerClassifier.feed(
                             pcmData, SystemClock.elapsedRealtime(), held
@@ -624,12 +795,20 @@ class AudioDubbingForegroundService : Service() {
                             Log.i(TAG, "FIX58 manual voice request: kind=${req.kind} voice='${req.voiceId}' slot=${req.slot} active='${activeDubVoice.get()}' (${activeSpeakerSlot.get()})")
                             when (req.kind) {
                                 "auto" -> {
+                                    applyVoiceMode(
+                                        UserPreferencesRepository.VOICE_MODE_GEMINI,
+                                        "manual-auto"
+                                    )
                                     genderVoiceEnabled.set(true)
                                     manualVoiceOverride.set(false)
                                     val slot = lastClassifiedSlot.get()
                                     requestVoiceSwitch(slot, voiceForSlot(slot), "manual-auto", immediate = true)
                                 }
                                 "fixed" -> {
+                                    applyVoiceMode(
+                                        UserPreferencesRepository.VOICE_MODE_GEMINI,
+                                        "manual-fixed"
+                                    )
                                     genderVoiceEnabled.set(false)
                                     manualVoiceOverride.set(true)
                                     requestVoiceSwitch(
@@ -643,11 +822,37 @@ class AudioDubbingForegroundService : Service() {
                                         "FEMALE_2" -> femaleVoice2.set(req.voiceId)
                                         "MALE" -> maleVoice.set(req.voiceId)
                                     }
-                                    if (genderVoiceEnabled.get() && !manualVoiceOverride.get() &&
+                                    if (voiceMode.get() == UserPreferencesRepository.VOICE_MODE_GEMINI &&
+                                        genderVoiceEnabled.get() && !manualVoiceOverride.get() &&
                                         activeSpeakerSlot.get() == req.slot
                                     ) {
                                         requestVoiceSwitch(req.slot, req.voiceId, "manual-slot", immediate = true)
                                     }
+                                }
+                                // FIX59: Mimvox picks. None of
+                                // these reconnects Gemini.
+                                "mimvox_auto" -> {
+                                    mimvoxGenderEnabled.set(true)
+                                    applyVoiceMode(
+                                        UserPreferencesRepository.VOICE_MODE_MIMVOX,
+                                        "manual-mimvox-auto"
+                                    )
+                                }
+                                "mimvox_fixed" -> {
+                                    mimvoxFixedVoice.set(req.voiceId)
+                                    mimvoxGenderEnabled.set(false)
+                                    applyVoiceMode(
+                                        UserPreferencesRepository.VOICE_MODE_MIMVOX,
+                                        "manual-mimvox-fixed"
+                                    )
+                                }
+                                "mimvox_slot" -> {
+                                    when (req.slot) {
+                                        "FEMALE_1" -> mimvoxFemaleVoice1.set(req.voiceId)
+                                        "FEMALE_2" -> mimvoxFemaleVoice2.set(req.voiceId)
+                                        "MALE" -> mimvoxMaleVoice.set(req.voiceId)
+                                    }
+                                    Log.i(TAG, "FIX59 Mimvox slot ${req.slot} -> ${req.voiceId} (applies from the next sentence)")
                                 }
                             }
                         }
@@ -659,6 +864,12 @@ class AudioDubbingForegroundService : Service() {
                             reconnectNow("voice-switch-retry")
                             continue
                         }
+                        // FIX59: no Gemini voice reconnects
+                        // while Mimvox is the speaking voice. A
+                        // pending desired voice is applied when
+                        // the user switches back to Gemini (the
+                        // manual pick re-requests it then).
+                        if (voiceMode.get() == UserPreferencesRepository.VOICE_MODE_MIMVOX) continue
                         val desired = desiredDubVoice.get()
                         if (desired == activeDubVoice.get() &&
                             desiredSpeakerSlot.get() == activeSpeakerSlot.get()
@@ -748,7 +959,13 @@ class AudioDubbingForegroundService : Service() {
                     // persona DSP (set once per session, next to
                     // setVoicePersona — NOT live-collected: the model
                     // voice is fixed at setup).
-                    audioPlayerManager?.setFixedDubVoice(activeDubVoice.get()) // FIX58: active (gender/manual) voice
+                    // FIX58: active (gender/manual) voice.
+                    // FIX59: in Mimvox mode the "mimvox" sentinel
+                    // skips the persona DSP for Mimvox audio.
+                    audioPlayerManager?.setFixedDubVoice(
+                        if (voiceMode.get() == UserPreferencesRepository.VOICE_MODE_MIMVOX) "mimvox"
+                        else activeDubVoice.get()
+                    )
                     audioPlayerManager?.setDubbingAudio(volumeRatio, isDubbingMuted)
                     audioPlayerManager?.setOriginalMediaAudio(originalVolume, isOriginalMuted)
                     applyEffectivePlaybackSpeed()
@@ -789,6 +1006,17 @@ class AudioDubbingForegroundService : Service() {
                         }
                         Log.i(TAG, "Voice-filter mode on: background player started (notification stream)")
                     }
+                }
+
+                // FIX59: session starts in Mimvox mode — start
+                // the engine now that the player exists (and
+                // probe the hub so a dead PC is reported at
+                // once). In Gemini mode this is a no-op.
+                if (voiceMode.get() == UserPreferencesRepository.VOICE_MODE_MIMVOX) {
+                    applyVoiceMode(
+                        UserPreferencesRepository.VOICE_MODE_MIMVOX,
+                        "session-start"
+                    )
                 }
 
                 webSocketManager?.onStatusChanged = { status ->
@@ -906,6 +1134,13 @@ class AudioDubbingForegroundService : Service() {
                     lastOutputAtMs.set(SystemClock.elapsedRealtime())
                     burstTranslatedText.append(textDelta)
                     DubbingSessionRepository.appendSubtitleText(textDelta)
+                    // FIX59: in Mimvox mode the Vietnamese
+                    // transcription is also accumulated into
+                    // complete sentences for Mimvox to read.
+                    // The bubble above stays real-time either way.
+                    if (voiceMode.get() == UserPreferencesRepository.VOICE_MODE_MIMVOX) {
+                        mimvoxEngine?.onTranslatedDelta(textDelta)
+                    }
                 }
 
                 webSocketManager?.onSourceTextReceived = { sourceChunk ->
@@ -956,6 +1191,12 @@ class AudioDubbingForegroundService : Service() {
                 webSocketManager?.onTurnComplete = {
                     // FIX28: a completed turn is translated output too.
                     lastOutputAtMs.set(SystemClock.elapsedRealtime())
+                    // FIX59: a completed turn ends the current
+                    // Mimvox sentence (the engine's noise filter
+                    // still applies before anything is queued).
+                    if (voiceMode.get() == UserPreferencesRepository.VOICE_MODE_MIMVOX) {
+                        mimvoxEngine?.flushBuffer("turn-complete")
+                    }
                     // FIX21 safety net: if the whole turn was only non-verbal
                     // noise (a pain cry, a groan, laughter...), drop its
                     // queued audio and clear the subtitle at once instead of
@@ -979,9 +1220,12 @@ class AudioDubbingForegroundService : Service() {
 
                 var activeDubbingMode = dubbingMode
                 val firstAudioSentAtMs = AtomicLong(0L)
-                val firstTranslatedAudioMeasured = AtomicBoolean(false)
+                // firstTranslatedAudioMeasured is declared with
+                // the FIX59 Mimvox state above (applyVoiceMode
+                // needs it).
+                var mimvoxDroppedVoiceChunks = 0
 
-                webSocketManager?.onBinaryMessageReceived = { audioChunk ->
+                webSocketManager?.onBinaryMessageReceived = onBinary@{ audioChunk ->
                     // FIX56: the model streams digital-silence padding
                     // chunks while it has nothing to say (98% of
                     // chunks in the FIX53 test). Silence proves
@@ -996,6 +1240,27 @@ class AudioDubbingForegroundService : Service() {
                     // FIX28: translated audio proves the key is alive.
                     if (isVoiceChunk) {
                         lastOutputAtMs.set(SystemClock.elapsedRealtime())
+                    }
+                    // FIX59: in Mimvox mode Gemini's own voice
+                    // must never sound — Mimvox reads the
+                    // transcription instead, and two voices
+                    // overlapping would be unintelligible (and
+                    // the echo gate would hold the mic for the
+                    // wrong voice). Drop every output chunk
+                    // here, before the latency/burst/playback
+                    // path; liveness above still counts, so the
+                    // stall/rotation watchdogs behave exactly
+                    // as in Gemini mode.
+                    if (voiceMode.get() == UserPreferencesRepository.VOICE_MODE_MIMVOX) {
+                        if (isVoiceChunk) {
+                            mimvoxDroppedVoiceChunks++
+                            if (mimvoxDroppedVoiceChunks == 1 ||
+                                mimvoxDroppedVoiceChunks % 100 == 0
+                            ) {
+                                Log.i(TAG, "FIX59 Mimvox mode: dropped $mimvoxDroppedVoiceChunks Gemini voice chunks so far (Mimvox is the speaking voice)")
+                            }
+                        }
+                        return@onBinary
                     }
                     if (isVoiceChunk && !firstTranslatedAudioMeasured.get()) {
                         val sentAt = firstAudioSentAtMs.get()
@@ -1263,6 +1528,50 @@ class AudioDubbingForegroundService : Service() {
                         repository.externalAppModeFlow.collect { enabled ->
                             activeExternalMode = enabled
                             if (enabled) audioPlayerManager?.setInitialVoiceDelayMs(0L)
+                        }
+                    }
+
+                    // 8. FIX59: Mimvox preferences live — hub
+                    // address, assignments, auto-fallback, and
+                    // the voice mode itself (Settings switch).
+                    // Mode changes go through applyVoiceMode,
+                    // which is idempotent, so the picker writing
+                    // the preference and also sending a manual
+                    // request cannot double-apply.
+                    launch {
+                        repository.hubBaseUrlFlow.collect { url ->
+                            if (url != hubBaseUrl.get()) {
+                                hubBaseUrl.set(url)
+                                Log.i(TAG, "FIX59 hub address changed live: $url")
+                                if (voiceMode.get() == UserPreferencesRepository.VOICE_MODE_MIMVOX) {
+                                    probeMimvox("hub-address-changed")
+                                }
+                            }
+                        }
+                    }
+                    launch {
+                        repository.mimvoxGenderEnabledFlow.collect { mimvoxGenderEnabled.set(it) }
+                    }
+                    launch {
+                        repository.mimvoxFemaleVoice1Flow.collect { mimvoxFemaleVoice1.set(it) }
+                    }
+                    launch {
+                        repository.mimvoxFemaleVoice2Flow.collect { mimvoxFemaleVoice2.set(it) }
+                    }
+                    launch {
+                        repository.mimvoxMaleVoiceFlow.collect { mimvoxMaleVoice.set(it) }
+                    }
+                    launch {
+                        repository.mimvoxFixedVoiceFlow.collect { mimvoxFixedVoice.set(it) }
+                    }
+                    launch {
+                        repository.mimvoxAutoFallbackFlow.collect { mimvoxAutoFallback.set(it) }
+                    }
+                    launch {
+                        repository.voiceModeFlow.collect { mode ->
+                            if (mode != voiceMode.get()) {
+                                applyVoiceMode(mode, "settings")
+                            }
                         }
                     }
                 }
@@ -1688,6 +1997,11 @@ class AudioDubbingForegroundService : Service() {
         levelWatchdogJob = null
         voiceSwitchJob?.cancel()
         voiceSwitchJob = null
+
+        // FIX59: stop the Mimvox engine with the session — no
+        // queued sentence may be read after the user stopped.
+        mimvoxEngine?.stop("session-stop")
+        mimvoxEngine = null
 
         mediaProjection?.stop()
         mediaProjection = null

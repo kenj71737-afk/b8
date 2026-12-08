@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.alad.app.R
 import com.alad.app.BrowserActivity
+import com.alad.app.data.repository.UserPreferencesRepository
 import com.alad.app.presentation.voice.GeminiVoicePicker
 import com.alad.app.presentation.voice.voiceDisplayName
 import com.alad.app.ui.theme.*
@@ -80,6 +81,15 @@ fun MainScreen(
     val femaleVoice2 by viewModel.femaleVoice2.collectAsState()
     val maleVoice by viewModel.maleVoice.collectAsState()
     val activeDubVoice by viewModel.activeDubVoice.collectAsState()
+    // FIX59: Mimvox voice mode + queue status.
+    val voiceMode by viewModel.voiceMode.collectAsState()
+    val hubBaseUrl by viewModel.hubBaseUrl.collectAsState()
+    val mimvoxGenderEnabled by viewModel.mimvoxGenderEnabled.collectAsState()
+    val mimvoxFemaleVoice1 by viewModel.mimvoxFemaleVoice1.collectAsState()
+    val mimvoxFemaleVoice2 by viewModel.mimvoxFemaleVoice2.collectAsState()
+    val mimvoxMaleVoice by viewModel.mimvoxMaleVoice.collectAsState()
+    val mimvoxFixedVoice by viewModel.mimvoxFixedVoice.collectAsState()
+    val mimvoxStatus by viewModel.mimvoxStatus.collectAsState()
     val selectedMode by viewModel.dubbingMode.collectAsState()
     val targetLang by viewModel.targetLang.collectAsState()
     val targetDialect by viewModel.targetDialect.collectAsState()
@@ -203,6 +213,22 @@ fun MainScreen(
                     showVoiceDialog = false
                 },
                 onSlotVoice = { slot, voiceId -> viewModel.pickSlotVoice(slot, voiceId) },
+                voiceMode = voiceMode,
+                hubUrl = hubBaseUrl,
+                mimvoxGenderEnabled = mimvoxGenderEnabled,
+                mimvoxFemaleVoice1 = mimvoxFemaleVoice1,
+                mimvoxFemaleVoice2 = mimvoxFemaleVoice2,
+                mimvoxMaleVoice = mimvoxMaleVoice,
+                mimvoxFixedVoice = mimvoxFixedVoice,
+                mimvoxStatus = mimvoxStatus,
+                onMimvoxAuto = { viewModel.pickMimvoxAutoVoice() },
+                onMimvoxFixedVoice = {
+                    viewModel.pickMimvoxFixedVoice(it)
+                    showVoiceDialog = false
+                },
+                onMimvoxSlotVoice = { slot, voiceId ->
+                    viewModel.pickMimvoxSlotVoice(slot, voiceId)
+                },
                 onClose = { showVoiceDialog = false }
             )
         }
@@ -355,14 +381,21 @@ fun MainScreen(
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Giọng Gemini", color = Color.White, fontWeight = FontWeight.Bold)
+                            Text("Giọng lồng tiếng", color = Color.White, fontWeight = FontWeight.Bold)
                             Text(
                                 when {
+                                    voiceMode == UserPreferencesRepository.VOICE_MODE_MIMVOX && mimvoxStatus.isNotEmpty() ->
+                                        mimvoxStatus
+                                    voiceMode == UserPreferencesRepository.VOICE_MODE_MIMVOX ->
+                                        if (mimvoxGenderEnabled)
+                                            "Giọng Mimvox theo giới tính: Nữ 1 $mimvoxFemaleVoice1 • Nữ 2 $mimvoxFemaleVoice2 • Nam $mimvoxMaleVoice (trễ hàng phút)"
+                                        else
+                                            "Giọng Mimvox cố định: $mimvoxFixedVoice (trễ hàng phút) — bấm để đổi"
                                     isConnected && activeDubVoice.isNotEmpty() ->
-                                        "Đang đọc: ${voiceDisplayName(activeDubVoice)}" +
+                                        "Đang đọc bằng giọng Gemini: ${voiceDisplayName(activeDubVoice)}" +
                                             if (genderVoiceEnabled) " • tự đổi theo giới tính người nói" else " • bấm để đổi giọng ngay"
                                     genderVoiceEnabled ->
-                                        "Tự động theo giới tính: Nữ 1 ${voiceDisplayName(femaleVoice1)} • Nữ 2 ${voiceDisplayName(femaleVoice2)} • Nam ${voiceDisplayName(maleVoice)}"
+                                        "Giọng Gemini theo giới tính: Nữ 1 ${voiceDisplayName(femaleVoice1)} • Nữ 2 ${voiceDisplayName(femaleVoice2)} • Nam ${voiceDisplayName(maleVoice)}"
                                     selectedDubVoice.isEmpty() ->
                                         "Đang giữ giọng diễn viên gốc — bấm để chọn giọng Gemini"
                                     else ->

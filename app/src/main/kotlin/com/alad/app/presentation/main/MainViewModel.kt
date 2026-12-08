@@ -96,6 +96,23 @@ class MainViewModel(private val repository: UserPreferencesRepository) : ViewMod
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferencesRepository.DEFAULT_MALE_VOICE)
     val activeDubVoice: StateFlow<String> = DubbingSessionRepository.activeDubVoice
 
+    // FIX59: Mimvox voice mode state for the picker + card.
+    val voiceMode: StateFlow<String> = repository.voiceModeFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferencesRepository.VOICE_MODE_GEMINI)
+    val hubBaseUrl: StateFlow<String> = repository.hubBaseUrlFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferencesRepository.DEFAULT_HUB_BASE_URL)
+    val mimvoxGenderEnabled: StateFlow<Boolean> = repository.mimvoxGenderEnabledFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+    val mimvoxFemaleVoice1: StateFlow<String> = repository.mimvoxFemaleVoice1Flow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferencesRepository.DEFAULT_MIMVOX_FEMALE_VOICE_1)
+    val mimvoxFemaleVoice2: StateFlow<String> = repository.mimvoxFemaleVoice2Flow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferencesRepository.DEFAULT_MIMVOX_FEMALE_VOICE_2)
+    val mimvoxMaleVoice: StateFlow<String> = repository.mimvoxMaleVoiceFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferencesRepository.DEFAULT_MIMVOX_MALE_VOICE)
+    val mimvoxFixedVoice: StateFlow<String> = repository.mimvoxFixedVoiceFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferencesRepository.DEFAULT_MIMVOX_FIXED_VOICE)
+    val mimvoxStatus: StateFlow<String> = DubbingSessionRepository.mimvoxStatus
+
     init {
         viewModelScope.launch(exceptionHandler) {
             try {
@@ -270,6 +287,7 @@ class MainViewModel(private val repository: UserPreferencesRepository) : ViewMod
     fun pickAutoGenderVoice() {
         viewModelScope.launch(exceptionHandler) {
             try {
+                repository.updateVoiceMode(UserPreferencesRepository.VOICE_MODE_GEMINI)
                 repository.updateGenderVoiceEnabled(true)
                 if (dubVoice.value.isEmpty()) {
                     repository.updateDubVoice(UserPreferencesRepository.DEFAULT_DUB_VOICE)
@@ -286,6 +304,7 @@ class MainViewModel(private val repository: UserPreferencesRepository) : ViewMod
     fun pickFixedGeminiVoice(voiceId: String) {
         viewModelScope.launch(exceptionHandler) {
             try {
+                repository.updateVoiceMode(UserPreferencesRepository.VOICE_MODE_GEMINI)
                 repository.updateGenderVoiceEnabled(false)
                 repository.updateDubVoice(voiceId)
                 DubbingSessionRepository.requestManualVoice(
@@ -312,6 +331,63 @@ class MainViewModel(private val repository: UserPreferencesRepository) : ViewMod
                 )
             } catch (e: Exception) {
                 Log.e("MainViewModel", "Failed to pick slot voice", e)
+            }
+        }
+    }
+
+    /**
+     * FIX59 Mimvox picker actions. Like the Gemini picks, each
+     * writes preferences immediately and asks the running
+     * service to apply now; switching to Mimvox never
+     * reconnects the Gemini session (translation continues,
+     * only the speaking voice changes).
+     */
+    fun pickMimvoxAutoVoice() {
+        viewModelScope.launch(exceptionHandler) {
+            try {
+                repository.updateMimvoxGenderEnabled(true)
+                repository.updateVoiceMode(UserPreferencesRepository.VOICE_MODE_MIMVOX)
+                DubbingSessionRepository.requestManualVoice(
+                    DubbingSessionRepository.ManualVoiceRequest(kind = "mimvox_auto")
+                )
+            } catch (e: Exception) {
+                Log.e("MainViewModel", "Failed to enable Mimvox gender voice", e)
+            }
+        }
+    }
+
+    fun pickMimvoxFixedVoice(voiceId: String) {
+        viewModelScope.launch(exceptionHandler) {
+            try {
+                repository.updateMimvoxFixedVoice(voiceId)
+                repository.updateMimvoxGenderEnabled(false)
+                repository.updateVoiceMode(UserPreferencesRepository.VOICE_MODE_MIMVOX)
+                DubbingSessionRepository.requestManualVoice(
+                    DubbingSessionRepository.ManualVoiceRequest(
+                        kind = "mimvox_fixed", voiceId = voiceId
+                    )
+                )
+            } catch (e: Exception) {
+                Log.e("MainViewModel", "Failed to pick fixed Mimvox voice", e)
+            }
+        }
+    }
+
+    fun pickMimvoxSlotVoice(slot: String, voiceId: String) {
+        viewModelScope.launch(exceptionHandler) {
+            try {
+                when (slot) {
+                    "FEMALE_1" -> repository.updateMimvoxFemaleVoice1(voiceId)
+                    "FEMALE_2" -> repository.updateMimvoxFemaleVoice2(voiceId)
+                    "MALE" -> repository.updateMimvoxMaleVoice(voiceId)
+                }
+                DubbingSessionRepository.requestManualVoice(
+                    DubbingSessionRepository.ManualVoiceRequest(
+                        kind = "mimvox_slot", voiceId = voiceId, slot = slot
+                    )
+                )
+            } catch (e: Exception) {
+                Log.e("MainViewModel", "Failed to pick Mimvox slot voice", e)
             }
         }
     }

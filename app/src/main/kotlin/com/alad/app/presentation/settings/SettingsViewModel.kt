@@ -50,6 +50,24 @@ class SettingsViewModel(private val repository: UserPreferencesRepository) : Vie
     private val _maleVoice = MutableStateFlow(UserPreferencesRepository.DEFAULT_MALE_VOICE)
     val maleVoice: StateFlow<String> = _maleVoice.asStateFlow()
 
+    // FIX59: Mimvox voice mode + hub address + assignments.
+    private val _voiceMode = MutableStateFlow(UserPreferencesRepository.VOICE_MODE_GEMINI)
+    val voiceMode: StateFlow<String> = _voiceMode.asStateFlow()
+    private val _hubBaseUrl = MutableStateFlow(UserPreferencesRepository.DEFAULT_HUB_BASE_URL)
+    val hubBaseUrl: StateFlow<String> = _hubBaseUrl.asStateFlow()
+    private val _mimvoxGenderEnabled = MutableStateFlow(true)
+    val mimvoxGenderEnabled: StateFlow<Boolean> = _mimvoxGenderEnabled.asStateFlow()
+    private val _mimvoxFemaleVoice1 = MutableStateFlow(UserPreferencesRepository.DEFAULT_MIMVOX_FEMALE_VOICE_1)
+    val mimvoxFemaleVoice1: StateFlow<String> = _mimvoxFemaleVoice1.asStateFlow()
+    private val _mimvoxFemaleVoice2 = MutableStateFlow(UserPreferencesRepository.DEFAULT_MIMVOX_FEMALE_VOICE_2)
+    val mimvoxFemaleVoice2: StateFlow<String> = _mimvoxFemaleVoice2.asStateFlow()
+    private val _mimvoxMaleVoice = MutableStateFlow(UserPreferencesRepository.DEFAULT_MIMVOX_MALE_VOICE)
+    val mimvoxMaleVoice: StateFlow<String> = _mimvoxMaleVoice.asStateFlow()
+    private val _mimvoxFixedVoice = MutableStateFlow(UserPreferencesRepository.DEFAULT_MIMVOX_FIXED_VOICE)
+    val mimvoxFixedVoice: StateFlow<String> = _mimvoxFixedVoice.asStateFlow()
+    private val _mimvoxAutoFallback = MutableStateFlow(false)
+    val mimvoxAutoFallback: StateFlow<Boolean> = _mimvoxAutoFallback.asStateFlow()
+
     private val _dubbingMode = MutableStateFlow(UserPreferencesRepository.MODE_HYBRID)
     val dubbingMode: StateFlow<String> = _dubbingMode.asStateFlow()
 
@@ -70,6 +88,14 @@ class SettingsViewModel(private val repository: UserPreferencesRepository) : Vie
                 _femaleVoice1.value = repository.femaleVoice1Flow.first()
                 _femaleVoice2.value = repository.femaleVoice2Flow.first()
                 _maleVoice.value = repository.maleVoiceFlow.first()
+                _voiceMode.value = repository.voiceModeFlow.first()
+                _hubBaseUrl.value = repository.hubBaseUrlFlow.first()
+                _mimvoxGenderEnabled.value = repository.mimvoxGenderEnabledFlow.first()
+                _mimvoxFemaleVoice1.value = repository.mimvoxFemaleVoice1Flow.first()
+                _mimvoxFemaleVoice2.value = repository.mimvoxFemaleVoice2Flow.first()
+                _mimvoxMaleVoice.value = repository.mimvoxMaleVoiceFlow.first()
+                _mimvoxFixedVoice.value = repository.mimvoxFixedVoiceFlow.first()
+                _mimvoxAutoFallback.value = repository.mimvoxAutoFallbackFlow.first()
                 _dubbingMode.value = repository.dubbingModeFlow.first()
                 _showDualSubtitles.value = repository.showDualSubtitlesFlow.first()
             } catch (e: Exception) {
@@ -134,6 +160,23 @@ class SettingsViewModel(private val repository: UserPreferencesRepository) : Vie
         viewModelScope.launch(exceptionHandler) { repository.updateMaleVoice(voice) }
     }
 
+    // FIX59: write-through like the voice pickers, so a running
+    // session picks the change up live through its collectors.
+    fun updateVoiceMode(mode: String) {
+        _voiceMode.value = mode
+        viewModelScope.launch(exceptionHandler) { repository.updateVoiceMode(mode) }
+    }
+
+    fun updateHubBaseUrl(url: String) {
+        _hubBaseUrl.value = url
+        viewModelScope.launch(exceptionHandler) { repository.updateHubBaseUrl(url) }
+    }
+
+    fun updateMimvoxAutoFallback(enabled: Boolean) {
+        _mimvoxAutoFallback.value = enabled
+        viewModelScope.launch(exceptionHandler) { repository.updateMimvoxAutoFallback(enabled) }
+    }
+
     fun updateDubbingMode(mode: String) {
         _dubbingMode.value = mode
         viewModelScope.launch(exceptionHandler) {
@@ -160,6 +203,9 @@ class SettingsViewModel(private val repository: UserPreferencesRepository) : Vie
                 repository.updateFemaleVoice1(_femaleVoice1.value)
                 repository.updateFemaleVoice2(_femaleVoice2.value)
                 repository.updateMaleVoice(_maleVoice.value)
+                repository.updateVoiceMode(_voiceMode.value)
+                repository.updateHubBaseUrl(_hubBaseUrl.value)
+                repository.updateMimvoxAutoFallback(_mimvoxAutoFallback.value)
                 repository.updateDubbingMode(_dubbingMode.value)
                 repository.updateShowDualSubtitles(_showDualSubtitles.value)
             } catch (e: Exception) {

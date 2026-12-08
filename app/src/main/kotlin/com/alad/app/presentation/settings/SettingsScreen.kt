@@ -29,6 +29,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.alad.app.R
+import com.alad.app.core.mimvox.MimvoxClient
 import com.alad.app.data.repository.UserPreferencesRepository
 import com.alad.app.ui.theme.*
 import kotlinx.coroutines.launch
@@ -50,6 +51,15 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit = {}) {
     val femaleVoice1 by viewModel.femaleVoice1.collectAsState()
     val femaleVoice2 by viewModel.femaleVoice2.collectAsState()
     val maleVoice by viewModel.maleVoice.collectAsState()
+    // FIX59: Mimvox mode + hub address.
+    val voiceMode by viewModel.voiceMode.collectAsState()
+    val hubBaseUrl by viewModel.hubBaseUrl.collectAsState()
+    val mimvoxGenderEnabled by viewModel.mimvoxGenderEnabled.collectAsState()
+    val mimvoxFemaleVoice1 by viewModel.mimvoxFemaleVoice1.collectAsState()
+    val mimvoxFemaleVoice2 by viewModel.mimvoxFemaleVoice2.collectAsState()
+    val mimvoxMaleVoice by viewModel.mimvoxMaleVoice.collectAsState()
+    val mimvoxFixedVoice by viewModel.mimvoxFixedVoice.collectAsState()
+    val mimvoxAutoFallback by viewModel.mimvoxAutoFallback.collectAsState()
     val selectedMode by viewModel.dubbingMode.collectAsState()
     val showDualSubtitles by viewModel.showDualSubtitles.collectAsState()
 
@@ -531,6 +541,189 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit = {}) {
                     }
                 }
 
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // FIX59: Mimvox voice on the PC. Gemini still
+                // translates; Mimvox (through the hub bridge on
+                // the home LAN) speaks instead, minutes behind
+                // the picture. The hub address lives here; voice
+                // assignment lives in the "Giọng lồng tiếng"
+                // picker (main screen + floating pill), which
+                // lists the real voices from the hub.
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(24.dp),
+                    borderColor = NeonPurple,
+                    borderAlpha = 0.30f
+                ) {
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(NeonPurple.copy(alpha = 0.15f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.RecordVoiceOver,
+                                    contentDescription = null,
+                                    tint = NeonPurple,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "Giọng Mimvox (máy tính)",
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    fontSize = 16.sp
+                                )
+                                Text(
+                                    text = "Gemini dịch, Mimvox trên máy tính đọc — trễ hàng phút",
+                                    color = TextSecondary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "Máy tính đọc chậm (câu 5 giây chờ khoảng 1–1,5 phút) nên giọng Mimvox " +
+                                "luôn trễ hàng phút so với hình; phụ đề vẫn hiện ngay. App tự gộp câu " +
+                                "đang chờ và bỏ câu cũ nhất khi trễ ước tính quá 4 phút. Máy tính tắt " +
+                                "hoặc Mimvox chưa bật API nội bộ thì không có giọng Mimvox — chuyển về " +
+                                "giọng Gemini bằng nút Giọng ở màn hình chính / pill nổi.",
+                            color = TextSecondary,
+                            fontSize = 12.sp
+                        )
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Dùng giọng Mimvox",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp
+                                )
+                                Text(
+                                    text = if (voiceMode == UserPreferencesRepository.VOICE_MODE_MIMVOX)
+                                        "Đang dùng giọng Mimvox trên máy tính"
+                                    else
+                                        "Đang dùng giọng Gemini trên điện thoại",
+                                    color = TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Switch(
+                                checked = voiceMode == UserPreferencesRepository.VOICE_MODE_MIMVOX,
+                                onCheckedChange = { enabled ->
+                                    viewModel.updateVoiceMode(
+                                        if (enabled) UserPreferencesRepository.VOICE_MODE_MIMVOX
+                                        else UserPreferencesRepository.VOICE_MODE_GEMINI
+                                    )
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = NeonPurple,
+                                    uncheckedThumbColor = Color.Gray,
+                                    uncheckedTrackColor = Color.White.copy(alpha = 0.1f)
+                                )
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "Địa chỉ hub trên máy tính",
+                            color = TextSecondary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = hubBaseUrl,
+                            onValueChange = viewModel::updateHubBaseUrl,
+                            placeholder = {
+                                Text(
+                                    UserPreferencesRepository.DEFAULT_HUB_BASE_URL,
+                                    color = TextSecondary.copy(alpha = 0.6f)
+                                )
+                            },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = Color(0x25FFFFFF),
+                                unfocusedContainerColor = Color(0x12FFFFFF),
+                                focusedBorderColor = NeonPurple,
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.15f),
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White
+                            )
+                        )
+                        val hubUrlError = MimvoxClient.validateHubUrl(hubBaseUrl)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = hubUrlError
+                                ?: "Địa chỉ hợp lệ. Nếu máy tính đổi IP trong mạng nhà, sửa lại ở đây — không cần cài lại app.",
+                            color = if (hubUrlError != null) Color(0xFFFFB74D) else NeonCyan,
+                            fontSize = 11.sp
+                        )
+
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = if (mimvoxGenderEnabled)
+                                "Gán giọng theo giới tính: Nữ 1 $mimvoxFemaleVoice1 • Nữ 2 $mimvoxFemaleVoice2 • Nam $mimvoxMaleVoice"
+                            else
+                                "Giọng Mimvox cố định cho mọi người nói: $mimvoxFixedVoice",
+                            color = TextSecondary,
+                            fontSize = 12.sp
+                        )
+                        Text(
+                            text = "Đổi gán giọng trong bảng Giọng lồng tiếng (màn hình chính hoặc pill nổi) — danh sách giọng lấy thật từ máy tính.",
+                            color = TextSecondary,
+                            fontSize = 11.sp
+                        )
+
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Tự chuyển về giọng Gemini khi Mimvox lỗi",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp
+                                )
+                                Text(
+                                    text = "Mặc định tắt: giọng không tự đổi, app chỉ báo lỗi và chờ bạn bấm chuyển.",
+                                    color = TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Switch(
+                                checked = mimvoxAutoFallback,
+                                onCheckedChange = { viewModel.updateMimvoxAutoFallback(it) },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = NeonPurple,
+                                    uncheckedThumbColor = Color.Gray,
+                                    uncheckedTrackColor = Color.White.copy(alpha = 0.1f)
+                                )
+                            )
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(16.dp))
 
                 // 2. AI Voice Persona Selection Card

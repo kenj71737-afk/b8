@@ -256,6 +256,28 @@ fun FloatingControllerCapsule(
         initial = UserPreferencesRepository.DEFAULT_DUB_VOICE
     )
     val activeDubVoice by DubbingSessionRepository.activeDubVoice.collectAsState()
+    // FIX59: Mimvox mode state + queue status for the picker
+    // and the status line under the pill.
+    val voiceMode by prefs.voiceModeFlow.collectAsState(
+        initial = UserPreferencesRepository.VOICE_MODE_GEMINI
+    )
+    val hubBaseUrl by prefs.hubBaseUrlFlow.collectAsState(
+        initial = UserPreferencesRepository.DEFAULT_HUB_BASE_URL
+    )
+    val mimvoxGenderEnabled by prefs.mimvoxGenderEnabledFlow.collectAsState(initial = true)
+    val mimvoxFemaleVoice1 by prefs.mimvoxFemaleVoice1Flow.collectAsState(
+        initial = UserPreferencesRepository.DEFAULT_MIMVOX_FEMALE_VOICE_1
+    )
+    val mimvoxFemaleVoice2 by prefs.mimvoxFemaleVoice2Flow.collectAsState(
+        initial = UserPreferencesRepository.DEFAULT_MIMVOX_FEMALE_VOICE_2
+    )
+    val mimvoxMaleVoice by prefs.mimvoxMaleVoiceFlow.collectAsState(
+        initial = UserPreferencesRepository.DEFAULT_MIMVOX_MALE_VOICE
+    )
+    val mimvoxFixedVoice by prefs.mimvoxFixedVoiceFlow.collectAsState(
+        initial = UserPreferencesRepository.DEFAULT_MIMVOX_FIXED_VOICE
+    )
+    val mimvoxStatus by DubbingSessionRepository.mimvoxStatus.collectAsState()
 
     val haptic = LocalHapticFeedback.current
 
@@ -490,6 +512,28 @@ fun FloatingControllerCapsule(
         }
     }
 
+    // FIX59: Mimvox queue/error status under the pill, so the
+    // lag (and a dead hub) is visible without opening anything.
+    if (voiceMode == UserPreferencesRepository.VOICE_MODE_MIMVOX &&
+        mimvoxStatus.isNotEmpty() && !showVoicePicker
+    ) {
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = mimvoxStatus,
+            color = Color.White.copy(alpha = 0.92f),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xE60B1220))
+                .border(
+                    BorderStroke(1.dp, NeonPurple.copy(alpha = 0.55f)),
+                    RoundedCornerShape(10.dp)
+                )
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+    }
+
     if (showVoicePicker) {
         Spacer(modifier = Modifier.height(6.dp))
         GeminiVoicePicker(
@@ -502,6 +546,7 @@ fun FloatingControllerCapsule(
             isRunning = isRunning,
             onAuto = {
                 pickerScope.launch {
+                    prefs.updateVoiceMode(UserPreferencesRepository.VOICE_MODE_GEMINI)
                     prefs.updateGenderVoiceEnabled(true)
                     if (fixedVoice.isEmpty()) {
                         prefs.updateDubVoice(UserPreferencesRepository.DEFAULT_DUB_VOICE)
@@ -513,6 +558,7 @@ fun FloatingControllerCapsule(
             },
             onFixedVoice = { voiceId ->
                 pickerScope.launch {
+                    prefs.updateVoiceMode(UserPreferencesRepository.VOICE_MODE_GEMINI)
                     prefs.updateGenderVoiceEnabled(false)
                     prefs.updateDubVoice(voiceId)
                     DubbingSessionRepository.requestManualVoice(
@@ -537,6 +583,50 @@ fun FloatingControllerCapsule(
                     )
                 }
             },
+            voiceMode = voiceMode,
+            hubUrl = hubBaseUrl,
+            mimvoxGenderEnabled = mimvoxGenderEnabled,
+            mimvoxFemaleVoice1 = mimvoxFemaleVoice1,
+            mimvoxFemaleVoice2 = mimvoxFemaleVoice2,
+            mimvoxMaleVoice = mimvoxMaleVoice,
+            mimvoxFixedVoice = mimvoxFixedVoice,
+            mimvoxStatus = mimvoxStatus,
+            onMimvoxAuto = {
+                pickerScope.launch {
+                    prefs.updateMimvoxGenderEnabled(true)
+                    prefs.updateVoiceMode(UserPreferencesRepository.VOICE_MODE_MIMVOX)
+                    DubbingSessionRepository.requestManualVoice(
+                        DubbingSessionRepository.ManualVoiceRequest(kind = "mimvox_auto")
+                    )
+                }
+            },
+            onMimvoxFixedVoice = { voiceId ->
+                pickerScope.launch {
+                    prefs.updateMimvoxFixedVoice(voiceId)
+                    prefs.updateMimvoxGenderEnabled(false)
+                    prefs.updateVoiceMode(UserPreferencesRepository.VOICE_MODE_MIMVOX)
+                    DubbingSessionRepository.requestManualVoice(
+                        DubbingSessionRepository.ManualVoiceRequest(
+                            kind = "mimvox_fixed", voiceId = voiceId
+                        )
+                    )
+                }
+                showVoicePicker = false
+            },
+            onMimvoxSlotVoice = { slot, voiceId ->
+                pickerScope.launch {
+                    when (slot) {
+                        "FEMALE_1" -> prefs.updateMimvoxFemaleVoice1(voiceId)
+                        "FEMALE_2" -> prefs.updateMimvoxFemaleVoice2(voiceId)
+                        "MALE" -> prefs.updateMimvoxMaleVoice(voiceId)
+                    }
+                    DubbingSessionRepository.requestManualVoice(
+                        DubbingSessionRepository.ManualVoiceRequest(
+                            kind = "mimvox_slot", voiceId = voiceId, slot = slot
+                        )
+                    )
+                }
+            },
             onClose = { showVoicePicker = false }
         )
     }
@@ -552,6 +642,8 @@ fun FloatingCinemaSubtitles(
     val liveSourceSubtitleText by DubbingSessionRepository.liveSourceSubtitleText.collectAsState()
     val showDualSubtitles by DubbingSessionRepository.showDualSubtitles.collectAsState()
     val connectionStatus by DubbingSessionRepository.connectionStatus.collectAsState()
+    // FIX59: Mimvox queue status in the bubble footer.
+    val mimvoxStatus by DubbingSessionRepository.mimvoxStatus.collectAsState()
 
     val infiniteTransition = rememberInfiniteTransition(label = "listening")
     val listeningAlpha by infiniteTransition.animateFloat(
@@ -685,6 +777,20 @@ fun FloatingCinemaSubtitles(
                     color = TextSecondary.copy(alpha = listeningAlpha),
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Medium,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            // FIX59: Mimvox lag/error line — subtitles stay
+            // real-time even though the Mimvox voice lags by
+            // minutes, and a dead hub is visible here too.
+            if (mimvoxStatus.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = mimvoxStatus,
+                    color = NeonPurple,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
                     modifier = Modifier.fillMaxWidth()
                 )
             }

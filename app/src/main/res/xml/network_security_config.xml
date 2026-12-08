@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  FIX59: cleartext for the Mimvox hub bridge.
+
+  The hub runs on the user's PC and is plain HTTP on the home
+  LAN (default http://192.168.1.7:8081); its address is
+  user-configurable in Settings because a PC's LAN address can
+  change. Android's network security config matches cleartext
+  per host name only - it cannot express a private CIDR range
+  (192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12) - so pinning
+  cleartext to one IP here would silently break the hub the
+  moment the PC gets a different LAN address (exactly the
+  DubLive allowlist trap, which needed a rebuild per IP).
+
+  The platform config therefore permits cleartext, and the
+  real boundary is enforced in code instead:
+  MimvoxClient.normalizeHubUrl only accepts an http:// hub URL
+  whose host is private / loopback / link-local / .local; a
+  public host must use https://. No other cleartext endpoint
+  exists in the app - Gemini Live is wss/https - so nothing
+  else can use this permission.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

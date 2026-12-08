@@ -43,12 +43,31 @@ object DubbingSessionRepository {
         _activeSpeakerSlot.value = slot
     }
 
+    // FIX59: Mimvox queue/error status line ("Giọng Mimvox:
+    // chờ N câu, trễ ~X phút", hub unreachable, API off...),
+    // shown on the main screen card, the floating pill and the
+    // subtitle bubble. Empty = Gemini voice mode (or no
+    // session), so the UI simply hides the line.
+    private val _mimvoxStatus = MutableStateFlow("")
+    val mimvoxStatus: StateFlow<String> = _mimvoxStatus.asStateFlow()
+
+    fun setMimvoxStatus(status: String) {
+        _mimvoxStatus.value = status
+    }
+
     /**
      * FIX58: a manual voice request from the "Giọng Gemini"
      * picker. [kind] is "auto" (gender-matched), "fixed" (one
      * preset voice, [voiceId] set, "" = mirror the speaker), or
      * "slot" (a Nữ 1 / Nữ 2 / Nam assignment changed, [slot] +
-     * [voiceId] set). The service collects these while dubbing
+     * [voiceId] set).
+     * FIX59 adds the Mimvox kinds: "mimvox_auto" (Mimvox voice
+     * by speaker gender), "mimvox_fixed" (one Mimvox voice,
+     * [voiceId] set), "mimvox_slot" (a Mimvox Nữ 1 / Nữ 2 /
+     * Nam assignment changed). Picking any Gemini kind switches
+     * the voice mode back to Gemini; picking a Mimvox kind
+     * switches to Mimvox — neither reconnects the Gemini
+     * session by itself. The service collects these while dubbing
      * and applies them immediately (reconnecting when the preset
      * voice changes); with no session running the picker only
      * writes preferences.
@@ -201,6 +220,7 @@ object DubbingSessionRepository {
             _dubLevelText.value = "Mức giọng lồng: — • Kênh thông báo: —"
             _activeDubVoice.value = ""
             _activeSpeakerSlot.value = ""
+            _mimvoxStatus.value = ""
             clearSubtitle()
         }
     }
@@ -424,6 +444,7 @@ object DubbingSessionRepository {
         _dubLevelText.value = "Mức giọng lồng: — • Kênh thông báo: —"
         _activeDubVoice.value = ""
         _activeSpeakerSlot.value = ""
+        _mimvoxStatus.value = ""
         _estimatedDubbingDelayMs.value = 5000
         _selectedMediaDelayMs.value = 5000
         _autoSyncEnabled.value = true

@@ -84,6 +84,18 @@ class MainViewModel(private val repository: UserPreferencesRepository) : ViewMod
     val dubVoice: StateFlow<String> = repository.dubVoiceFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferencesRepository.DEFAULT_DUB_VOICE)
 
+    // FIX58: gender-matched voice state for the "Giọng Gemini"
+    // picker, plus the voice the live session is using right now.
+    val genderVoiceEnabled: StateFlow<Boolean> = repository.genderVoiceEnabledFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+    val femaleVoice1: StateFlow<String> = repository.femaleVoice1Flow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferencesRepository.DEFAULT_FEMALE_VOICE_1)
+    val femaleVoice2: StateFlow<String> = repository.femaleVoice2Flow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferencesRepository.DEFAULT_FEMALE_VOICE_2)
+    val maleVoice: StateFlow<String> = repository.maleVoiceFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferencesRepository.DEFAULT_MALE_VOICE)
+    val activeDubVoice: StateFlow<String> = DubbingSessionRepository.activeDubVoice
+
     init {
         viewModelScope.launch(exceptionHandler) {
             try {
@@ -243,6 +255,63 @@ class MainViewModel(private val repository: UserPreferencesRepository) : ViewMod
                 repository.updateVoicePersona(voice)
             } catch (e: Exception) {
                 Log.e("MainViewModel", "Failed to update voice persona", e)
+            }
+        }
+    }
+
+    /**
+     * FIX58 "Giọng Gemini" picker actions. Each writes the
+     * preference immediately (like the FIX51 dub-voice picker) and,
+     * when a session is running, asks the service to apply it now
+     * through the same voice-switch path the gender classifier
+     * uses. Preset voices are rendered on the phone by Gemini;
+     * none of this depends on a PC.
+     */
+    fun pickAutoGenderVoice() {
+        viewModelScope.launch(exceptionHandler) {
+            try {
+                repository.updateGenderVoiceEnabled(true)
+                if (dubVoice.value.isEmpty()) {
+                    repository.updateDubVoice(UserPreferencesRepository.DEFAULT_DUB_VOICE)
+                }
+                DubbingSessionRepository.requestManualVoice(
+                    DubbingSessionRepository.ManualVoiceRequest(kind = "auto")
+                )
+            } catch (e: Exception) {
+                Log.e("MainViewModel", "Failed to enable gender voice", e)
+            }
+        }
+    }
+
+    fun pickFixedGeminiVoice(voiceId: String) {
+        viewModelScope.launch(exceptionHandler) {
+            try {
+                repository.updateGenderVoiceEnabled(false)
+                repository.updateDubVoice(voiceId)
+                DubbingSessionRepository.requestManualVoice(
+                    DubbingSessionRepository.ManualVoiceRequest(kind = "fixed", voiceId = voiceId)
+                )
+            } catch (e: Exception) {
+                Log.e("MainViewModel", "Failed to pick fixed voice", e)
+            }
+        }
+    }
+
+    fun pickSlotVoice(slot: String, voiceId: String) {
+        viewModelScope.launch(exceptionHandler) {
+            try {
+                when (slot) {
+                    "FEMALE_1" -> repository.updateFemaleVoice1(voiceId)
+                    "FEMALE_2" -> repository.updateFemaleVoice2(voiceId)
+                    "MALE" -> repository.updateMaleVoice(voiceId)
+                }
+                DubbingSessionRepository.requestManualVoice(
+                    DubbingSessionRepository.ManualVoiceRequest(
+                        kind = "slot", voiceId = voiceId, slot = slot
+                    )
+                )
+            } catch (e: Exception) {
+                Log.e("MainViewModel", "Failed to pick slot voice", e)
             }
         }
     }

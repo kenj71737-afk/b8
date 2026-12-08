@@ -40,6 +40,16 @@ class SettingsViewModel(private val repository: UserPreferencesRepository) : Vie
     private val _dubVoice = MutableStateFlow(UserPreferencesRepository.DEFAULT_DUB_VOICE)
     val dubVoice: StateFlow<String> = _dubVoice.asStateFlow()
 
+    // FIX58: gender-matched dub voices (on by default).
+    private val _genderVoiceEnabled = MutableStateFlow(true)
+    val genderVoiceEnabled: StateFlow<Boolean> = _genderVoiceEnabled.asStateFlow()
+    private val _femaleVoice1 = MutableStateFlow(UserPreferencesRepository.DEFAULT_FEMALE_VOICE_1)
+    val femaleVoice1: StateFlow<String> = _femaleVoice1.asStateFlow()
+    private val _femaleVoice2 = MutableStateFlow(UserPreferencesRepository.DEFAULT_FEMALE_VOICE_2)
+    val femaleVoice2: StateFlow<String> = _femaleVoice2.asStateFlow()
+    private val _maleVoice = MutableStateFlow(UserPreferencesRepository.DEFAULT_MALE_VOICE)
+    val maleVoice: StateFlow<String> = _maleVoice.asStateFlow()
+
     private val _dubbingMode = MutableStateFlow(UserPreferencesRepository.MODE_HYBRID)
     val dubbingMode: StateFlow<String> = _dubbingMode.asStateFlow()
 
@@ -56,6 +66,10 @@ class SettingsViewModel(private val repository: UserPreferencesRepository) : Vie
                 _originalVolume.value = repository.originalVolumeFlow.first()
                 _voicePersona.value = repository.voicePersonaFlow.first()
                 _dubVoice.value = repository.dubVoiceFlow.first()
+                _genderVoiceEnabled.value = repository.genderVoiceEnabledFlow.first()
+                _femaleVoice1.value = repository.femaleVoice1Flow.first()
+                _femaleVoice2.value = repository.femaleVoice2Flow.first()
+                _maleVoice.value = repository.maleVoiceFlow.first()
                 _dubbingMode.value = repository.dubbingModeFlow.first()
                 _showDualSubtitles.value = repository.showDualSubtitlesFlow.first()
             } catch (e: Exception) {
@@ -94,6 +108,32 @@ class SettingsViewModel(private val repository: UserPreferencesRepository) : Vie
         }
     }
 
+    // FIX58: like the FIX51 voice picker, these write through
+    // immediately; saveSettings() also persists them. A running
+    // session picks changes up through the "Giọng Gemini" button;
+    // Settings changes apply from the next session.
+    fun updateGenderVoiceEnabled(enabled: Boolean) {
+        _genderVoiceEnabled.value = enabled
+        viewModelScope.launch(exceptionHandler) {
+            repository.updateGenderVoiceEnabled(enabled)
+        }
+    }
+
+    fun updateFemaleVoice1(voice: String) {
+        _femaleVoice1.value = voice
+        viewModelScope.launch(exceptionHandler) { repository.updateFemaleVoice1(voice) }
+    }
+
+    fun updateFemaleVoice2(voice: String) {
+        _femaleVoice2.value = voice
+        viewModelScope.launch(exceptionHandler) { repository.updateFemaleVoice2(voice) }
+    }
+
+    fun updateMaleVoice(voice: String) {
+        _maleVoice.value = voice
+        viewModelScope.launch(exceptionHandler) { repository.updateMaleVoice(voice) }
+    }
+
     fun updateDubbingMode(mode: String) {
         _dubbingMode.value = mode
         viewModelScope.launch(exceptionHandler) {
@@ -116,6 +156,10 @@ class SettingsViewModel(private val repository: UserPreferencesRepository) : Vie
                 repository.updateGeminiApiKey2(_geminiApiKey2.value)
                 repository.updateVoicePersona(_voicePersona.value)
                 repository.updateDubVoice(_dubVoice.value)
+                repository.updateGenderVoiceEnabled(_genderVoiceEnabled.value)
+                repository.updateFemaleVoice1(_femaleVoice1.value)
+                repository.updateFemaleVoice2(_femaleVoice2.value)
+                repository.updateMaleVoice(_maleVoice.value)
                 repository.updateDubbingMode(_dubbingMode.value)
                 repository.updateShowDualSubtitles(_showDualSubtitles.value)
             } catch (e: Exception) {

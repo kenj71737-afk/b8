@@ -49,6 +49,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.alad.app.R
 import com.alad.app.BrowserActivity
+import com.alad.app.presentation.voice.GeminiVoicePicker
+import com.alad.app.presentation.voice.voiceDisplayName
 import com.alad.app.ui.theme.*
 import kotlin.math.abs
 import kotlin.math.exp
@@ -72,6 +74,12 @@ fun MainScreen(
     // persona DSP is skipped then); fall back to the persona name
     // when the model mirrors the speaker.
     val selectedDubVoice by viewModel.dubVoice.collectAsState()
+    // FIX58: gender-matched voices + the live session's voice.
+    val genderVoiceEnabled by viewModel.genderVoiceEnabled.collectAsState()
+    val femaleVoice1 by viewModel.femaleVoice1.collectAsState()
+    val femaleVoice2 by viewModel.femaleVoice2.collectAsState()
+    val maleVoice by viewModel.maleVoice.collectAsState()
+    val activeDubVoice by viewModel.activeDubVoice.collectAsState()
     val selectedMode by viewModel.dubbingMode.collectAsState()
     val targetLang by viewModel.targetLang.collectAsState()
     val targetDialect by viewModel.targetDialect.collectAsState()
@@ -98,6 +106,7 @@ fun MainScreen(
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     var showHelpDialog by remember { mutableStateOf(false) }
+    var showVoiceDialog by remember { mutableStateOf(false) }
     val scrollState = rememberScrollState()
 
     if (showHelpDialog) {
@@ -170,6 +179,32 @@ fun MainScreen(
                     }
                 }
             }
+        }
+    }
+
+    // FIX58: "Giọng Gemini" picker — one tap from the main
+    // screen to switch the dub voice (auto gender-matched, the
+    // Nữ 1 / Nữ 2 / Nam assignments, or a fixed preset). Applies
+    // immediately, including mid-session. Preset Gemini voices
+    // run on the phone; no PC is involved.
+    if (showVoiceDialog) {
+        Dialog(onDismissRequest = { showVoiceDialog = false }) {
+            GeminiVoicePicker(
+                genderEnabled = genderVoiceEnabled,
+                femaleVoice1 = femaleVoice1,
+                femaleVoice2 = femaleVoice2,
+                maleVoice = maleVoice,
+                fixedVoice = selectedDubVoice,
+                activeVoice = activeDubVoice,
+                isRunning = isConnected,
+                onAuto = { viewModel.pickAutoGenderVoice() },
+                onFixedVoice = {
+                    viewModel.pickFixedGeminiVoice(it)
+                    showVoiceDialog = false
+                },
+                onSlotVoice = { slot, voiceId -> viewModel.pickSlotVoice(slot, voiceId) },
+                onClose = { showVoiceDialog = false }
+            )
         }
     }
 
@@ -287,6 +322,52 @@ fun MainScreen(
                             Text("Trình duyệt ALAD", color = Color.White, fontWeight = FontWeight.Bold)
                             Text(
                                 "YouTube, Facebook, website • Trễ hình mặc định 5 giây",
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+                        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = NeonCyan)
+                    }
+                }
+
+                // FIX58: "Giọng Gemini" — prominent one-tap voice
+                // switch. When there is no dub voice (PC off, the
+                // current voice silent, mirroring, or the user just
+                // wants another voice), this opens the picker right
+                // here instead of deep in Settings. The same picker
+                // is on the floating pill for mid-session use.
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    borderColor = NeonCyan,
+                    borderAlpha = 0.45f,
+                    onClick = { showVoiceDialog = true }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.RecordVoiceOver,
+                            contentDescription = null,
+                            tint = NeonCyan,
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Giọng Gemini", color = Color.White, fontWeight = FontWeight.Bold)
+                            Text(
+                                when {
+                                    isConnected && activeDubVoice.isNotEmpty() ->
+                                        "Đang đọc: ${voiceDisplayName(activeDubVoice)}" +
+                                            if (genderVoiceEnabled) " • tự đổi theo giới tính người nói" else " • bấm để đổi giọng ngay"
+                                    genderVoiceEnabled ->
+                                        "Tự động theo giới tính: Nữ 1 ${voiceDisplayName(femaleVoice1)} • Nữ 2 ${voiceDisplayName(femaleVoice2)} • Nam ${voiceDisplayName(maleVoice)}"
+                                    selectedDubVoice.isEmpty() ->
+                                        "Đang giữ giọng diễn viên gốc — bấm để chọn giọng Gemini"
+                                    else ->
+                                        "Giọng cố định: ${voiceDisplayName(selectedDubVoice)} — bấm để đổi"
+                                },
                                 color = TextSecondary,
                                 fontSize = 11.sp
                             )

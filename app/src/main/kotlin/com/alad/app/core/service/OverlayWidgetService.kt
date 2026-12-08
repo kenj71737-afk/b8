@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Icon
@@ -37,6 +38,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.stringResource
@@ -51,6 +53,8 @@ import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.alad.app.R
 import com.alad.app.data.repository.DubbingSessionRepository
+import com.alad.app.data.repository.UserPreferencesRepository
+import com.alad.app.presentation.voice.GeminiVoicePicker
 import com.alad.app.ui.theme.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
@@ -230,6 +234,29 @@ fun FloatingControllerCapsule(
     val isSubtitleVisible by DubbingSessionRepository.isSubtitleOverlayVisible.collectAsState()
     val amplitude by DubbingSessionRepository.audioAmplitude.collectAsState()
 
+    // FIX58: "Giọng Gemini" picker on the pill, so the voice can
+    // be switched mid-session (e.g. no dub voice is speaking)
+    // without leaving the video. Same picker as the main screen;
+    // preset Gemini voices run on the phone, no PC involved.
+    var showVoicePicker by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val prefs = remember { UserPreferencesRepository(context.applicationContext) }
+    val pickerScope = rememberCoroutineScope()
+    val genderVoiceEnabled by prefs.genderVoiceEnabledFlow.collectAsState(initial = true)
+    val femaleVoice1 by prefs.femaleVoice1Flow.collectAsState(
+        initial = UserPreferencesRepository.DEFAULT_FEMALE_VOICE_1
+    )
+    val femaleVoice2 by prefs.femaleVoice2Flow.collectAsState(
+        initial = UserPreferencesRepository.DEFAULT_FEMALE_VOICE_2
+    )
+    val maleVoice by prefs.maleVoiceFlow.collectAsState(
+        initial = UserPreferencesRepository.DEFAULT_MALE_VOICE
+    )
+    val fixedVoice by prefs.dubVoiceFlow.collectAsState(
+        initial = UserPreferencesRepository.DEFAULT_DUB_VOICE
+    )
+    val activeDubVoice by DubbingSessionRepository.activeDubVoice.collectAsState()
+
     val haptic = LocalHapticFeedback.current
 
     val infiniteTransition = rememberInfiniteTransition(label = "pulse")
@@ -243,6 +270,7 @@ fun FloatingControllerCapsule(
         label = "pulseScale"
     )
 
+    Column {
     Row(
         modifier = Modifier
             .wrapContentSize()
@@ -407,6 +435,40 @@ fun FloatingControllerCapsule(
 
         Spacer(modifier = Modifier.width(4.dp))
 
+        // FIX58: "Giọng" button — opens the Gemini voice picker
+        // right on the pill, usable mid-session.
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .height(26.dp)
+                .clip(CircleShape)
+                .background(
+                    if (showVoicePicker) NeonCyan.copy(alpha = 0.30f)
+                    else Color.White.copy(alpha = 0.08f)
+                )
+                .clickable {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    showVoicePicker = !showVoicePicker
+                }
+                .padding(horizontal = 7.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.RecordVoiceOver,
+                contentDescription = "Giọng Gemini",
+                tint = NeonCyan,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(modifier = Modifier.width(3.dp))
+            Text(
+                text = "Giọng",
+                color = Color.White.copy(alpha = 0.9f),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        Spacer(modifier = Modifier.width(4.dp))
+
         // 3. Compact Close 'X' Button
         Box(
             contentAlignment = Alignment.Center,
@@ -426,6 +488,58 @@ fun FloatingControllerCapsule(
                 modifier = Modifier.size(13.dp)
             )
         }
+    }
+
+    if (showVoicePicker) {
+        Spacer(modifier = Modifier.height(6.dp))
+        GeminiVoicePicker(
+            genderEnabled = genderVoiceEnabled,
+            femaleVoice1 = femaleVoice1,
+            femaleVoice2 = femaleVoice2,
+            maleVoice = maleVoice,
+            fixedVoice = fixedVoice,
+            activeVoice = activeDubVoice,
+            isRunning = isRunning,
+            onAuto = {
+                pickerScope.launch {
+                    prefs.updateGenderVoiceEnabled(true)
+                    if (fixedVoice.isEmpty()) {
+                        prefs.updateDubVoice(UserPreferencesRepository.DEFAULT_DUB_VOICE)
+                    }
+                    DubbingSessionRepository.requestManualVoice(
+                        DubbingSessionRepository.ManualVoiceRequest(kind = "auto")
+                    )
+                }
+            },
+            onFixedVoice = { voiceId ->
+                pickerScope.launch {
+                    prefs.updateGenderVoiceEnabled(false)
+                    prefs.updateDubVoice(voiceId)
+                    DubbingSessionRepository.requestManualVoice(
+                        DubbingSessionRepository.ManualVoiceRequest(
+                            kind = "fixed", voiceId = voiceId
+                        )
+                    )
+                }
+                showVoicePicker = false
+            },
+            onSlotVoice = { slot, voiceId ->
+                pickerScope.launch {
+                    when (slot) {
+                        "FEMALE_1" -> prefs.updateFemaleVoice1(voiceId)
+                        "FEMALE_2" -> prefs.updateFemaleVoice2(voiceId)
+                        "MALE" -> prefs.updateMaleVoice(voiceId)
+                    }
+                    DubbingSessionRepository.requestManualVoice(
+                        DubbingSessionRepository.ManualVoiceRequest(
+                            kind = "slot", voiceId = voiceId, slot = slot
+                        )
+                    )
+                }
+            },
+            onClose = { showVoicePicker = false }
+        )
+    }
     }
 }
 

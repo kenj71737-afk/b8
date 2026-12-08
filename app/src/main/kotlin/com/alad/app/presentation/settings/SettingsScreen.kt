@@ -45,6 +45,11 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit = {}) {
     val selectedVoice by viewModel.voicePersona.collectAsState()
     // FIX51: fixed dub voice (preset Gemini voice).
     val selectedDubVoice by viewModel.dubVoice.collectAsState()
+    // FIX58: gender-matched dub voices.
+    val genderVoiceEnabled by viewModel.genderVoiceEnabled.collectAsState()
+    val femaleVoice1 by viewModel.femaleVoice1.collectAsState()
+    val femaleVoice2 by viewModel.femaleVoice2.collectAsState()
+    val maleVoice by viewModel.maleVoice.collectAsState()
     val selectedMode by viewModel.dubbingMode.collectAsState()
     val showDualSubtitles by viewModel.showDualSubtitles.collectAsState()
 
@@ -352,6 +357,113 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit = {}) {
                         )
 
                         Spacer(modifier = Modifier.height(16.dp))
+
+                        // FIX58: gender-matched voices. The app
+                        // listens to the original speaker's pitch:
+                        // female -> female voice (two different
+                        // women -> two different female voices),
+                        // male -> male voice. Preset Gemini
+                        // voices run on the phone; no PC needed.
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Giọng theo giới tính người nói",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp
+                                )
+                                Text(
+                                    text = "Nữ → giọng nữ, 2 nữ khác nhau → 2 giọng nữ, nam → giọng nam. Đổi người nói có thể nối lại phiên ngắn. Máy tính tắt vẫn dùng được.",
+                                    color = TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Switch(
+                                checked = genderVoiceEnabled,
+                                onCheckedChange = { viewModel.updateGenderVoiceEnabled(it) },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = NeonCyan,
+                                    uncheckedThumbColor = Color.Gray,
+                                    uncheckedTrackColor = Color.White.copy(alpha = 0.1f)
+                                )
+                            )
+                        }
+                        if (genderVoiceEnabled && selectedDubVoice.isEmpty()) {
+                            Text(
+                                text = "Đang chọn \"Giữ giọng diễn viên gốc\" nên giọng theo giới tính chưa chạy — chọn một giọng cố định bên dưới để bật.",
+                                color = NeonCyan,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        listOf(
+                            Triple("Nữ 1", femaleVoice1, UserPreferencesRepository.FEMALE_DUB_VOICES),
+                            Triple("Nữ 2", femaleVoice2, UserPreferencesRepository.FEMALE_DUB_VOICES),
+                            Triple("Nam", maleVoice, UserPreferencesRepository.MALE_DUB_VOICES)
+                        ).forEach { (title, selected, voices) ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = title,
+                                    color = NeonCyan,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.width(44.dp)
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    voices.forEach { (voiceId, _) ->
+                                        val isSelected = selected == voiceId
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(
+                                                    if (isSelected) NeonCyan.copy(alpha = 0.28f)
+                                                    else Color.White.copy(alpha = 0.05f)
+                                                )
+                                                .border(
+                                                    BorderStroke(
+                                                        1.dp,
+                                                        if (isSelected) NeonCyan else Color.White.copy(alpha = 0.10f)
+                                                    ),
+                                                    RoundedCornerShape(10.dp)
+                                                )
+                                                .clickable {
+                                                    when (title) {
+                                                        "Nữ 1" -> viewModel.updateFemaleVoice1(voiceId)
+                                                        "Nữ 2" -> viewModel.updateFemaleVoice2(voiceId)
+                                                        else -> viewModel.updateMaleVoice(voiceId)
+                                                    }
+                                                }
+                                                .padding(horizontal = 9.dp, vertical = 6.dp)
+                                        ) {
+                                            Text(
+                                                text = voiceId.replaceFirstChar { it.uppercase() },
+                                                color = if (isSelected) Color.White else Color.White.copy(alpha = 0.8f),
+                                                fontSize = 11.sp,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text(
+                            text = "Giọng cố định (khi tắt giọng theo giới tính)",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
 
                         val dubVoices = UserPreferencesRepository.AVAILABLE_DUB_VOICES.map { (voiceId, badge) ->
                             Triple(voiceId, stringResource(

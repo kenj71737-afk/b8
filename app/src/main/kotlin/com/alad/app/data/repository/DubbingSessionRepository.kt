@@ -7,8 +7,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
@@ -24,6 +27,47 @@ object DubbingSessionRepository {
 
     private val _isDubbingRunning = MutableStateFlow(false)
     val isDubbingRunning: StateFlow<Boolean> = _isDubbingRunning.asStateFlow()
+
+    // FIX58: the preset voice the live session is actually
+    // speaking with right now ("" = mirroring / no session), and
+    // which speaker slot it belongs to. The "Giọng Gemini" picker
+    // (main screen + floating pill) shows this as the current
+    // choice; the service updates it on every voice switch.
+    private val _activeDubVoice = MutableStateFlow("")
+    val activeDubVoice: StateFlow<String> = _activeDubVoice.asStateFlow()
+    private val _activeSpeakerSlot = MutableStateFlow("")
+    val activeSpeakerSlot: StateFlow<String> = _activeSpeakerSlot.asStateFlow()
+
+    fun setActiveDubVoice(voiceId: String, slot: String) {
+        _activeDubVoice.value = voiceId
+        _activeSpeakerSlot.value = slot
+    }
+
+    /**
+     * FIX58: a manual voice request from the "Giọng Gemini"
+     * picker. [kind] is "auto" (gender-matched), "fixed" (one
+     * preset voice, [voiceId] set, "" = mirror the speaker), or
+     * "slot" (a Nữ 1 / Nữ 2 / Nam assignment changed, [slot] +
+     * [voiceId] set). The service collects these while dubbing
+     * and applies them immediately (reconnecting when the preset
+     * voice changes); with no session running the picker only
+     * writes preferences.
+     */
+    data class ManualVoiceRequest(
+        val kind: String,
+        val voiceId: String = "",
+        val slot: String = ""
+    )
+
+    private val _manualVoiceRequests = MutableSharedFlow<ManualVoiceRequest>(
+        replay = 0, extraBufferCapacity = 8
+    )
+    val manualVoiceRequests: SharedFlow<ManualVoiceRequest> =
+        _manualVoiceRequests.asSharedFlow()
+
+    fun requestManualVoice(request: ManualVoiceRequest) {
+        _manualVoiceRequests.tryEmit(request)
+    }
 
     private val _audioAmplitude = MutableStateFlow(0f)
     // Estimated delay from first captured audio to first translated audio response.
@@ -155,6 +199,8 @@ object DubbingSessionRepository {
             _routedDeviceDub.value = "chưa rõ"
             _routedDeviceBackground.value = "chưa rõ"
             _dubLevelText.value = "Mức giọng lồng: — • Kênh thông báo: —"
+            _activeDubVoice.value = ""
+            _activeSpeakerSlot.value = ""
             clearSubtitle()
         }
     }
@@ -376,6 +422,8 @@ object DubbingSessionRepository {
         _routedDeviceDub.value = "chưa rõ"
         _routedDeviceBackground.value = "chưa rõ"
         _dubLevelText.value = "Mức giọng lồng: — • Kênh thông báo: —"
+        _activeDubVoice.value = ""
+        _activeSpeakerSlot.value = ""
         _estimatedDubbingDelayMs.value = 5000
         _selectedMediaDelayMs.value = 5000
         _autoSyncEnabled.value = true

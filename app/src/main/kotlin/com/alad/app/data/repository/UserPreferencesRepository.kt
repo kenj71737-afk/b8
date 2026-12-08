@@ -38,6 +38,17 @@ class UserPreferencesRepository(private val context: Context) {
         // (Vietnamese) with the model's own rendering — how natural
         // that sounds in Vietnamese is a phone-test question.
         val DUB_VOICE = stringPreferencesKey("dub_voice")
+        // FIX58: gender-matched dub voices. When enabled (and a
+        // fixed voice is picked — mirroring still wins), the app
+        // classifies the original speaker by pitch and reconnects
+        // with the matching preset voice: female speaker -> female
+        // voice (two pitch clusters -> two different female
+        // voices), male speaker -> male voice. All preset Gemini
+        // voices run on the phone; nothing here depends on a PC.
+        val GENDER_VOICE_ENABLED = booleanPreferencesKey("gender_voice_enabled")
+        val FEMALE_VOICE_1 = stringPreferencesKey("female_voice_1")
+        val FEMALE_VOICE_2 = stringPreferencesKey("female_voice_2")
+        val MALE_VOICE = stringPreferencesKey("male_voice")
         val DUBBING_MODE = stringPreferencesKey("dubbing_mode")
         val SHOW_DUAL_SUBTITLES = booleanPreferencesKey("show_dual_subtitles")
         // FIX19: watch the video in another app (YouTube, TikTok...) instead of
@@ -94,6 +105,24 @@ class UserPreferencesRepository(private val context: Context) {
             "" to "Mirroring"
         )
         const val DEFAULT_DUB_VOICE = "charon"
+        // FIX58: gender-matched voice assignments. Genders verified
+        // against the Voices API on 05/12/2026 (see FIX51 doc):
+        // charon/algenib/alnilam male, aoede/achernar/callirrhoe
+        // female. Defaults: Nữ 1 = Aoede (medium), Nữ 2 =
+        // Callirrhoe (medium, different timbre), Nam = Charon.
+        val FEMALE_DUB_VOICES = listOf(
+            "aoede" to "Nữ vừa · dẫn chương trình",
+            "achernar" to "Nữ cao · kể chuyện",
+            "callirrhoe" to "Nữ vừa · thân thiện"
+        )
+        val MALE_DUB_VOICES = listOf(
+            "charon" to "Nam trầm",
+            "algenib" to "Nam trầm · kể chuyện",
+            "alnilam" to "Nam trầm · dứt khoát"
+        )
+        const val DEFAULT_FEMALE_VOICE_1 = "aoede"
+        const val DEFAULT_FEMALE_VOICE_2 = "callirrhoe"
+        const val DEFAULT_MALE_VOICE = "charon"
     }
 
     val wsUrlFlow: Flow<String> = context.dataStore.data.map { it[WS_URL] ?: "ws://192.168.1.100:8000/ws/dub" }.distinctUntilChanged()
@@ -109,6 +138,19 @@ class UserPreferencesRepository(private val context: Context) {
     // FIX51: fixed dub voice (preset voice id, "" = mirror the
     // speaker). Default Charon.
     val dubVoiceFlow: Flow<String> = context.dataStore.data.map { it[DUB_VOICE] ?: DEFAULT_DUB_VOICE }.distinctUntilChanged()
+    // FIX58: gender-matched voices, on by default (user request
+    // 08/12). Assignments are sanitized to the verified preset
+    // lists so a stale/foreign value can never reach the API.
+    val genderVoiceEnabledFlow: Flow<Boolean> = context.dataStore.data.map { it[GENDER_VOICE_ENABLED] ?: true }.distinctUntilChanged()
+    val femaleVoice1Flow: Flow<String> = context.dataStore.data.map {
+        it[FEMALE_VOICE_1]?.takeIf { v -> FEMALE_DUB_VOICES.any { p -> p.first == v } } ?: DEFAULT_FEMALE_VOICE_1
+    }.distinctUntilChanged()
+    val femaleVoice2Flow: Flow<String> = context.dataStore.data.map {
+        it[FEMALE_VOICE_2]?.takeIf { v -> FEMALE_DUB_VOICES.any { p -> p.first == v } } ?: DEFAULT_FEMALE_VOICE_2
+    }.distinctUntilChanged()
+    val maleVoiceFlow: Flow<String> = context.dataStore.data.map {
+        it[MALE_VOICE]?.takeIf { v -> MALE_DUB_VOICES.any { p -> p.first == v } } ?: DEFAULT_MALE_VOICE
+    }.distinctUntilChanged()
     val dubbingModeFlow: Flow<String> = context.dataStore.data.map { it[DUBBING_MODE] ?: MODE_HYBRID }.distinctUntilChanged()
     val showDualSubtitlesFlow: Flow<Boolean> = context.dataStore.data.map { it[SHOW_DUAL_SUBTITLES] ?: true }.distinctUntilChanged()
     val externalAppModeFlow: Flow<Boolean> = context.dataStore.data.map { it[EXTERNAL_APP_MODE] ?: false }.distinctUntilChanged()
@@ -129,6 +171,10 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun updateOriginalMuted(muted: Boolean) { context.dataStore.edit { it[IS_ORIGINAL_MUTED] = muted } }
     suspend fun updateVoicePersona(voice: String) { context.dataStore.edit { it[VOICE_PERSONA] = voice } }
     suspend fun updateDubVoice(voice: String) { context.dataStore.edit { it[DUB_VOICE] = voice } }
+    suspend fun updateGenderVoiceEnabled(enabled: Boolean) { context.dataStore.edit { it[GENDER_VOICE_ENABLED] = enabled } }
+    suspend fun updateFemaleVoice1(voice: String) { context.dataStore.edit { it[FEMALE_VOICE_1] = voice } }
+    suspend fun updateFemaleVoice2(voice: String) { context.dataStore.edit { it[FEMALE_VOICE_2] = voice } }
+    suspend fun updateMaleVoice(voice: String) { context.dataStore.edit { it[MALE_VOICE] = voice } }
     suspend fun updateDubbingMode(mode: String) { context.dataStore.edit { it[DUBBING_MODE] = mode } }
     suspend fun updateShowDualSubtitles(show: Boolean) { context.dataStore.edit { it[SHOW_DUAL_SUBTITLES] = show } }
     suspend fun updateExternalAppMode(enabled: Boolean) { context.dataStore.edit { it[EXTERNAL_APP_MODE] = enabled } }

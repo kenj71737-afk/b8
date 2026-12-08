@@ -24,6 +24,7 @@ import com.alad.app.core.audio.BackgroundAudioPlayer
 import com.alad.app.core.audio.BrowserAudioBridge
 import com.alad.app.core.audio.LatencyEma
 import com.alad.app.core.audio.RotationPolicy
+import com.alad.app.core.audio.SpeakerPitchClassifier
 import com.alad.app.core.audio.SentenceDurationTracker
 import com.alad.app.core.network.ALADWebSocketManager
 import com.alad.app.core.util.UtteranceFilter
@@ -44,6 +45,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 class AudioDubbingForegroundService : Service() {
 
@@ -157,6 +159,9 @@ class AudioDubbingForegroundService : Service() {
     private var catchUpJob: Job? = null
     private var keyWatchdogJob: Job? = null
     private var levelWatchdogJob: Job? = null
+    // FIX58: gender-voice switch loop + manual "Giọng Gemini"
+    // request collector for the running session.
+    private var voiceSwitchJob: Job? = null
     // FIX55: true when THIS session auto-started the overlay widget
     // (it was not already running), so stopDubbing removes it again.
     // A widget the user started manually from the main screen is not
@@ -275,6 +280,48 @@ class AudioDubbingForegroundService : Service() {
                 // effect from the next dub start, like the
                 // external-app switch.
                 val dubVoice = repository.dubVoiceFlow.first()
+                // FIX58: gender-matched dub voices. Gemini Live
+                // Translate sends no speaker diarization and the
+                // preset voice is fixed in the session setup, so
+                // the app classifies the original speaker by pitch
+                // (SpeakerPitchClassifier) and reconnects with the
+                // matching preset voice when the speaker changes:
+                // female -> female voice, two different women ->
+                // two different female voices, male -> male voice.
+                // All preset voices are rendered on the phone by
+                // Gemini — nothing depends on a PC. Mirroring
+                // (dubVoice == "") still wins over the toggle.
+                val genderVoiceEnabled = AtomicBoolean(repository.genderVoiceEnabledFlow.first())
+                val femaleVoice1 = AtomicReference(repository.femaleVoice1Flow.first())
+                val femaleVoice2 = AtomicReference(repository.femaleVoice2Flow.first())
+                val maleVoice = AtomicReference(repository.maleVoiceFlow.first())
+                val manualVoiceOverride = AtomicBoolean(false)
+                val genderVoiceActive = genderVoiceEnabled.get() && dubVoice.isNotEmpty()
+                val activeDubVoice = AtomicReference(
+                    if (genderVoiceActive) maleVoice.get() else dubVoice
+                )
+                val activeSpeakerSlot = AtomicReference(
+                    when {
+                        genderVoiceActive -> "MALE"
+                        dubVoice.isEmpty() -> "MIRROR"
+                        else -> "FIXED"
+                    }
+                )
+                val lastClassifiedSlot = AtomicReference("MALE")
+                val desiredDubVoice = AtomicReference(activeDubVoice.get())
+                val desiredSpeakerSlot = AtomicReference(activeSpeakerSlot.get())
+                val desiredVoiceSinceMs = AtomicLong(0L)
+                val desiredVoiceImmediate = AtomicBoolean(false)
+                val voiceReconnectNeeded = AtomicBoolean(false)
+                val lastVoiceSwitchAtMs = AtomicLong(0L)
+                val speakerClassifier = SpeakerPitchClassifier()
+                DubbingSessionRepository.setActiveDubVoice(activeDubVoice.get(), activeSpeakerSlot.get())
+                Log.i(TAG, "FIX58 gender voice: enabled=${genderVoiceEnabled.get()} dubVoice='$dubVoice' active='${activeDubVoice.get()}' slot=${activeSpeakerSlot.get()} female1=${femaleVoice1.get()} female2=${femaleVoice2.get()} male=${maleVoice.get()}")
+                fun voiceForSlot(slot: String): String = when (slot) {
+                    "FEMALE_1" -> femaleVoice1.get()
+                    "FEMALE_2" -> femaleVoice2.get()
+                    else -> maleVoice.get()
+                }
                 val dubbingMode = repository.dubbingModeFlow.first()
                 val showDualSubtitles = repository.showDualSubtitlesFlow.first()
                 val externalAppMode = repository.externalAppModeFlow.first()
@@ -399,18 +446,24 @@ class AudioDubbingForegroundService : Service() {
                 // Single-flight: overlapping triggers (stall + disconnect
                 // at once) collapse into one reconnect. Aborts when the
                 // user stopped the dub while the reconnect was queued.
-                fun reconnectNow() {
-                    if (!reconnectInFlight.compareAndSet(false, true)) return
+                fun reconnectNow(reason: String = "reconnect"): Boolean {
+                    if (!reconnectInFlight.compareAndSet(false, true)) return false
                     serviceScope.launch {
                         try {
                             if (!DubbingSessionRepository.isDubbingRunning.value) return@launch
                             val lang = repository.targetLangFlow.first()
                             val dialect = repository.targetDialectFlow.first()
                             val voice = repository.voicePersonaFlow.first()
-                            // FIX51: reconnects open a new session, so
-                            // the fixed voice must be re-read and
-                            // re-sent here too (same as voicePersona).
-                            val reconnectDubVoice = repository.dubVoiceFlow.first()
+                            // FIX51/FIX58: reconnects open a new
+                            // session, so the preset voice must be
+                            // re-sent — the ACTIVE voice (gender-
+                            // matched or manually picked), not the
+                            // stored fixed-voice preference, or a
+                            // key rotation would silently revert a
+                            // female speaker to the fixed voice.
+                            val reconnectDubVoice = activeDubVoice.get()
+                            voiceReconnectNeeded.set(false)
+                            Log.i(TAG, "FIX58 reconnect ($reason) with voice='$reconnectDubVoice' slot=${activeSpeakerSlot.get()}")
                             val mode = repository.dubbingModeFlow.first()
                             val whole = repository.wholeSentenceFlow.first()
                             val spectral = repository.spectralMusicFilterFlow.first()
@@ -442,6 +495,7 @@ class AudioDubbingForegroundService : Service() {
                             reconnectInFlight.set(false)
                         }
                     }
+                    return true
                 }
 
                 // Switch to the other key when one exists, then reconnect
@@ -488,12 +542,157 @@ class AudioDubbingForegroundService : Service() {
                     return held
                 }
 
+
+                // FIX58: voice switching. Changing the preset voice
+                // means a fresh Live session (the voice is fixed in
+                // the setup message; there is no mid-session update),
+                // so switches are debounced: a new speaker must be
+                // confirmed (two utterances, or one long utterance),
+                // at least 7 s must pass between automatic switches,
+                // and the switch waits for the current dub phrase to
+                // finish (max 2.5 s) so it does not cut a sentence.
+                // A manual pick from the "Giọng Gemini" button is
+                // immediate. Reconnects keep the VAD gate state
+                // (disconnect(resetGate=false)), so the adapted
+                // FIX57 threshold survives every voice switch.
+                val candidateSlot = AtomicReference("")
+                val candidateUtterances = AtomicInteger(0)
+                val candidateUtteranceId = AtomicInteger(-1)
+
+                fun requestVoiceSwitch(slot: String, voice: String, reason: String, immediate: Boolean) {
+                    if (voice == activeDubVoice.get() && slot == activeSpeakerSlot.get()) return
+                    if (voice != desiredDubVoice.get() || slot != desiredSpeakerSlot.get()) {
+                        desiredVoiceSinceMs.set(SystemClock.elapsedRealtime())
+                    }
+                    desiredDubVoice.set(voice)
+                    desiredSpeakerSlot.set(slot)
+                    desiredVoiceImmediate.set(immediate)
+                    Log.i(TAG, "FIX58 voice switch requested: ${activeDubVoice.get()} (${activeSpeakerSlot.get()}) -> $voice ($slot), reason=$reason immediate=$immediate")
+                }
+
+                fun handleSpeakerDecision(d: SpeakerPitchClassifier.Decision) {
+                    Log.i(TAG, "FIX58 utterance #${d.utteranceId} final=${d.final} f0=${"%.1f".format(d.medianF0Hz)}Hz frames=${d.confidentFrames} voiced=${d.voicedMs}ms slot=${d.slot} clusters=${"%.0f".format(d.femaleCluster1Hz)}/${"%.0f".format(d.femaleCluster2Hz)}Hz activeVoice=${activeDubVoice.get()} activeSlot=${activeSpeakerSlot.get()}")
+                    if (d.slot == SpeakerPitchClassifier.Slot.UNCERTAIN) return
+                    if (!genderVoiceEnabled.get() || manualVoiceOverride.get()) return
+                    val slot = d.slot.name
+                    lastClassifiedSlot.set(slot)
+                    val voice = voiceForSlot(slot)
+                    if (voice == activeDubVoice.get()) {
+                        candidateSlot.set("")
+                        candidateUtterances.set(0)
+                        return
+                    }
+                    if (candidateSlot.get() != slot) {
+                        candidateSlot.set(slot)
+                        candidateUtterances.set(1)
+                        candidateUtteranceId.set(d.utteranceId)
+                    } else if (candidateUtteranceId.get() != d.utteranceId) {
+                        candidateUtterances.incrementAndGet()
+                        candidateUtteranceId.set(d.utteranceId)
+                    }
+                    val confirmed = candidateUtterances.get() >= 2 || d.voicedMs >= 1800L
+                    if (confirmed) {
+                        requestVoiceSwitch(
+                            slot, voice,
+                            "gender f0=${"%.1f".format(d.medianF0Hz)}Hz utterances=${candidateUtterances.get()} voiced=${d.voicedMs}ms",
+                            immediate = false
+                        )
+                    } else {
+                        Log.i(TAG, "FIX58 candidate $slot not yet confirmed (utterances=${candidateUtterances.get()} voiced=${d.voicedMs}ms) — keeping ${activeDubVoice.get()}")
+                    }
+                }
+
+                fun feedSpeakerClassifier(pcmData: ByteArray, held: Boolean = false) {
+                    if (!genderVoiceEnabled.get() || manualVoiceOverride.get()) return
+                    try {
+                        val decisions = speakerClassifier.feed(
+                            pcmData, SystemClock.elapsedRealtime(), held
+                        )
+                        decisions.forEach { handleSpeakerDecision(it) }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "FIX58 speaker classifier error", e)
+                    }
+                }
+
+                voiceSwitchJob?.cancel()
+                voiceSwitchJob = serviceScope.launch {
+                    // Manual picks from the "Giọng Gemini" button
+                    // (main screen + floating pill).
+                    launch {
+                        DubbingSessionRepository.manualVoiceRequests.collect { req ->
+                            if (!DubbingSessionRepository.isDubbingRunning.value) return@collect
+                            Log.i(TAG, "FIX58 manual voice request: kind=${req.kind} voice='${req.voiceId}' slot=${req.slot} active='${activeDubVoice.get()}' (${activeSpeakerSlot.get()})")
+                            when (req.kind) {
+                                "auto" -> {
+                                    genderVoiceEnabled.set(true)
+                                    manualVoiceOverride.set(false)
+                                    val slot = lastClassifiedSlot.get()
+                                    requestVoiceSwitch(slot, voiceForSlot(slot), "manual-auto", immediate = true)
+                                }
+                                "fixed" -> {
+                                    genderVoiceEnabled.set(false)
+                                    manualVoiceOverride.set(true)
+                                    requestVoiceSwitch(
+                                        if (req.voiceId.isEmpty()) "MIRROR" else "FIXED",
+                                        req.voiceId, "manual-fixed", immediate = true
+                                    )
+                                }
+                                "slot" -> {
+                                    when (req.slot) {
+                                        "FEMALE_1" -> femaleVoice1.set(req.voiceId)
+                                        "FEMALE_2" -> femaleVoice2.set(req.voiceId)
+                                        "MALE" -> maleVoice.set(req.voiceId)
+                                    }
+                                    if (genderVoiceEnabled.get() && !manualVoiceOverride.get() &&
+                                        activeSpeakerSlot.get() == req.slot
+                                    ) {
+                                        requestVoiceSwitch(req.slot, req.voiceId, "manual-slot", immediate = true)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    while (isActive) {
+                        delay(250L)
+                        if (!DubbingSessionRepository.isDubbingRunning.value) continue
+                        if (voiceReconnectNeeded.get() && !reconnectInFlight.get()) {
+                            reconnectNow("voice-switch-retry")
+                            continue
+                        }
+                        val desired = desiredDubVoice.get()
+                        if (desired == activeDubVoice.get() &&
+                            desiredSpeakerSlot.get() == activeSpeakerSlot.get()
+                        ) continue
+                        val now = SystemClock.elapsedRealtime()
+                        val age = now - desiredVoiceSinceMs.get()
+                        if (!desiredVoiceImmediate.get()) {
+                            val sinceSwitch = now - lastVoiceSwitchAtMs.get()
+                            if (lastVoiceSwitchAtMs.get() > 0L && sinceSwitch < 7000L) continue
+                            if (audioPlayerManager?.isDubSounding() == true && age < 2500L) continue
+                        }
+                        val oldVoice = activeDubVoice.get()
+                        val oldSlot = activeSpeakerSlot.get()
+                        activeDubVoice.set(desired)
+                        activeSpeakerSlot.set(desiredSpeakerSlot.get())
+                        lastVoiceSwitchAtMs.set(now)
+                        audioPlayerManager?.setFixedDubVoice(desired)
+                        DubbingSessionRepository.setActiveDubVoice(desired, activeSpeakerSlot.get())
+                        Log.i(TAG, "FIX58 voice switch: $oldVoice ($oldSlot) -> $desired (${activeSpeakerSlot.get()}) after pending ${age}ms — reconnecting")
+                        voiceReconnectNeeded.set(true)
+                        reconnectNow("voice-switch")
+                    }
+                }
+
                 // FIX56: if the echo gate holds this mic chunk, feed
                 // digital silence of the same size in its place and
                 // return true (the caller then skips the real chunk).
                 // Returns false when the chunk may flow normally.
                 fun holdMicChunkAsSilence(pcmData: ByteArray): Boolean {
                     if (!micInputHeld()) return false
+                    // FIX58: held mic audio is our own dub voice
+                    // coming back — it must not vote in the speaker
+                    // classifier (only its timestamp advances).
+                    feedSpeakerClassifier(pcmData, held = true)
                     webSocketManager?.sendAudioData(ByteArray(pcmData.size))
                     return true
                 }
@@ -549,7 +748,7 @@ class AudioDubbingForegroundService : Service() {
                     // persona DSP (set once per session, next to
                     // setVoicePersona — NOT live-collected: the model
                     // voice is fixed at setup).
-                    audioPlayerManager?.setFixedDubVoice(dubVoice)
+                    audioPlayerManager?.setFixedDubVoice(activeDubVoice.get()) // FIX58: active (gender/manual) voice
                     audioPlayerManager?.setDubbingAudio(volumeRatio, isDubbingMuted)
                     audioPlayerManager?.setOriginalMediaAudio(originalVolume, isOriginalMuted)
                     applyEffectivePlaybackSpeed()
@@ -911,7 +1110,7 @@ class AudioDubbingForegroundService : Service() {
                     sourceLang = "",
                     targetLang = targetLang,
                     voicePersona = voicePersona,
-                    fixedDubVoice = dubVoice,
+                    fixedDubVoice = activeDubVoice.get(), // FIX58
                     dubbingMode = dubbingMode,
                     targetDialect = targetDialect,
                     wholeSentence = wholeSentence,
@@ -1032,9 +1231,10 @@ class AudioDubbingForegroundService : Service() {
                                 activeLang = newLang
                                 activeDialect = newDialect
                                 val currentVoice = repository.voicePersonaFlow.first()
-                                // FIX51: re-send the fixed voice on this
-                                // reconnect too (new session = new setup).
-                                val currentDubVoice = repository.dubVoiceFlow.first()
+                                // FIX51/FIX58: re-send the ACTIVE
+                                // voice on this reconnect too (new
+                                // session = new setup).
+                                val currentDubVoice = activeDubVoice.get()
                                 val currentMode = repository.dubbingModeFlow.first()
                                 val currentWhole = repository.wholeSentenceFlow.first()
                                 val currentSpectral = repository.spectralMusicFilterFlow.first()
@@ -1296,6 +1496,7 @@ class AudioDubbingForegroundService : Service() {
                             // silence instead of the mic chunk (echo
                             // protection + real-time stream pace).
                             if (holdMicChunkAsSilence(pcmData)) return@startCaptureStereo
+                            feedSpeakerClassifier(pcmData) // FIX58
                             firstAudioSentAtMs.compareAndSet(0L, SystemClock.elapsedRealtime())
                             webSocketManager?.sendAudioData(pcmData)
                             val currentAmp = DubbingSessionRepository.audioAmplitude.value
@@ -1334,6 +1535,7 @@ class AudioDubbingForegroundService : Service() {
                 // source. Skip the WebAudio listeners entirely.
                 if (!externalAppMode) BrowserAudioBridge.setListeners(
                     onPcm = { pcmData ->
+                        feedSpeakerClassifier(pcmData) // FIX58
                         firstAudioSentAtMs.compareAndSet(0L, SystemClock.elapsedRealtime())
                         webSocketManager?.sendAudioData(pcmData)
                         val currentAmp = DubbingSessionRepository.audioAmplitude.value
@@ -1373,6 +1575,7 @@ class AudioDubbingForegroundService : Service() {
                                         // silence instead of the mic chunk (echo
                                         // protection + real-time stream pace).
                                         if (holdMicChunkAsSilence(pcmData)) return@startCapture
+                                        feedSpeakerClassifier(pcmData) // FIX58
                                         firstAudioSentAtMs.compareAndSet(0L, SystemClock.elapsedRealtime())
                                         webSocketManager?.sendAudioData(pcmData)
                                         val amp = DubbingSessionRepository.audioAmplitude.value
@@ -1405,6 +1608,7 @@ class AudioDubbingForegroundService : Service() {
                                 // silence instead of the mic chunk (echo
                                 // protection + real-time stream pace).
                                 if (holdMicChunkAsSilence(pcmData)) return@startCaptureStereo
+                                feedSpeakerClassifier(pcmData) // FIX58
                                 firstAudioSentAtMs.compareAndSet(0L, SystemClock.elapsedRealtime())
                                 webSocketManager?.sendAudioData(pcmData)
                                 val currentAmp = DubbingSessionRepository.audioAmplitude.value
@@ -1439,6 +1643,7 @@ class AudioDubbingForegroundService : Service() {
                             // silence instead of the mic chunk (echo
                             // protection + real-time stream pace).
                             if (holdMicChunkAsSilence(pcmData)) return@startCapture
+                            feedSpeakerClassifier(pcmData) // FIX58
                             firstAudioSentAtMs.compareAndSet(0L, SystemClock.elapsedRealtime())
                             webSocketManager?.sendAudioData(pcmData)
                             val currentAmp = DubbingSessionRepository.audioAmplitude.value
@@ -1481,6 +1686,8 @@ class AudioDubbingForegroundService : Service() {
         keyWatchdogJob = null
         levelWatchdogJob?.cancel()
         levelWatchdogJob = null
+        voiceSwitchJob?.cancel()
+        voiceSwitchJob = null
 
         mediaProjection?.stop()
         mediaProjection = null

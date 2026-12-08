@@ -1,5 +1,6 @@
 package com.alad.app.data.repository
 
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -166,6 +167,32 @@ object DubbingSessionRepository {
         _connectionStatus.value = status
     }
 
+    // FIX54: keep only the CURRENT sentence for the bubble. The
+    // translate model never sends turnComplete (FIX34), so the old
+    // code just appended every fragment until the 180-char cap
+    // trimmed the head — the bubble grew into a long block (FIX53
+    // test: fragments accumulated for 22 minutes) instead of
+    // following the sentence being spoken. A sentence ends at
+    // 。！？；… (Chinese) or .!? (Vietnamese/English); once a
+    // terminator is followed by new text, only the text after the
+    // last terminator is the current sentence. A complete sentence
+    // with nothing after its terminator stays visible until the
+    // next sentence starts.
+    private fun takeCurrentSentence(text: String): String {
+        var lastTerm = -1
+        for (i in text.indices) {
+            val c = text[i]
+            if (c == '。' || c == '！' || c == '？' || c == '；' || c == '…' ||
+                c == '.' || c == '!' || c == '?'
+            ) lastTerm = i
+        }
+        if (lastTerm < 0) return text
+        val tail = text.substring(lastTerm + 1).trim()
+        if (tail.isEmpty()) return text
+        Log.d("DubbingSessionRepository", "FIX54: new sentence — '$tail'")
+        return tail
+    }
+
     fun appendSubtitleText(textChunk: String) {
         val trimmed = textChunk.trim()
         if (trimmed.isEmpty()) return
@@ -193,11 +220,13 @@ object DubbingSessionRepository {
             }
         }
 
-        _liveSubtitleText.value = if (updated.length > 180) {
-            val spaceIndex = updated.indexOf(' ', updated.length - 130)
-            if (spaceIndex != -1) updated.substring(spaceIndex + 1) else updated.takeLast(130)
-        } else {
-            updated
+        _liveSubtitleText.value = takeCurrentSentence(updated).let { sentence ->
+            if (sentence.length > 180) {
+                val spaceIndex = sentence.indexOf(' ', sentence.length - 130)
+                if (spaceIndex != -1) sentence.substring(spaceIndex + 1) else sentence.takeLast(130)
+            } else {
+                sentence
+            }
         }
     }
 
@@ -228,11 +257,13 @@ object DubbingSessionRepository {
             }
         }
 
-        _liveSourceSubtitleText.value = if (updated.length > 180) {
-            val spaceIndex = updated.indexOf(' ', updated.length - 130)
-            if (spaceIndex != -1) updated.substring(spaceIndex + 1) else updated.takeLast(130)
-        } else {
-            updated
+        _liveSourceSubtitleText.value = takeCurrentSentence(updated).let { sentence ->
+            if (sentence.length > 180) {
+                val spaceIndex = sentence.indexOf(' ', sentence.length - 130)
+                if (spaceIndex != -1) sentence.substring(spaceIndex + 1) else sentence.takeLast(130)
+            } else {
+                sentence
+            }
         }
     }
 

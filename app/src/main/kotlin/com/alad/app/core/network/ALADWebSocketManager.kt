@@ -362,6 +362,21 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
     // through sendAudioData, 2 blocks per input tick.
     private val pendingAudio = PendingAudioQueue()
 
+    // FIX54: last VAD threshold logged (the gate itself stays pure
+    // Kotlin, so the relaxation log lives here).
+    private var lastLoggedVadThreshold: Float = -1f
+
+    /** FIX54: mic input level + VAD gate state, for the service's
+     * "deaf session" watchdog log. */
+    fun micDiagnostics(): String {
+        val lastSpeech = sendGate.lastSpeechAtMs()
+        val ago = if (lastSpeech < 0) "never"
+            else "${(SystemClock.elapsedRealtime() - lastSpeech) / 1000}s ago"
+        return "mic lastRMS=${"%.4f".format(sendGate.lastBlockRms)} " +
+            "VADthr=${"%.4f".format(sendGate.effectiveSpeechRms)} " +
+            "sending=${sendGate.isSending()} lastSpeech=$ago"
+    }
+
     @Synchronized
     fun sendAudioData(pcmData: ByteArray) {
         // FIX30: VAD send gate — hold each block until real speech
@@ -370,6 +385,12 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
         // The gate flushes the pre-roll with the sentence's first frames,
         // so the start of a sentence is never cut.
         val toSend = sendGate.feed(pcmData, SystemClock.elapsedRealtime())
+        // FIX54: log VAD threshold relaxations (see SpeechSendGate).
+        val thr = sendGate.effectiveSpeechRms
+        if (thr != lastLoggedVadThreshold) {
+            lastLoggedVadThreshold = thr
+            Log.d(TAG, "FIX54: VAD threshold now ${(thr * 32768f).toInt()}/32768 (mic too quiet for the fixed threshold)")
+        }
         for (block in toSend) {
             pendingAudio.add(Base64.encodeToString(block, Base64.NO_WRAP))
         }

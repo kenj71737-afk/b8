@@ -167,6 +167,10 @@ class AudioPlayerManager(private val context: Context) {
     // so a rebuilt track never inherits a stale position.
     @Volatile private var totalFramesWritten = 0L
     @Volatile private var lastDubSoundEndMs = 0L
+    // FIX54: how many consecutive digital-silence chunks were dropped
+    // from the model output (see launchPlaybackLoop). Only used for
+    // the resume log; reset with the gate state in start()/stop().
+    @Volatile private var silentChunksDropped = 0
     @Volatile private var initialVoiceDelayMs: Long = 0L
     @Volatile private var initialVoiceDelayApplied: Boolean = false
 
@@ -214,6 +218,10 @@ class AudioPlayerManager(private val context: Context) {
         // after the last dub frame sounds, so the room tail dies
         // before the mic re-opens.
         private const val ECHO_GATE_HANGOVER_MS = 250L
+        // FIX54: a model-output chunk whose peak is below this is
+        // digital silence (the FIX53 test: 98% of chunks were
+        // all-zero PCM). Such chunks carry no voice.
+        private const val SILENCE_PEAK = 16
     }
 
     @Volatile private var currentVolume: Float = 1.0f
@@ -338,6 +346,7 @@ class AudioPlayerManager(private val context: Context) {
         // FIX53: fresh echo-gate state for the new track.
         totalFramesWritten = 0L
         lastDubSoundEndMs = 0L
+        silentChunksDropped = 0
         audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
         try {
@@ -428,6 +437,23 @@ class AudioPlayerManager(private val context: Context) {
         launchPlaybackLoop()
     }
 
+    // FIX54: peak absolute sample of a 16-bit mono PCM chunk (0 =
+    // digital silence). Single linear scan; chunks are ~3 KB,
+    // negligible next to the DSP pass that follows.
+    private fun peakAbs(chunk: ByteArray): Int {
+        var peak = 0
+        var i = 0
+        while (i + 1 < chunk.size) {
+            val low = chunk[i].toInt() and 0xFF
+            val high = chunk[i + 1].toInt()
+            val sample = ((high shl 8) or low).toShort().toInt()
+            val a = if (sample < 0) -sample else sample
+            if (a > peak) peak = a
+            i += 2
+        }
+        return peak
+    }
+
     // FIX41: the playback loop, shared by start() and switchToAlarmStream()
     // (the switch restarts the loop on the same scope after rebuilding the
     // track, so queued translated audio survives it).
@@ -437,13 +463,33 @@ class AudioPlayerManager(private val context: Context) {
             for (chunk in audioChannel) {
                 pendingAudioBytes.addAndGet(-chunk.size.toLong())
                 if (audioChannel.isEmpty) pendingAudioBytes.set(0L)
+                if (isDubbingMuted || currentVolume <= 0.01f) {
+                    continue
+                }
+
+                // FIX54: the translate model streams digital-silence
+                // chunks while it has nothing to say — 98% of chunks
+                // in the FIX53 test were all-zero PCM (2994 bytes
+                // each), only 91 of 4682 carried real voice. Writing
+                // silence to the track made the FIX53 echo gate report
+                // "dub sounding" for silence (holding the MIC closed
+                // for no reason) and made the gate's burst timings
+                // measure silence trains, not voice. Drop silent
+                // chunks before any processing; they carry no audio.
+                // The initial voice hold is spent on the first REAL
+                // chunk below, not on leading silence.
+                if (peakAbs(chunk) < SILENCE_PEAK) {
+                    silentChunksDropped++
+                    continue
+                }
+                if (silentChunksDropped > 0) {
+                    Log.d(TAG, "FIX54: voice resumed after $silentChunksDropped silent chunks dropped")
+                    silentChunksDropped = 0
+                }
                 if (!initialVoiceDelayApplied) {
                     initialVoiceDelayApplied = true
                     val waitMs = initialVoiceDelayMs
                     if (waitMs > 0L) delay(waitMs)
-                }
-                if (isDubbingMuted || currentVolume <= 0.01f) {
-                    continue
                 }
 
                 try {
@@ -628,6 +674,7 @@ class AudioPlayerManager(private val context: Context) {
         // the rest of the session.
         totalFramesWritten = 0L
         lastDubSoundEndMs = 0L
+        silentChunksDropped = 0
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_NOTIFICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
@@ -782,10 +829,19 @@ class AudioPlayerManager(private val context: Context) {
     fun restoreMusicVolumeForMicCapture() {
         if (!alarmMode) return
         try {
-            val target = if (initialMusicVolume > 0) initialMusicVolume
-                else (maxMusicVolume * 0.5f).toInt().coerceAtLeast(1)
+            // FIX54: the MIC hears the speaker, so the media volume
+            // IS the input level — and the VAD gate needs it loud
+            // enough to open. The FIX53 test restored the saved
+            // level (6/15) and the session stayed deaf for ~50 min:
+            // the mic RMS sat below the VAD threshold, zero audio
+            // ever reached Gemini (inactivity closes every 2 min).
+            // 8/15 was measured clean on the emulator, so the MIC
+            // restore now floors at 50% of max. The user's own
+            // volume is still restored at session end by stop().
+            val floor = (maxMusicVolume * 0.5f).toInt().coerceAtLeast(1)
+            val target = maxOf(initialMusicVolume, floor)
             audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
-            Log.i(TAG, "FIX53: MIC fallback active — STREAM_MUSIC restored to $target/$maxMusicVolume (was muted for alarm mode)")
+            Log.i(TAG, "FIX54: MIC fallback active — STREAM_MUSIC restored to $target/$maxMusicVolume (saved $initialMusicVolume, floor $floor; was muted for alarm mode)")
         } catch (e: Exception) {
             Log.w(TAG, "Could not restore STREAM_MUSIC for MIC fallback", e)
         }
@@ -823,6 +879,7 @@ class AudioPlayerManager(private val context: Context) {
         // FIX53: gate state must not leak into the next session.
         totalFramesWritten = 0L
         lastDubSoundEndMs = 0L
+        silentChunksDropped = 0
 
         // FIX44: stop watching output-device changes.
         HeadphoneRouter.unregisterCallback(audioManager, deviceCallback)

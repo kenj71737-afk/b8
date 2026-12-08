@@ -51,6 +51,25 @@ class SpeechSendGate(
     private var preRollBytes: Int = 0
     private var sending: Boolean = false
 
+    // FIX54: last block's RMS (diagnostics) + the effective speech
+    // threshold. Starts at speechRms and relaxes down while the mic
+    // is live but no speech is detected (see feed()); kept for the
+    // session, reset in reset().
+    @Volatile var lastBlockRms: Float = 0f
+        private set
+    @Volatile var effectiveSpeechRms: Float = speechRms
+        private set
+    private var firstBlockAtMs: Long = -1L
+
+    companion object {
+        // FIX54: VAD relaxation steps (raw sample units / 32768):
+        // 600 (default) -> 300 after 60 s with no speech -> 200
+        // after 120 s. Floor 200 keeps quiet room noise out while
+        // still admitting a quiet speaker.
+        private const val RELAXED_MID_RMS = 300f / 32768f
+        private const val RELAXED_MIN_RMS = 200f / 32768f
+    }
+
     // FIX44: spectral music filter (ported from DubLive v1.0.8). When
     // enabled, a loud block may only open / advance an utterance while
     // it has not started sending yet if its spectrum looks like speech
@@ -89,6 +108,26 @@ class SpeechSendGate(
     @Synchronized
     fun feed(pcm: ByteArray, nowMs: Long): List<ByteArray> {
         val rms = rmsOf(pcm)
+        lastBlockRms = rms
+        if (firstBlockAtMs < 0) firstBlockAtMs = nowMs
+        // FIX54: adaptive threshold — the FIX53 test stayed deaf for
+        // ~50 min because the mic input sat just below the fixed
+        // 600/32768 threshold (media volume 6/15): no utterance ever
+        // opened, zero audio reached Gemini. If no speech has been
+        // seen for 60 s while blocks keep arriving, the threshold
+        // steps down 600 -> 300 -> 200 (floor) so a quiet input can
+        // still open the gate. The 150 ms span rule + the spectral
+        // gate still filter transients and music; the relaxed
+        // threshold is kept for the session (reset in reset()).
+        if (!sending) {
+            val quietSince = if (lastSpeechAtMs >= 0) lastSpeechAtMs else firstBlockAtMs
+            val quietMs = nowMs - quietSince
+            if (quietMs >= 120_000L && effectiveSpeechRms > RELAXED_MIN_RMS) {
+                effectiveSpeechRms = RELAXED_MIN_RMS
+            } else if (quietMs >= 60_000L && effectiveSpeechRms > RELAXED_MID_RMS) {
+                effectiveSpeechRms = RELAXED_MID_RMS
+            }
+        }
         // FIX44: spectral gate — a loud block that does not look like
         // speech (music / noise) is dropped while the utterance has not
         // started sending yet. It does not open or advance an utterance
@@ -97,12 +136,12 @@ class SpeechSendGate(
         // speech comes, the 450 ms silence timeout closes it and drops
         // the pre-roll. A single speech frame that fails the gate only
         // delays the utterance start by one block.
-        if (rms >= speechRms && spectralGateEnabled && !sending) {
+        if (rms >= effectiveSpeechRms && spectralGateEnabled && !sending) {
             if (!spectralGate.isSpeechLike(firstFrameSamples(pcm))) {
                 return emptyList()
             }
         }
-        if (rms >= speechRms) {
+        if (rms >= effectiveSpeechRms) {
             if (utteranceStartMs < 0) {
                 utteranceStartMs = nowMs
                 lastUtteranceStartMs = nowMs
@@ -160,7 +199,14 @@ class SpeechSendGate(
         preRoll.clear()
         preRollBytes = 0
         sending = false
+        // FIX54: fresh VAD state for the new session.
+        lastBlockRms = 0f
+        effectiveSpeechRms = speechRms
+        firstBlockAtMs = -1L
     }
+
+    /** Whether an utterance is currently open (audio flowing to Gemini). */
+    @Synchronized fun isSending(): Boolean = sending
 
     /** Start of the most recent utterance, or -1 if none has been seen. */
     fun lastUtteranceStartMs(): Long = lastUtteranceStartMs

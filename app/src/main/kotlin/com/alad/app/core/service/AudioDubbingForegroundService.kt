@@ -1002,6 +1002,8 @@ class AudioDubbingForegroundService : Service() {
                         quietMs = ROTATION_QUIET_MS,
                         stallTimeoutMs = STALL_TIMEOUT_MS
                     )
+                    // FIX54: last "deaf session" warning (see below).
+                    var lastMicWarnMs = 0L
                     while (isActive) {
                         delay(STALL_CHECK_INTERVAL_MS)
                         val now = SystemClock.elapsedRealtime()
@@ -1014,6 +1016,23 @@ class AudioDubbingForegroundService : Service() {
                         if (rotationPolicy.shouldRotate(now, lastConnectAtMs.get(), lastOutputAtMs.get(), lastSpeech)) {
                             Log.i(TAG, "Key watchdog: 5-minute rotation (quiet moment)")
                             rotateKeyAndReconnect("rotation")
+                        }
+
+                        // FIX54: "deaf session" watch — the FIX53 test
+                        // ran ~50 min with the mic too quiet for the
+                        // VAD gate (no audio ever reached Gemini;
+                        // sessions closed for inactivity every 2 min)
+                        // and nothing in the log said why. If no
+                        // speech has been detected at all 30 s after
+                        // connect, log the mic level + gate threshold
+                        // (at most once a minute) so the cause is
+                        // visible in seconds, not an hour. Fires only
+                        // until the first speech is detected.
+                        if (lastSpeech < 0 && now - lastConnectAtMs.get() > 30_000L &&
+                            now - lastMicWarnMs >= 60_000L
+                        ) {
+                            lastMicWarnMs = now
+                            Log.w(TAG, "FIX54 mic watch: no speech detected ${(now - lastConnectAtMs.get()) / 1000}s after connect, no translated output yet — ${webSocketManager?.micDiagnostics() ?: "no socket"}")
                         }
 
                         // FIX48: periodic headphone re-pin + routed-device

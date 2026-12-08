@@ -353,6 +353,7 @@ class AudioDubbingForegroundService : Service() {
                 val mimvoxMaleVoice = AtomicReference(repository.mimvoxMaleVoiceFlow.first())
                 val mimvoxFixedVoice = AtomicReference(repository.mimvoxFixedVoiceFlow.first())
                 val mimvoxAutoFallback = AtomicBoolean(repository.mimvoxAutoFallbackFlow.first())
+                val mimvoxMaxLagMinutes = AtomicInteger(repository.mimvoxMaxLagMinutesFlow.first())
                 // Declared here (was next to the audio callback)
                 // so applyVoiceMode can suppress the first-audio
                 // latency seed after a Mimvox -> Gemini switch:
@@ -364,7 +365,7 @@ class AudioDubbingForegroundService : Service() {
                     "FEMALE_2" -> mimvoxFemaleVoice2.get()
                     else -> mimvoxMaleVoice.get()
                 }
-                Log.i(TAG, "FIX59 voice mode=${voiceMode.get()} hub=${hubBaseUrl.get()} mimvoxGender=${mimvoxGenderEnabled.get()} mimvoxF1=${mimvoxFemaleVoice1.get()} mimvoxF2=${mimvoxFemaleVoice2.get()} mimvoxMale=${mimvoxMaleVoice.get()} mimvoxFixed=${mimvoxFixedVoice.get()} autoFallback=${mimvoxAutoFallback.get()}")
+                Log.i(TAG, "FIX60 voice mode=${voiceMode.get()} hub=${hubBaseUrl.get()} mimvoxGender=${mimvoxGenderEnabled.get()} mimvoxF1=${mimvoxFemaleVoice1.get()} mimvoxF2=${mimvoxFemaleVoice2.get()} mimvoxMale=${mimvoxMaleVoice.get()} mimvoxFixed=${mimvoxFixedVoice.get()} autoFallback=${mimvoxAutoFallback.get()} maxLag=${mimvoxMaxLagMinutes.get()}min")
 
                 // Probe the hub so a dead PC / disabled Mimvox
                 // API is reported the moment Mimvox mode starts,
@@ -470,7 +471,8 @@ class AudioDubbingForegroundService : Service() {
                         } else {
                             Log.w(TAG, "FIX59 Mimvox hard failure ($failure) — staying in Mimvox mode (auto-fallback off), user can switch with the Giọng button")
                         }
-                    }
+                    },
+                    initialMaxLagMinutes = mimvoxMaxLagMinutes.get()
                 )
                 val dubbingMode = repository.dubbingModeFlow.first()
                 val showDualSubtitles = repository.showDualSubtitlesFlow.first()
@@ -1566,6 +1568,14 @@ class AudioDubbingForegroundService : Service() {
                     }
                     launch {
                         repository.mimvoxAutoFallbackFlow.collect { mimvoxAutoFallback.set(it) }
+                    }
+                    launch {
+                        repository.mimvoxMaxLagMinutesFlow.collect { minutes ->
+                            if (minutes != mimvoxMaxLagMinutes.get()) {
+                                mimvoxMaxLagMinutes.set(minutes)
+                                mimvoxEngine?.updateMaxLagMinutes(minutes, "settings")
+                            }
+                        }
                     }
                     launch {
                         repository.voiceModeFlow.collect { mode ->

@@ -278,6 +278,9 @@ fun FloatingControllerCapsule(
         initial = UserPreferencesRepository.DEFAULT_MIMVOX_FIXED_VOICE
     )
     val mimvoxStatus by DubbingSessionRepository.mimvoxStatus.collectAsState()
+    val mimvoxMaxLagMinutes by prefs.mimvoxMaxLagMinutesFlow.collectAsState(
+        initial = UserPreferencesRepository.DEFAULT_MIMVOX_MAX_LAG_MINUTES
+    )
 
     val haptic = LocalHapticFeedback.current
 
@@ -591,6 +594,10 @@ fun FloatingControllerCapsule(
             mimvoxMaleVoice = mimvoxMaleVoice,
             mimvoxFixedVoice = mimvoxFixedVoice,
             mimvoxStatus = mimvoxStatus,
+            mimvoxMaxLagMinutes = mimvoxMaxLagMinutes,
+            onMimvoxMaxLagMinutes = { minutes ->
+                pickerScope.launch { prefs.updateMimvoxMaxLagMinutes(minutes) }
+            },
             onMimvoxAuto = {
                 pickerScope.launch {
                     prefs.updateMimvoxGenderEnabled(true)

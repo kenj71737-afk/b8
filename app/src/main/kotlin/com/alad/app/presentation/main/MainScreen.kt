@@ -90,6 +90,7 @@ fun MainScreen(
     val mimvoxMaleVoice by viewModel.mimvoxMaleVoice.collectAsState()
     val mimvoxFixedVoice by viewModel.mimvoxFixedVoice.collectAsState()
     val mimvoxStatus by viewModel.mimvoxStatus.collectAsState()
+    val mimvoxMaxLagMinutes by viewModel.mimvoxMaxLagMinutes.collectAsState()
     val selectedMode by viewModel.dubbingMode.collectAsState()
     val targetLang by viewModel.targetLang.collectAsState()
     val targetDialect by viewModel.targetDialect.collectAsState()
@@ -221,6 +222,8 @@ fun MainScreen(
                 mimvoxMaleVoice = mimvoxMaleVoice,
                 mimvoxFixedVoice = mimvoxFixedVoice,
                 mimvoxStatus = mimvoxStatus,
+                mimvoxMaxLagMinutes = mimvoxMaxLagMinutes,
+                onMimvoxMaxLagMinutes = { viewModel.updateMimvoxMaxLagMinutes(it) },
                 onMimvoxAuto = { viewModel.pickMimvoxAutoVoice() },
                 onMimvoxFixedVoice = {
                     viewModel.pickMimvoxFixedVoice(it)

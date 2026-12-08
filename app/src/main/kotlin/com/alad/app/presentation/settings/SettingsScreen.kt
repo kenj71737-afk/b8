@@ -60,6 +60,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit = {}) {
     val mimvoxMaleVoice by viewModel.mimvoxMaleVoice.collectAsState()
     val mimvoxFixedVoice by viewModel.mimvoxFixedVoice.collectAsState()
     val mimvoxAutoFallback by viewModel.mimvoxAutoFallback.collectAsState()
+    val mimvoxMaxLagMinutes by viewModel.mimvoxMaxLagMinutes.collectAsState()
     val selectedMode by viewModel.dubbingMode.collectAsState()
     val showDualSubtitles by viewModel.showDualSubtitles.collectAsState()
 
@@ -593,7 +594,8 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit = {}) {
                         Text(
                             text = "Máy tính đọc chậm (câu 5 giây chờ khoảng 1–1,5 phút) nên giọng Mimvox " +
                                 "luôn trễ hàng phút so với hình; phụ đề vẫn hiện ngay. App tự gộp câu " +
-                                "đang chờ và bỏ câu cũ nhất khi trễ ước tính quá 4 phút. Máy tính tắt " +
+                                "đang chờ và chỉ bỏ câu cũ nhất khi trễ ước tính vượt trần bạn chọn " +
+                                "(mặc định 10 phút). Máy tính tắt " +
                                 "hoặc Mimvox chưa bật API nội bộ thì không có giọng Mimvox — chuyển về " +
                                 "giọng Gemini bằng nút Giọng ở màn hình chính / pill nổi.",
                             color = TextSecondary,
@@ -676,6 +678,59 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit = {}) {
                             color = if (hubUrlError != null) Color(0xFFFFB74D) else NeonCyan,
                             fontSize = 11.sp
                         )
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = "Trần trễ giọng Mimvox: $mimvoxMaxLagMinutes phút",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                        Text(
+                            text = "Trần cao hơn thì giữ nhiều câu chờ đọc hơn, giọng dày hơn nhưng xa hình hơn.",
+                            color = TextSecondary,
+                            fontSize = 11.sp
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            UserPreferencesRepository.MIMVOX_MAX_LAG_OPTIONS.forEach { minutes ->
+                                val selected = minutes == mimvoxMaxLagMinutes
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            if (selected) NeonCyan.copy(alpha = 0.30f)
+                                            else Color.White.copy(alpha = 0.05f)
+                                        )
+                                        .border(
+                                            BorderStroke(
+                                                1.dp,
+                                                if (selected) NeonCyan
+                                                else Color.White.copy(alpha = 0.10f)
+                                            ),
+                                            RoundedCornerShape(10.dp)
+                                        )
+                                        .clickable {
+                                            viewModel.updateMimvoxMaxLagMinutes(minutes)
+                                        }
+                                        .padding(vertical = 7.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "$minutes phút",
+                                        color = if (selected) Color.White
+                                        else Color.White.copy(alpha = 0.85f),
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.Bold
+                                        else FontWeight.Normal
+                                    )
+                                }
+                            }
+                        }
 
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(

@@ -183,7 +183,14 @@ object MimvoxClient {
         val base = normalizeHubUrl(baseRaw)
             ?: return VoicesResult(Status.BAD_URL, error = validateHubUrl(baseRaw) ?: "Địa chỉ hub không hợp lệ")
         return try {
-            val request = Request.Builder().url("$base/api/mimvox/voices").get().build()
+            // FIX60: the picker must mirror Mimvox as it is
+            // right now (voices added / renamed / removed on
+            // the PC), so never serve this list from a cache.
+            val request = Request.Builder()
+                .url("$base/api/mimvox/voices")
+                .header("Cache-Control", "no-cache")
+                .get()
+                .build()
             http.newCall(request).execute().use { response ->
                 val body = response.body?.string().orEmpty()
                 val json = try {
@@ -206,7 +213,11 @@ object MimvoxClient {
                             voices.add(Voice(id, name))
                         }
                     }
-                    Log.i(TAG, "FIX59 voices: ${voices.size} voices from $base")
+                    Log.i(
+                        TAG,
+                        "FIX60 voices: ${voices.size} voices from $base " +
+                            "ids=${voices.map { it.id }} names=${voices.map { it.name }}"
+                    )
                     VoicesResult(Status.READY, voices)
                 } else {
                     val code = json.optString("error_code")

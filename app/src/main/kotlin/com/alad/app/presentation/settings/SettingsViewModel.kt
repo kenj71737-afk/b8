@@ -67,6 +67,8 @@ class SettingsViewModel(private val repository: UserPreferencesRepository) : Vie
     val mimvoxFixedVoice: StateFlow<String> = _mimvoxFixedVoice.asStateFlow()
     private val _mimvoxAutoFallback = MutableStateFlow(false)
     val mimvoxAutoFallback: StateFlow<Boolean> = _mimvoxAutoFallback.asStateFlow()
+    private val _mimvoxMaxLagMinutes = MutableStateFlow(UserPreferencesRepository.DEFAULT_MIMVOX_MAX_LAG_MINUTES)
+    val mimvoxMaxLagMinutes: StateFlow<Int> = _mimvoxMaxLagMinutes.asStateFlow()
 
     private val _dubbingMode = MutableStateFlow(UserPreferencesRepository.MODE_HYBRID)
     val dubbingMode: StateFlow<String> = _dubbingMode.asStateFlow()
@@ -96,6 +98,7 @@ class SettingsViewModel(private val repository: UserPreferencesRepository) : Vie
                 _mimvoxMaleVoice.value = repository.mimvoxMaleVoiceFlow.first()
                 _mimvoxFixedVoice.value = repository.mimvoxFixedVoiceFlow.first()
                 _mimvoxAutoFallback.value = repository.mimvoxAutoFallbackFlow.first()
+                _mimvoxMaxLagMinutes.value = repository.mimvoxMaxLagMinutesFlow.first()
                 _dubbingMode.value = repository.dubbingModeFlow.first()
                 _showDualSubtitles.value = repository.showDualSubtitlesFlow.first()
             } catch (e: Exception) {
@@ -177,6 +180,14 @@ class SettingsViewModel(private val repository: UserPreferencesRepository) : Vie
         viewModelScope.launch(exceptionHandler) { repository.updateMimvoxAutoFallback(enabled) }
     }
 
+    fun updateMimvoxMaxLagMinutes(minutes: Int) {
+        val sanitized = UserPreferencesRepository.sanitizeMimvoxMaxLagMinutes(minutes)
+        _mimvoxMaxLagMinutes.value = sanitized
+        viewModelScope.launch(exceptionHandler) {
+            repository.updateMimvoxMaxLagMinutes(sanitized)
+        }
+    }
+
     fun updateDubbingMode(mode: String) {
         _dubbingMode.value = mode
         viewModelScope.launch(exceptionHandler) {
@@ -206,6 +217,7 @@ class SettingsViewModel(private val repository: UserPreferencesRepository) : Vie
                 repository.updateVoiceMode(_voiceMode.value)
                 repository.updateHubBaseUrl(_hubBaseUrl.value)
                 repository.updateMimvoxAutoFallback(_mimvoxAutoFallback.value)
+                repository.updateMimvoxMaxLagMinutes(_mimvoxMaxLagMinutes.value)
                 repository.updateDubbingMode(_dubbingMode.value)
                 repository.updateShowDualSubtitles(_showDualSubtitles.value)
             } catch (e: Exception) {

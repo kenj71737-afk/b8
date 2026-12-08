@@ -51,11 +51,19 @@ import java.util.concurrent.atomic.AtomicLong
  *    slot+voice are merged into one synthesis of up to
  *    [MAX_MERGE_CHARS] chars (never across a gender boundary).
  *    One merged job pays the fixed synthesis overhead once.
+ *    FIX60 raises the merge ceiling 300 -> 450 chars: replaying
+ *    the FIX59 session showed larger batches amortize the
+ *    per-job overhead without making a single job so long
+ *    that nothing completes inside a normal viewing stretch.
  *  - Drop: while the estimated lag (in-flight remainder +
- *    waiting batches) exceeds [MAX_LAG_SECONDS], the OLDEST
- *    waiting sentence is dropped (logged with its text) until
- *    the estimate is back under the cap. The newest dialogue
- *    is what the voice eventually speaks.
+ *    waiting batches) exceeds the user-selected cap
+ *    ([maxLagMinutes], FIX60 default 10 minutes, was a fixed
+ *    4 minutes in FIX59), the OLDEST waiting sentence is
+ *    dropped (logged with its text) until the estimate is
+ *    back under the cap. The newest dialogue is what the
+ *    voice eventually speaks. Raising the cap cannot beat
+ *    CPU throughput; it stops the queue throwing away almost
+ *    every sentence while one long job synthesizes.
  *  - The queue state ("chờ N câu, trễ ~X phút") is pushed to
  *    the UI through [onStatus] for the pill / main screen.
  *
@@ -73,13 +81,13 @@ class MimvoxDubEngine(
     private val voiceResolver: () -> Pair<String, String>,
     private val playerProvider: () -> AudioPlayerManager?,
     private val onStatus: (String) -> Unit,
-    private val onHardFailure: (String) -> Unit
+    private val onHardFailure: (String) -> Unit,
+    initialMaxLagMinutes: Int = 10
 ) {
 
     companion object {
         private const val TAG = "MimvoxDubEngine"
-        private const val MAX_MERGE_CHARS = 300
-        private const val MAX_LAG_SECONDS = 240.0
+        private const val MAX_MERGE_CHARS = 450
         private const val POLL_INTERVAL_MS = 2500L
         private const val SUBMIT_ATTEMPTS = 3
         private const val SUBMIT_RETRY_DELAY_MS = 10_000L
@@ -121,8 +129,11 @@ class MimvoxDubEngine(
     private var inFlightEstSeconds = 0.0
     @Volatile private var lastErrorText: String = ""
     @Volatile private var lastErrorAtMs: Long = 0L
+    private val queuedCount = AtomicInteger(0)
     private val droppedCount = AtomicInteger(0)
     private val playedCount = AtomicInteger(0)
+    @Volatile private var maxLagMinutes: Int =
+        initialMaxLagMinutes.coerceIn(4, 20)
     private val lastStatusAtMs = AtomicLong(0L)
 
     fun isRunning(): Boolean = running.get()
@@ -139,7 +150,11 @@ class MimvoxDubEngine(
     fun start() {
         if (!running.compareAndSet(false, true)) return
         val gen = generation.incrementAndGet()
-        Log.i(TAG, "FIX59 Mimvox engine START (gen=$gen, hub=${hubUrlProvider()})")
+        Log.i(
+            TAG,
+            "FIX60 Mimvox engine START (gen=$gen, hub=${hubUrlProvider()}, " +
+                "maxLag=${maxLagMinutes}min, mergeMaxChars=$MAX_MERGE_CHARS)"
+        )
         workerJob = scope.launch { workerLoop(gen) }
         flushJob = scope.launch { flushLoop(gen) }
         publishStatus(force = true)
@@ -163,7 +178,12 @@ class MimvoxDubEngine(
         flushJob?.cancel()
         workerJob = null
         flushJob = null
-        Log.i(TAG, "FIX59 Mimvox engine STOP ($reason): discarded $discarded waiting sentences, dropped=${droppedCount.get()} played=${playedCount.get()}")
+        Log.i(
+            TAG,
+            "FIX60 Mimvox engine STOP ($reason): discarded $discarded waiting sentences, " +
+                "queued=${queuedCount.get()} dropped=${droppedCount.get()} " +
+                "played=${playedCount.get()} maxLag=${maxLagMinutes}min"
+        )
         onStatus("")
     }
 
@@ -336,10 +356,12 @@ class MimvoxDubEngine(
             enqueuedAtMs = SystemClock.elapsedRealtime()
         )
         pending.addLast(item)
+        queuedCount.incrementAndGet()
         Log.i(
             TAG,
-            "FIX59 sentence #$id queued slot=$slot voice=$voiceId chars=${text.length} " +
-                "waiting=${pending.size} — '${text.take(120)}'"
+            "FIX60 sentence #$id queued slot=$slot voice=$voiceId chars=${text.length} " +
+                "waiting=${pending.size} queuedTotal=${queuedCount.get()} " +
+                "maxLag=${maxLagMinutes}min — '${text.take(120)}'"
         )
         applyDropPolicyLocked()
     }
@@ -374,14 +396,17 @@ class MimvoxDubEngine(
         // of up to MAX_MERGE_CHARS, so estimate per merged batch.
         var batchChars = 0
         var batchVoice: String? = null
+        var batchSlot: String? = null
         for (item in pending) {
             if (batchVoice != null &&
-                (item.voiceId != batchVoice || batchChars + item.text.length > MAX_MERGE_CHARS)
+                (item.voiceId != batchVoice || item.slot != batchSlot ||
+                    batchChars + item.text.length > MAX_MERGE_CHARS)
             ) {
                 total += estimateSeconds(batchChars)
                 batchChars = 0
             }
             batchVoice = item.voiceId
+            batchSlot = item.slot
             batchChars += item.text.length + 1
         }
         if (batchChars > 0) total += estimateSeconds(batchChars)
@@ -391,17 +416,36 @@ class MimvoxDubEngine(
     /** Drop oldest waiting sentences while the estimated lag
      *  exceeds the cap. Caller holds [lock]. */
     private fun applyDropPolicyLocked() {
-        while (pending.size > 1 && estimatedLagSecondsLocked() > MAX_LAG_SECONDS) {
+        val capSeconds = maxLagMinutes * 60.0
+        while (pending.size > 1 && estimatedLagSecondsLocked() > capSeconds) {
             val dropped = pending.removeFirst()
             droppedCount.incrementAndGet()
             Log.w(
                 TAG,
-                "FIX59 sentence #${dropped.id} DROPPED (lag cap ${MAX_LAG_SECONDS.toInt()}s, " +
+                "FIX60 sentence #${dropped.id} DROPPED (lag cap ${capSeconds.toInt()}s, " +
                     "est lag ${"%.0f".format(estimatedLagSecondsLocked())}s, " +
-                    "waited ${(SystemClock.elapsedRealtime() - dropped.enqueuedAtMs) / 1000}s) " +
+                    "waited ${(SystemClock.elapsedRealtime() - dropped.enqueuedAtMs) / 1000}s, " +
+                    "droppedTotal=${droppedCount.get()}) " +
                     "slot=${dropped.slot} voice=${dropped.voiceId} — '${dropped.text.take(120)}'"
             )
         }
+    }
+
+    /** FIX60: apply a new lag cap live (picker / Settings).
+     *  Lowering it immediately drops oldest waiting sentences
+     *  back under the cap; raising it simply lets the queue
+     *  hold more from now on. */
+    fun updateMaxLagMinutes(minutes: Int, reason: String) {
+        val sanitized = minutes.coerceIn(4, 20)
+        val previous = maxLagMinutes
+        maxLagMinutes = sanitized
+        synchronized(lock) { applyDropPolicyLocked() }
+        Log.i(
+            TAG,
+            "FIX60 max lag $previous -> $sanitized min ($reason), " +
+                "waiting=${synchronized(lock) { pending.size }}"
+        )
+        publishStatus(force = true)
     }
 
     // ------------------------------------------------------------------
@@ -433,7 +477,7 @@ class MimvoxDubEngine(
                 val lagMin = lagSeconds / 60.0
                 val lagText = if (lagMin < 1.0) "trễ ~${lagSeconds.toInt()} giây"
                 else "trễ ~${"%.1f".format(lagMin)} phút"
-                "Giọng Mimvox: chờ $waiting câu, $lagText"
+                "Giọng Mimvox: chờ $waiting câu, $lagText (trần $maxLagMinutes phút)"
             }
         }
         val errorFresh = lastErrorText.isNotEmpty() && now - lastErrorAtMs < 120_000L
@@ -520,14 +564,14 @@ class MimvoxDubEngine(
         inFlightBatch = batch
         inFlightStartedAtMs = SystemClock.elapsedRealtime()
         inFlightEstSeconds = estimateSeconds(batch.sumOf { it.text.length })
-        if (batch.size > 1) {
-            Log.i(
-                TAG,
-                "FIX59 merged ${batch.size} sentences ${batch.map { it.id }} " +
-                    "slot=${batch.first().slot} voice=${batch.first().voiceId} " +
-                    "chars=${batch.sumOf { it.text.length }} (est ${"%.0f".format(inFlightEstSeconds)}s)"
-            )
-        }
+        Log.i(
+            TAG,
+            "FIX60 batch picked sentences=${batch.map { it.id }} " +
+                "slot=${batch.first().slot} voice=${batch.first().voiceId} " +
+                "chars=${batch.sumOf { it.text.length }} mergeMax=$MAX_MERGE_CHARS " +
+                "maxLag=${maxLagMinutes}min waitingAfter=${pending.size} " +
+                "(est ${"%.0f".format(inFlightEstSeconds)}s)"
+        )
         return batch
     }
 
@@ -549,7 +593,7 @@ class MimvoxDubEngine(
             val result = MimvoxClient.submitTts(hubUrl, text, voiceId)
             Log.i(
                 TAG,
-                "FIX59 submit sentences=$ids slot=$slot voice=$voiceId chars=${text.length} " +
+                "FIX60 submit sentences=$ids slot=$slot voice=$voiceId chars=${text.length} maxLag=${maxLagMinutes}min " +
                     "attempt=$attempt status=${result.status} job=${result.jobId} " +
                     "queuePos=${result.queuePosition} estWait=${result.estimatedWaitS}s " +
                     "errorCode=${result.errorCode} error='${result.error}'"
@@ -681,7 +725,7 @@ class MimvoxDubEngine(
             return
         }
 
-        playPaced(gen, ids, pcm, durationS)
+        playPaced(gen, batch, pcm, durationS)
     }
 
     /**
@@ -692,7 +736,13 @@ class MimvoxDubEngine(
      * the whole Mimvox utterance — the MIC echo gate stays
      * closed while Mimvox speaks, exactly as for Gemini.
      */
-    private suspend fun playPaced(gen: Int, ids: List<Int>, pcm: ByteArray, durationS: Double) {
+    private suspend fun playPaced(
+        gen: Int,
+        batch: List<SentenceItem>,
+        pcm: ByteArray,
+        durationS: Double
+    ) {
+        val ids = batch.map { it.id }
         val player = playerProvider()
         if (player == null) {
             Log.w(TAG, "FIX59 playback skipped for $ids: no audio player (subtitle-only mode?)")
@@ -701,8 +751,10 @@ class MimvoxDubEngine(
         val startedAt = SystemClock.elapsedRealtime()
         Log.i(
             TAG,
-            "FIX59 playing sentences=$ids pcmBytes=${pcm.size} " +
-                "audioSeconds=${"%.1f".format(pcm.size / 48000.0)} hubDuration=${durationS}s"
+            "FIX60 playing sentences=$ids pcmBytes=${pcm.size} " +
+                "audioSeconds=${"%.1f".format(pcm.size / 48000.0)} hubDuration=${durationS}s " +
+                "sentenceLagSeconds=${batch.map { (startedAt - it.enqueuedAtMs) / 1000 }} " +
+                "maxLag=${maxLagMinutes}min"
         )
         var offset = 0
         while (offset < pcm.size) {
@@ -721,8 +773,9 @@ class MimvoxDubEngine(
         playedCount.addAndGet(ids.size)
         Log.i(
             TAG,
-            "FIX59 playback queued sentences=$ids in ${SystemClock.elapsedRealtime() - startedAt}ms " +
-                "(played total=${playedCount.get()} dropped total=${droppedCount.get()})"
+            "FIX60 playback queued sentences=$ids in ${SystemClock.elapsedRealtime() - startedAt}ms " +
+                "(queued total=${queuedCount.get()} played total=${playedCount.get()} " +
+                "dropped total=${droppedCount.get()} maxLag=${maxLagMinutes}min)"
         )
         // A successful read clears the error banner.
         if (lastErrorText.isNotEmpty()) {

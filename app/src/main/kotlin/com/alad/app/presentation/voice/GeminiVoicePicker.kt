@@ -94,6 +94,8 @@ fun GeminiVoicePicker(
     mimvoxMaleVoice: String = UserPreferencesRepository.DEFAULT_MIMVOX_MALE_VOICE,
     mimvoxFixedVoice: String = UserPreferencesRepository.DEFAULT_MIMVOX_FIXED_VOICE,
     mimvoxStatus: String = "",
+    mimvoxMaxLagMinutes: Int = UserPreferencesRepository.DEFAULT_MIMVOX_MAX_LAG_MINUTES,
+    onMimvoxMaxLagMinutes: (Int) -> Unit = {},
     onMimvoxAuto: () -> Unit = {},
     onMimvoxFixedVoice: (String) -> Unit = {},
     onMimvoxSlotVoice: (slot: String, voiceId: String) -> Unit = { _, _ -> },
@@ -293,6 +295,8 @@ fun GeminiVoicePicker(
             mimvoxFemaleVoice2 = mimvoxFemaleVoice2,
             mimvoxMaleVoice = mimvoxMaleVoice,
             mimvoxFixedVoice = mimvoxFixedVoice,
+            mimvoxMaxLagMinutes = mimvoxMaxLagMinutes,
+            onMimvoxMaxLagMinutes = onMimvoxMaxLagMinutes,
             onMimvoxAuto = onMimvoxAuto,
             onMimvoxFixedVoice = onMimvoxFixedVoice,
             onMimvoxSlotVoice = onMimvoxSlotVoice,
@@ -374,6 +378,8 @@ private fun MimvoxSection(
     mimvoxFemaleVoice2: String,
     mimvoxMaleVoice: String,
     mimvoxFixedVoice: String,
+    mimvoxMaxLagMinutes: Int,
+    onMimvoxMaxLagMinutes: (Int) -> Unit,
     onMimvoxAuto: () -> Unit,
     onMimvoxFixedVoice: (String) -> Unit,
     onMimvoxSlotVoice: (slot: String, voiceId: String) -> Unit,
@@ -404,7 +410,9 @@ private fun MimvoxSection(
     Text(
         text = "Gemini vẫn dịch, Mimvox trên máy tính đọc thành tiếng. " +
             "Máy tính đọc chậm: câu 5 giây chờ khoảng 1–1,5 phút nên giọng sẽ trễ hàng phút " +
-            "so với hình; app tự gộp câu và bỏ câu cũ nhất khi trễ quá 4 phút. " +
+            "so với hình; app tự gộp câu và chỉ bỏ câu cũ nhất khi trễ ước tính " +
+            "vượt trần bạn chọn bên dưới (mặc định 10 phút). Trần cao hơn thì " +
+            "giọng đọc được nhiều câu hơn nhưng tụt xa hình hơn. " +
             "Máy tính tắt hoặc Mimvox chưa bật API thì không có giọng Mimvox.",
         color = TextSecondary,
         fontSize = 10.sp
@@ -474,6 +482,56 @@ private fun MimvoxSection(
     }
 
     Spacer(modifier = Modifier.height(10.dp))
+    Text(
+        text = "Trần trễ giọng Mimvox: $mimvoxMaxLagMinutes phút",
+        color = Color.White,
+        fontWeight = FontWeight.Bold,
+        fontSize = 12.sp
+    )
+    Text(
+        text = "Trần càng cao, app càng giữ nhiều câu chờ đọc; giọng dày hơn nhưng xa hình hơn.",
+        color = TextSecondary,
+        fontSize = 10.sp
+    )
+    Spacer(modifier = Modifier.height(6.dp))
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        UserPreferencesRepository.MIMVOX_MAX_LAG_OPTIONS.forEach { minutes ->
+            val selected = minutes == mimvoxMaxLagMinutes
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(
+                        if (selected) NeonCyan.copy(alpha = 0.30f)
+                        else Color.White.copy(alpha = 0.05f)
+                    )
+                    .border(
+                        BorderStroke(
+                            1.dp,
+                            if (selected) NeonCyan
+                            else Color.White.copy(alpha = 0.10f)
+                        ),
+                        RoundedCornerShape(9.dp)
+                    )
+                    .clickable { onMimvoxMaxLagMinutes(minutes) }
+                    .padding(vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "$minutes phút",
+                    color = if (selected) Color.White
+                    else Color.White.copy(alpha = 0.85f),
+                    fontSize = 10.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                )
+            }
+        }
+    }
+
+    Spacer(modifier = Modifier.height(10.dp))
     // Mimvox auto-by-gender row.
     val autoSelected = mimvoxActive && mimvoxGenderEnabled
     Row(
@@ -535,7 +593,9 @@ private fun MimvoxSection(
     if (voices.isNotEmpty()) {
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "Bấm một giọng để dùng cố định cho mọi người nói, hoặc gán Nữ 1 / Nữ 2 / Nam:",
+            text = "Đủ ${voices.size} giọng đang có trên Mimvox. Thêm, đổi tên hoặc xóa giọng " +
+                "trong Mimvox xong bấm Tải lại danh sách giọng để cập nhật. " +
+                "Bấm một giọng để dùng cố định cho mọi người nói, hoặc gán Nữ 1 / Nữ 2 / Nam:",
             color = TextSecondary,
             fontSize = 10.sp
         )

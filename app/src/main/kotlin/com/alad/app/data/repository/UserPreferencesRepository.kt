@@ -74,6 +74,13 @@ class UserPreferencesRepository(private val context: Context) {
         // never switches on its own unless the user opted in;
         // the one-tap "Giọng Gemini" switch is always there.
         val MIMVOX_AUTO_FALLBACK = booleanPreferencesKey("mimvox_auto_fallback")
+        // FIX60: maximum estimated Mimvox voice lag before the
+        // oldest waiting sentences are dropped. FIX59 fixed
+        // this at 4 minutes; with long news sentences that
+        // dropped almost everything while a job synthesized.
+        // The user chose a looser cap (default 10 minutes) and
+        // can change it in the voice picker / Settings.
+        val MIMVOX_MAX_LAG_MINUTES = intPreferencesKey("mimvox_max_lag_minutes")
         val DUBBING_MODE = stringPreferencesKey("dubbing_mode")
         val SHOW_DUAL_SUBTITLES = booleanPreferencesKey("show_dual_subtitles")
         // FIX19: watch the video in another app (YouTube, TikTok...) instead of
@@ -157,6 +164,12 @@ class UserPreferencesRepository(private val context: Context) {
         const val DEFAULT_MIMVOX_FEMALE_VOICE_2 = "nu-trung-nien-am"
         const val DEFAULT_MIMVOX_MALE_VOICE = "nam-tram-am-v2"
         const val DEFAULT_MIMVOX_FIXED_VOICE = "nam-tram-am-v2"
+        // FIX60: selectable Mimvox lag caps (minutes).
+        val MIMVOX_MAX_LAG_OPTIONS = listOf(4, 8, 10, 12, 20)
+        const val DEFAULT_MIMVOX_MAX_LAG_MINUTES = 10
+        fun sanitizeMimvoxMaxLagMinutes(value: Int?): Int =
+            if (value != null && value in MIMVOX_MAX_LAG_OPTIONS) value
+            else DEFAULT_MIMVOX_MAX_LAG_MINUTES
     }
 
     val wsUrlFlow: Flow<String> = context.dataStore.data.map { it[WS_URL] ?: "ws://192.168.1.100:8000/ws/dub" }.distinctUntilChanged()
@@ -200,6 +213,9 @@ class UserPreferencesRepository(private val context: Context) {
     val mimvoxMaleVoiceFlow: Flow<String> = context.dataStore.data.map { it[MIMVOX_MALE_VOICE] ?: DEFAULT_MIMVOX_MALE_VOICE }.distinctUntilChanged()
     val mimvoxFixedVoiceFlow: Flow<String> = context.dataStore.data.map { it[MIMVOX_FIXED_VOICE] ?: DEFAULT_MIMVOX_FIXED_VOICE }.distinctUntilChanged()
     val mimvoxAutoFallbackFlow: Flow<Boolean> = context.dataStore.data.map { it[MIMVOX_AUTO_FALLBACK] ?: false }.distinctUntilChanged()
+    val mimvoxMaxLagMinutesFlow: Flow<Int> = context.dataStore.data.map {
+        sanitizeMimvoxMaxLagMinutes(it[MIMVOX_MAX_LAG_MINUTES])
+    }.distinctUntilChanged()
     val dubbingModeFlow: Flow<String> = context.dataStore.data.map { it[DUBBING_MODE] ?: MODE_HYBRID }.distinctUntilChanged()
     val showDualSubtitlesFlow: Flow<Boolean> = context.dataStore.data.map { it[SHOW_DUAL_SUBTITLES] ?: true }.distinctUntilChanged()
     val externalAppModeFlow: Flow<Boolean> = context.dataStore.data.map { it[EXTERNAL_APP_MODE] ?: false }.distinctUntilChanged()
@@ -232,6 +248,11 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun updateMimvoxMaleVoice(voice: String) { context.dataStore.edit { it[MIMVOX_MALE_VOICE] = voice } }
     suspend fun updateMimvoxFixedVoice(voice: String) { context.dataStore.edit { it[MIMVOX_FIXED_VOICE] = voice } }
     suspend fun updateMimvoxAutoFallback(enabled: Boolean) { context.dataStore.edit { it[MIMVOX_AUTO_FALLBACK] = enabled } }
+    suspend fun updateMimvoxMaxLagMinutes(minutes: Int) {
+        context.dataStore.edit {
+            it[MIMVOX_MAX_LAG_MINUTES] = sanitizeMimvoxMaxLagMinutes(minutes)
+        }
+    }
     suspend fun updateDubbingMode(mode: String) { context.dataStore.edit { it[DUBBING_MODE] = mode } }
     suspend fun updateShowDualSubtitles(show: Boolean) { context.dataStore.edit { it[SHOW_DUAL_SUBTITLES] = show } }
     suspend fun updateExternalAppMode(enabled: Boolean) { context.dataStore.edit { it[EXTERNAL_APP_MODE] = enabled } }

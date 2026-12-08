@@ -112,6 +112,8 @@ class MainViewModel(private val repository: UserPreferencesRepository) : ViewMod
     val mimvoxFixedVoice: StateFlow<String> = repository.mimvoxFixedVoiceFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferencesRepository.DEFAULT_MIMVOX_FIXED_VOICE)
     val mimvoxStatus: StateFlow<String> = DubbingSessionRepository.mimvoxStatus
+    val mimvoxMaxLagMinutes: StateFlow<Int> = repository.mimvoxMaxLagMinutesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferencesRepository.DEFAULT_MIMVOX_MAX_LAG_MINUTES)
 
     init {
         viewModelScope.launch(exceptionHandler) {
@@ -388,6 +390,16 @@ class MainViewModel(private val repository: UserPreferencesRepository) : ViewMod
                 )
             } catch (e: Exception) {
                 Log.e("MainViewModel", "Failed to pick Mimvox slot voice", e)
+            }
+        }
+    }
+
+    fun updateMimvoxMaxLagMinutes(minutes: Int) {
+        viewModelScope.launch(exceptionHandler) {
+            try {
+                repository.updateMimvoxMaxLagMinutes(minutes)
+            } catch (e: Exception) {
+                Log.e("MainViewModel", "Failed to update Mimvox lag cap", e)
             }
         }
     }

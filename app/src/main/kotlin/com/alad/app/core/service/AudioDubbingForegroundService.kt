@@ -757,6 +757,11 @@ class AudioDubbingForegroundService : Service() {
                             autoDelaySamples++
                             if (updated != null) {
                                 DubbingSessionRepository.setEstimatedDubbingDelayMs(updated)
+                                // FIX62: applied delay changes jump the
+                                // picture frame + DelayNode offset;
+                                // log each one so voice/picture
+                                // stutter can be matched to them.
+                                LagLog.event("DELAY_CHANGE", "old_ms=$current new_ms=$updated sample_ms=${duration + TRANSLATION_OVERHEAD_MS} ema_ms=${latencyEma.ema()} whole_sentence=1")
                             }
                             Log.i(TAG, "FIX56: auto-delay sample #$autoDelaySamples ${duration + TRANSLATION_OVERHEAD_MS}ms (whole-sentence: source ${duration}ms + overhead, EMA ${latencyEma.ema()}ms, delay $current -> ${updated ?: current}ms)")
                             LagLog.countAutoDelay(duration + TRANSLATION_OVERHEAD_MS)
@@ -848,6 +853,7 @@ class AudioDubbingForegroundService : Service() {
                                 // Add a modest playback safety margin; keep the automatic range bounded.
                                 // FIX31: adaptive delay cap 10s -> 20s.
                                 val adaptiveDelay = (elapsed + 2000L).coerceIn(3000L, 20000L).toInt()
+                                LagLog.event("DELAY_CHANGE", "old_ms=${DubbingSessionRepository.estimatedDubbingDelayMs.value} new_ms=$adaptiveDelay sample_ms=$elapsed seed=1")
                                 DubbingSessionRepository.setEstimatedDubbingDelayMs(adaptiveDelay)
                                 val selectedDelay = DubbingSessionRepository.selectedMediaDelayMs.value
                                 val remainingVoiceDelay = (selectedDelay - elapsed).coerceAtLeast(0L)
@@ -911,6 +917,7 @@ class AudioDubbingForegroundService : Service() {
                             autoDelaySamples++
                             if (updated != null) {
                                 DubbingSessionRepository.setEstimatedDubbingDelayMs(updated)
+                                LagLog.event("DELAY_CHANGE", "old_ms=$current new_ms=$updated sample_ms=$sampleMs ema_ms=${latencyEma.ema()}")
                             }
                             // FIX56: log EVERY sample (with its
                             // running count), not only delay changes,

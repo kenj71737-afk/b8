@@ -18,19 +18,40 @@ package com.alad.app.core.audio
  * anyway). If the socket is congested, the drain stops and the blocks stay
  * queued for the next tick instead of being dropped.
  *
+ * FIX56: blocks carry their PCM byte count and a silence flag so the
+ * socket manager can measure audio-seconds actually sent vs wall
+ * seconds (the FIX55 lip-sync investigation: is time lost app-side,
+ * and where?). [droppedOldest] counts blocks discarded because the
+ * queue was full — the one place queued audio is still lost.
+ *
  * Pure Kotlin, no Android dependencies, unit-testable.
  */
+
+/** One queued source-audio block: base64 payload + measurement data. */
+data class QueuedAudioBlock(
+    val base64: String,
+    val bytes: Int,
+    val silence: Boolean
+)
+
 class PendingAudioQueue(
     private val maxBlocks: Int = 600,
     private val drainPerTick: Int = 2
 ) {
-    private val queue = ArrayDeque<String>()
+    private val queue = ArrayDeque<QueuedAudioBlock>()
+
+    /** FIX56: blocks discarded because the queue was full. */
+    var droppedOldest: Long = 0L
+        private set
 
     fun size(): Int = queue.size
 
-    fun add(block: String) {
+    fun add(block: QueuedAudioBlock) {
         queue.addLast(block)
-        while (queue.size > maxBlocks) queue.removeFirst()
+        while (queue.size > maxBlocks) {
+            queue.removeFirst()
+            droppedOldest++
+        }
     }
 
     fun clear() = queue.clear()
@@ -40,7 +61,7 @@ class PendingAudioQueue(
      * when the socket is congested — the drain stops and the unsent block
      * stays queued. Returns the number of blocks sent.
      */
-    fun drain(send: (String) -> Boolean): Int {
+    fun drain(send: (QueuedAudioBlock) -> Boolean): Int {
         var sent = 0
         while (sent < drainPerTick && queue.isNotEmpty()) {
             if (!send(queue.first())) break

@@ -87,6 +87,29 @@ class AudioDubbingForegroundService : Service() {
         private const val TRANSLATION_OVERHEAD_MS = 1500L
         private const val STALL_CHECK_INTERVAL_MS = 10_000L
         private const val MAX_AUTO_RECONNECTS = 5
+        // FIX56: input-transcription stall watchdog. In the FIX55
+        // emulator test the model wedged: speech kept flowing in,
+        // silence padding kept coming out, but no input
+        // transcription arrived for ~8 minutes. The old output-stall
+        // check could not see it while silence chunks counted as
+        // "output" (now only meaningful output counts — text or a
+        // non-silent voice chunk), and key rotation alone did not
+        // revive it. This check watches the input transcription
+        // directly: speech detected recently but no transcription
+        // for 40 s means the session is wedged — reconnect fresh,
+        // same key first, rotate only if it stalls again. Armed
+        // only after the first transcription of the session (the
+        // warm-up can take tens of seconds) and never during a
+        // genuinely quiet scene (no recent speech).
+        private const val IN_STALL_TIMEOUT_MS = 40_000L
+        private const val IN_STALL_SPEECH_RECENT_MS = 15_000L
+        private const val IN_STALL_MIN_SESSION_AGE_MS = 45_000L
+        private const val IN_STALL_COOLDOWN_MS = 45_000L
+        // FIX56: a model-output chunk whose peak is below this is
+        // digital-silence padding, not voice (same threshold as
+        // AudioPlayerManager's SILENCE_PEAK). Only voice chunks may
+        // start a latency burst or count as translated output.
+        private const val VOICE_CHUNK_PEAK = 16
 
         // Delegated to DubbingSessionRepository for backward compatibility
         val isRunning: StateFlow<Boolean> get() = DubbingSessionRepository.isDubbingRunning
@@ -117,6 +140,11 @@ class AudioDubbingForegroundService : Service() {
                 if (source.isMic) {
                     audioPlayerManager?.restoreMusicVolumeForMicCapture()
                 }
+                // FIX56: the MIC path sends a continuous real-time
+                // stream (gate-held time becomes silence) so the
+                // model does not wedge on a time-compressed, hole-y
+                // input; the system path keeps dropping as before.
+                webSocketManager?.setContinuousStream(source.isMic)
             }
         }
     }
@@ -349,7 +377,21 @@ class AudioDubbingForegroundService : Service() {
                 val lastConnectAtMs = AtomicLong(SystemClock.elapsedRealtime())
                 // FIX34: seeded with the connect time (was 0) so the stall
                 // check measures "no output since connect" correctly.
+                // FIX56: only MEANINGFUL output updates this (translated
+                // text or a non-silent voice chunk) — the model's
+                // silence padding used to keep it fresh forever, which
+                // blinded both the stall check and the rotation
+                // quiet-moment check during the FIX55 wedge.
                 val lastOutputAtMs = AtomicLong(SystemClock.elapsedRealtime())
+                // FIX56: input-transcription liveness for the stall
+                // watchdog (see IN_STALL_TIMEOUT_MS). Armed after the
+                // first transcription of the session; consecutive
+                // stalls escalate same-key reconnect -> key rotation;
+                // any transcription resets the escalation.
+                val lastInputTranscriptionAtMs = AtomicLong(SystemClock.elapsedRealtime())
+                val inputTranscriptionSeen = AtomicBoolean(false)
+                val consecutiveInStalls = AtomicInteger(0)
+                val lastStallReconnectAtMs = AtomicLong(0L)
                 val reconnectInFlight = AtomicBoolean(false)
                 val failedReconnects = AtomicInteger(0)
 
@@ -379,6 +421,10 @@ class AudioDubbingForegroundService : Service() {
                             val now = SystemClock.elapsedRealtime()
                             lastConnectAtMs.set(now)
                             lastOutputAtMs.set(now)
+                            // FIX56: the fresh session gets a full
+                            // IN-stall window to prove itself before
+                            // the watchdog judges it again.
+                            lastInputTranscriptionAtMs.set(now)
                             webSocketManager?.connect(
                                 apiKey = currentGeminiKey(),
                                 sourceLang = "",
@@ -411,13 +457,22 @@ class AudioDubbingForegroundService : Service() {
                 // speaker, the MIC hears it and would feed it back
                 // to Gemini (FIX52 emulator test: the session looped
                 // one Vietnamese sentence forever). Mic chunks are
-                // dropped while the gate is closed (+250 ms hangover
+                // held while the gate is closed (+250 ms hangover
                 // for the room tail, inside isDubSounding). Only on
                 // the MIC path: system capture never hears our own
                 // voice (its usages are excluded from the capture
                 // config) and the WebAudio tap is page audio, not
                 // the mic — gating either would drop real input.
                 // Logs only on transitions so the log stays readable.
+                // FIX56: held chunks are no longer dropped — a
+                // silence chunk of the same size is fed instead
+                // (holdMicChunkAsSilence below), so the stream
+                // Gemini receives keeps real-time pace with a
+                // natural pause where the dub voice sounded,
+                // instead of spliced-together speech with mid-word
+                // holes that wedged transcription in the FIX55
+                // test. Echo protection is unchanged: the mic audio
+                // during the dub voice still never reaches Gemini.
                 val micEchoGateClosed = AtomicBoolean(false)
                 fun micInputHeld(): Boolean {
                     val manager = audioCaptureManager ?: return false
@@ -431,6 +486,16 @@ class AudioDubbingForegroundService : Service() {
                         Log.i(TAG, "FIX53 echo gate OPEN: dub finished, MIC input flowing")
                     }
                     return held
+                }
+
+                // FIX56: if the echo gate holds this mic chunk, feed
+                // digital silence of the same size in its place and
+                // return true (the caller then skips the real chunk).
+                // Returns false when the chunk may flow normally.
+                fun holdMicChunkAsSilence(pcmData: ByteArray): Boolean {
+                    if (!micInputHeld()) return false
+                    webSocketManager?.sendAudioData(ByteArray(pcmData.size))
+                    return true
                 }
 
                 // Sync repository values into the active session
@@ -630,6 +695,12 @@ class AudioDubbingForegroundService : Service() {
                 // any noisy sample from a mid-phrase pause.
                 val burstDetector = AudioBurstDetector(500L)
                 val sentenceDurationTracker = SentenceDurationTracker()
+                // FIX56: count of auto-delay latency samples taken
+                // this session (logged with every sample so a test
+                // can count them; FIX55 managed only 2 in 13.75 min
+                // because silence padding kept the burst detector
+                // from ever seeing a gap).
+                var autoDelaySamples = 0
 
                 webSocketManager?.onTextMessageReceived = { textDelta ->
                     // FIX28: translated output proves the key is alive.
@@ -639,6 +710,13 @@ class AudioDubbingForegroundService : Service() {
                 }
 
                 webSocketManager?.onSourceTextReceived = { sourceChunk ->
+                    // FIX56: input transcription is the stall
+                    // watchdog's liveness signal (see
+                    // IN_STALL_TIMEOUT_MS) — arm it, stamp it, and
+                    // clear the stall escalation.
+                    lastInputTranscriptionAtMs.set(SystemClock.elapsedRealtime())
+                    inputTranscriptionSeen.set(true)
+                    consecutiveInStalls.set(0)
                     DubbingSessionRepository.appendSourceSubtitleText(sourceChunk)
                     // FIX39: whole-sentence mode — time source sentences
                     // from the live transcription. Burst sampling fails
@@ -653,10 +731,11 @@ class AudioDubbingForegroundService : Service() {
                         for (duration in sentenceDurationTracker.onText(sourceChunk, nowMs)) {
                             val current = DubbingSessionRepository.estimatedDubbingDelayMs.value
                             val updated = latencyEma.sample(duration + TRANSLATION_OVERHEAD_MS, current.toLong())
+                            autoDelaySamples++
                             if (updated != null) {
                                 DubbingSessionRepository.setEstimatedDubbingDelayMs(updated)
-                                Log.i(TAG, "FIX39: auto delay $current -> $updated ms (source sentence ${duration}ms + overhead)")
                             }
+                            Log.i(TAG, "FIX56: auto-delay sample #$autoDelaySamples ${duration + TRANSLATION_OVERHEAD_MS}ms (whole-sentence: source ${duration}ms + overhead, EMA ${latencyEma.ema()}ms, delay $current -> ${updated ?: current}ms)")
                         }
                     }
                 }
@@ -704,9 +783,22 @@ class AudioDubbingForegroundService : Service() {
                 val firstTranslatedAudioMeasured = AtomicBoolean(false)
 
                 webSocketManager?.onBinaryMessageReceived = { audioChunk ->
+                    // FIX56: the model streams digital-silence padding
+                    // chunks while it has nothing to say (98% of
+                    // chunks in the FIX53 test). Silence proves
+                    // nothing: it must not count as translated
+                    // output for the stall/rotation watchdogs, must
+                    // not seed the first-latency measurement, and
+                    // must not feed the burst detector (with silence
+                    // fed in, chunk gaps never reach 500 ms, no burst
+                    // ever starts, and the auto delay took only 2
+                    // samples in 13.75 minutes in the FIX55 test).
+                    val isVoiceChunk = AudioUtils.peakAbs(audioChunk) >= VOICE_CHUNK_PEAK
                     // FIX28: translated audio proves the key is alive.
-                    lastOutputAtMs.set(SystemClock.elapsedRealtime())
-                    if (!firstTranslatedAudioMeasured.get()) {
+                    if (isVoiceChunk) {
+                        lastOutputAtMs.set(SystemClock.elapsedRealtime())
+                    }
+                    if (isVoiceChunk && !firstTranslatedAudioMeasured.get()) {
                         val sentAt = firstAudioSentAtMs.get()
                         if (sentAt > 0L) {
                             // FIX32: the first-latency clamp was 8 s, so the
@@ -750,7 +842,14 @@ class AudioDubbingForegroundService : Service() {
                     // skip the sample instead of feeding a wrong latency
                     // into the EMA.
                     val nowMs = SystemClock.elapsedRealtime()
-                    val isBurstStart = burstDetector.onChunk(nowMs)
+                    // FIX56: only voice chunks feed the burst
+                    // detector — silence padding arrives with
+                    // <500 ms gaps forever, so fed with every chunk
+                    // the detector never saw a burst start and the
+                    // auto delay starved (2 samples in 13.75 min,
+                    // FIX55). Voice bursts have real pauses between
+                    // phrases, so samples now arrive per phrase.
+                    val isBurstStart = isVoiceChunk && burstDetector.onChunk(nowMs)
                     // FIX34: a new burst resets the gate's text, so the
                     // burst is judged only by its own words.
                     if (isBurstStart) burstTranslatedText.clear()
@@ -769,11 +868,17 @@ class AudioDubbingForegroundService : Service() {
                         }
                         if (utteranceStart > 0L && nowMs - utteranceStart <= 20000L) {
                             val current = DubbingSessionRepository.estimatedDubbingDelayMs.value
-                            val updated = latencyEma.sample(nowMs - utteranceStart, current.toLong())
+                            val sampleMs = nowMs - utteranceStart
+                            val updated = latencyEma.sample(sampleMs, current.toLong())
+                            autoDelaySamples++
                             if (updated != null) {
                                 DubbingSessionRepository.setEstimatedDubbingDelayMs(updated)
-                                Log.i(TAG, "FIX33: auto delay $current -> $updated ms (burst sample ${nowMs - utteranceStart}ms, latency EMA ${latencyEma.ema()}ms)")
                             }
+                            // FIX56: log EVERY sample (with its
+                            // running count), not only delay changes,
+                            // so sampling density is measurable in a
+                            // test log.
+                            Log.i(TAG, "FIX56: auto-delay sample #$autoDelaySamples ${sampleMs}ms (EMA ${latencyEma.ema()}ms, delay $current -> ${updated ?: current}ms)")
                         }
                     }
                     if (activeDubbingMode != UserPreferencesRepository.MODE_SUBTITLE_ONLY) {
@@ -1033,9 +1138,45 @@ class AudioDubbingForegroundService : Service() {
                         delay(STALL_CHECK_INTERVAL_MS)
                         val now = SystemClock.elapsedRealtime()
                         val lastSpeech = webSocketManager?.lastSpeechAtMs() ?: -1L
+                        // FIX56: send-path measurement (audio-seconds
+                        // fed vs sent, where queued audio is lost) —
+                        // the numbers that prove whether the stream
+                        // keeps real-time pace on the MIC path.
+                        webSocketManager?.let {
+                            Log.i(TAG, "FIX56 stream: ${it.streamStats()}")
+                        }
                         if (rotationPolicy.shouldReconnectForStall(now, lastOutputAtMs.get(), lastSpeech)) {
                             Log.i(TAG, "Key watchdog: speech flowing but no translated output for ${STALL_TIMEOUT_MS / 1000}s — switching key")
                             rotateKeyAndReconnect("stall")
+                            continue
+                        }
+                        // FIX56: input-transcription stall — speech is
+                        // being detected (and sent) but the model has
+                        // not transcribed anything for 40 s: the
+                        // session is wedged (FIX55: ~8 min of silence
+                        // padding, no transcription, key rotation
+                        // alone did not revive it). Force a fresh
+                        // session: same key first, rotate only if it
+                        // stalls again. Armed only after the first
+                        // transcription; a quiet scene (no recent
+                        // speech) never triggers it.
+                        val lastIn = lastInputTranscriptionAtMs.get()
+                        if (inputTranscriptionSeen.get() &&
+                            lastSpeech > 0L && now - lastSpeech <= IN_STALL_SPEECH_RECENT_MS &&
+                            now - lastIn > IN_STALL_TIMEOUT_MS &&
+                            now - lastConnectAtMs.get() > IN_STALL_MIN_SESSION_AGE_MS &&
+                            now - lastStallReconnectAtMs.get() > IN_STALL_COOLDOWN_MS
+                        ) {
+                            val attempt = consecutiveInStalls.incrementAndGet()
+                            lastStallReconnectAtMs.set(now)
+                            if (attempt <= 1) {
+                                Log.w(TAG, "FIX56 stall watchdog: speech flowing but no input transcription for ${(now - lastIn) / 1000}s — reconnecting fresh session on the same key (attempt $attempt)")
+                                DubbingSessionRepository.setConnectionStatus("Gemini ngừng phiên âm — đang nối lại phiên mới")
+                                reconnectNow()
+                            } else {
+                                Log.w(TAG, "FIX56 stall watchdog: still no input transcription for ${(now - lastIn) / 1000}s after a fresh session — rotating key (attempt $attempt)")
+                                rotateKeyAndReconnect("stall")
+                            }
                             continue
                         }
                         if (rotationPolicy.shouldRotate(now, lastConnectAtMs.get(), lastOutputAtMs.get(), lastSpeech)) {
@@ -1150,10 +1291,11 @@ class AudioDubbingForegroundService : Service() {
                         projection, applicationInfo.uid,
                         onMonoAudioData = { pcmData ->
                             if (BrowserAudioBridge.isActive) return@startCaptureStereo
-                            // FIX53: half-duplex echo gate (MIC path
-                            // only) — drop the chunk while the dub
-                            // voice is sounding on the speaker.
-                            if (micInputHeld()) return@startCaptureStereo
+                            // FIX53/FIX56: half-duplex echo gate (MIC path
+                            // only) — while the dub voice sounds, feed
+                            // silence instead of the mic chunk (echo
+                            // protection + real-time stream pace).
+                            if (holdMicChunkAsSilence(pcmData)) return@startCaptureStereo
                             firstAudioSentAtMs.compareAndSet(0L, SystemClock.elapsedRealtime())
                             webSocketManager?.sendAudioData(pcmData)
                             val currentAmp = DubbingSessionRepository.audioAmplitude.value
@@ -1226,10 +1368,11 @@ class AudioDubbingForegroundService : Service() {
                                     audioCaptureManager = newCaptureManager()
                                     audioCaptureManager?.startCapture(projectionForFallback!!, applicationInfo.uid) { pcmData ->
                                         if (BrowserAudioBridge.isActive) return@startCapture
-                                        // FIX53: half-duplex echo gate (MIC path
-                                        // only) — drop the chunk while the dub
-                                        // voice is sounding on the speaker.
-                                        if (micInputHeld()) return@startCapture
+                                        // FIX53/FIX56: half-duplex echo gate (MIC path
+                                        // only) — while the dub voice sounds, feed
+                                        // silence instead of the mic chunk (echo
+                                        // protection + real-time stream pace).
+                                        if (holdMicChunkAsSilence(pcmData)) return@startCapture
                                         firstAudioSentAtMs.compareAndSet(0L, SystemClock.elapsedRealtime())
                                         webSocketManager?.sendAudioData(pcmData)
                                         val amp = DubbingSessionRepository.audioAmplitude.value
@@ -1257,10 +1400,11 @@ class AudioDubbingForegroundService : Service() {
                             projection, appUid,
                             onMonoAudioData = { pcmData ->
                                 if (BrowserAudioBridge.isActive) return@startCaptureStereo
-                                // FIX53: half-duplex echo gate (MIC path
-                                // only) — drop the chunk while the dub
-                                // voice is sounding on the speaker.
-                                if (micInputHeld()) return@startCaptureStereo
+                                // FIX53/FIX56: half-duplex echo gate (MIC path
+                                // only) — while the dub voice sounds, feed
+                                // silence instead of the mic chunk (echo
+                                // protection + real-time stream pace).
+                                if (holdMicChunkAsSilence(pcmData)) return@startCaptureStereo
                                 firstAudioSentAtMs.compareAndSet(0L, SystemClock.elapsedRealtime())
                                 webSocketManager?.sendAudioData(pcmData)
                                 val currentAmp = DubbingSessionRepository.audioAmplitude.value
@@ -1290,10 +1434,11 @@ class AudioDubbingForegroundService : Service() {
                             // Once a non-silent WebAudio block arrives, stop forwarding
                             // system-captured copies to prevent duplicate Gemini input.
                             if (BrowserAudioBridge.isActive) return@startCapture
-                            // FIX53: half-duplex echo gate (MIC path
-                            // only) — drop the chunk while the dub
-                            // voice is sounding on the speaker.
-                            if (micInputHeld()) return@startCapture
+                            // FIX53/FIX56: half-duplex echo gate (MIC path
+                            // only) — while the dub voice sounds, feed
+                            // silence instead of the mic chunk (echo
+                            // protection + real-time stream pace).
+                            if (holdMicChunkAsSilence(pcmData)) return@startCapture
                             firstAudioSentAtMs.compareAndSet(0L, SystemClock.elapsedRealtime())
                             webSocketManager?.sendAudioData(pcmData)
                             val currentAmp = DubbingSessionRepository.audioAmplitude.value

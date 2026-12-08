@@ -50,6 +50,29 @@ object AudioUtils {
     }
 
     /**
+     * FIX56: peak absolute sample of a 16-bit mono PCM chunk (0 =
+     * digital silence). The service uses it to tell real dub-voice
+     * chunks from the model's silence padding (98% of output chunks
+     * in the FIX53 test were all-zero PCM): only voice chunks may
+     * start a latency burst or count as translated output for the
+     * stall watchdog. Same scan as AudioPlayerManager's private
+     * copy; chunks are ~3 KB, negligible next to the DSP pass.
+     */
+    fun peakAbs(pcmData: ByteArray): Int {
+        var peak = 0
+        var i = 0
+        while (i + 1 < pcmData.size) {
+            val low = pcmData[i].toInt() and 0xFF
+            val high = pcmData[i + 1].toInt()
+            val sample = ((high shl 8) or low).toShort().toInt()
+            val a = if (sample < 0) -sample else sample
+            if (a > peak) peak = a
+            i += 2
+        }
+        return peak
+    }
+
+    /**
      * Complete pipeline: takes raw PCM data and the previous amplitude,
      * calculates RMS, normalizes it, and returns the smoothed amplitude.
      */

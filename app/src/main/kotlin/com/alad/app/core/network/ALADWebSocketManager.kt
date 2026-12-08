@@ -4,11 +4,13 @@ import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import com.alad.app.core.audio.PendingAudioQueue
+import com.alad.app.core.audio.QueuedAudioBlock
 import com.alad.app.core.audio.SpeechSendGate
 import okhttp3.*
 import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicLong
 
 class ALADWebSocketManager(private val client: OkHttpClient) {
     private var webSocket: WebSocket? = null
@@ -362,6 +364,50 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
     // through sendAudioData, 2 blocks per input tick.
     private val pendingAudio = PendingAudioQueue()
 
+    // FIX56: continuous-stream mode for the MIC fallback path (see
+    // SpeechSendGate): gate-held/dropped time is sent as digital
+    // silence so the model's audio clock matches wall clock instead
+    // of receiving a time-compressed, hole-y stream that wedges its
+    // transcription (FIX55: lag grew to minutes, then stalled).
+    // The service flips this from the capture-source callback; the
+    // system-capture path keeps the old drop behaviour.
+    fun setContinuousStream(enabled: Boolean) {
+        if (sendGate.continuousStream != enabled) {
+            sendGate.setContinuousStream(enabled)
+            Log.i(TAG, "FIX56: continuous stream ${if (enabled) "ON (MIC fallback: gate-held time sent as silence)" else "OFF (system capture: gate drops as before)"}")
+        }
+    }
+
+    // FIX56: send-path measurement — audio-seconds fed vs actually
+    // handed to the socket, split real/silence, plus the two places
+    // queued audio can still be lost (queue-full oldest-drop and
+    // socket congestion). Counters live for the manager's lifetime
+    // (one dubbing session; reconnects do not reset them) and the
+    // service logs streamStats() every watchdog tick, so a test can
+    // prove whether time is lost app-side and where. 16 kHz 16-bit
+    // mono = 32 000 bytes per audio-second.
+    private val fedBytes = AtomicLong(0L)
+    private val sentRealBytes = AtomicLong(0L)
+    private val sentSilenceBytes = AtomicLong(0L)
+    private val congestedEvents = AtomicLong(0L)
+
+    fun streamStats(): String {
+        fun sec(bytes: Long) = "%.1f".format(bytes / 32000.0)
+        val socketQueueKb = (webSocket?.queueSize() ?: 0L) / 1024L
+        return "fed=${sec(fedBytes.get())}s " +
+            "sent=${sec(sentRealBytes.get() + sentSilenceBytes.get())}s " +
+            "(real=${sec(sentRealBytes.get())}s silence=${sec(sentSilenceBytes.get())}s) " +
+            "queue=${pendingAudio.size()}blk droppedOldest=${pendingAudio.droppedOldest} " +
+            "congested=${congestedEvents.get()} socketQ=${socketQueueKb}KB " +
+            "continuous=${sendGate.continuousStream}"
+    }
+
+    /** True when every sample is zero (digital silence). */
+    private fun isSilenceBlock(block: ByteArray): Boolean {
+        for (b in block) if (b.toInt() != 0) return false
+        return true
+    }
+
     // FIX54: last VAD threshold logged (the gate itself stays pure
     // Kotlin, so the relaxation log lives here).
     private var lastLoggedVadThreshold: Float = -1f
@@ -379,11 +425,15 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
 
     @Synchronized
     fun sendAudioData(pcmData: ByteArray) {
+        fedBytes.addAndGet(pcmData.size.toLong())
         // FIX30: VAD send gate — hold each block until real speech
         // (150 ms above the speech threshold) has been observed; music,
         // sound effects and noise are dropped here and never reach Gemini.
         // The gate flushes the pre-roll with the sentence's first frames,
         // so the start of a sentence is never cut.
+        // FIX56: in continuous mode (MIC fallback) held/dropped time
+        // comes back as silence blocks instead of vanishing, so the
+        // stream keeps real-time pace (see SpeechSendGate).
         val toSend = sendGate.feed(pcmData, SystemClock.elapsedRealtime())
         // FIX54: log VAD threshold relaxations (see SpeechSendGate).
         val thr = sendGate.effectiveSpeechRms
@@ -392,13 +442,31 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
             Log.d(TAG, "FIX54: VAD threshold now ${(thr * 32768f).toInt()}/32768 (mic too quiet for the fixed threshold)")
         }
         for (block in toSend) {
-            pendingAudio.add(Base64.encodeToString(block, Base64.NO_WRAP))
+            pendingAudio.add(
+                QueuedAudioBlock(
+                    base64 = Base64.encodeToString(block, Base64.NO_WRAP),
+                    bytes = block.size,
+                    silence = isSilenceBlock(block)
+                )
+            )
         }
         // FIX36: drain the queue (oldest first) once the session is up.
         // While the session is still setting up, blocks just accumulate
         // in the queue instead of being discarded.
         if (isSetupComplete) {
-            pendingAudio.drain { sendAudioNow(it) }
+            pendingAudio.drain { queued ->
+                val sent = sendAudioNow(queued.base64)
+                if (sent) {
+                    if (queued.silence) {
+                        sentSilenceBytes.addAndGet(queued.bytes.toLong())
+                    } else {
+                        sentRealBytes.addAndGet(queued.bytes.toLong())
+                    }
+                } else {
+                    congestedEvents.incrementAndGet()
+                }
+                sent
+            }
         }
     }
 

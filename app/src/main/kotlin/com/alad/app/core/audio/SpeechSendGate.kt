@@ -18,6 +18,26 @@ package com.alad.app.core.audio
  * timestamp (SystemClock.elapsedRealtime()), so the logic is unit-testable.
  * All state access is synchronized; the gate is fed from the audio
  * capture threads.
+ *
+ * FIX56: continuous-stream mode (MIC fallback path only). The FIX55
+ * emulator test showed the translation lag growing to minutes and
+ * then stalling: on the MIC path the echo gate drops whole chunks
+ * while the dub voice sounds and this gate drops every pause, so
+ * Gemini receives a time-compressed stream with mid-word holes
+ * spliced together. The model holds transcription waiting for
+ * context, falls further behind, and eventually wedges (silence
+ * padding out, no transcription; reconnects do not help because
+ * every fresh session gets the same garbled stream shape). In
+ * continuous mode every fed block yields exactly its own duration
+ * of output: held/dropped blocks become digital-silence blocks of
+ * the same size (music still never reaches the model — it becomes
+ * a pause), the pre-roll hold still delays a sentence start by at
+ * most ~500 ms but the flush makes the byte count whole again, and
+ * a dropped pre-roll is compensated with silence. Invariant:
+ * emitted bytes == fed bytes over any window longer than the
+ * pre-roll hold, so the model's audio clock matches wall clock.
+ * The system-capture path (real phone) keeps the old drop
+ * behaviour: no echo gate there, no mid-word holes, and it works.
  */
 class SpeechSendGate(
     private val sampleRateHz: Int = 16000,
@@ -61,6 +81,33 @@ class SpeechSendGate(
         private set
     private var firstBlockAtMs: Long = -1L
 
+    // FIX56: continuous-stream mode (see the class doc). Set by the
+    // service when the capture source is the MIC fallback; cleared
+    // on the system-capture path. Deliberately NOT cleared by
+    // reset(): reset() runs on every (re)connect, while the capture
+    // source — and therefore this flag — survives reconnects.
+    @Volatile var continuousStream: Boolean = false
+        private set
+
+    fun setContinuousStream(enabled: Boolean) {
+        continuousStream = enabled
+    }
+
+    /** Silence blocks totalling [totalBytes], chunked like the input
+     * blocks so the send cadence shape is unchanged. */
+    private fun silenceBlocks(totalBytes: Int, chunkBytes: Int): List<ByteArray> {
+        if (totalBytes <= 0) return emptyList()
+        val step = if (chunkBytes > 0) chunkBytes else totalBytes
+        val out = ArrayList<ByteArray>((totalBytes + step - 1) / step)
+        var remaining = totalBytes
+        while (remaining > 0) {
+            val n = minOf(step, remaining)
+            out.add(ByteArray(n))
+            remaining -= n
+        }
+        return out
+    }
+
     companion object {
         // FIX54: VAD relaxation steps (raw sample units / 32768):
         // 600 (default) -> 300 after 60 s with no speech -> 200
@@ -103,7 +150,10 @@ class SpeechSendGate(
     /**
      * Feed one PCM block (16-bit mono at [sampleRateHz]). Returns the
      * blocks to send to Gemini now (pre-roll flushed + this block), or
-     * an empty list when the block is held or dropped.
+     * an empty list when the block is held or dropped. FIX56: in
+     * continuous mode held/dropped time is returned as silence blocks
+     * instead (see the class doc); only the pre-roll hold itself
+     * still returns empty, and its flush makes the byte count whole.
      */
     @Synchronized
     fun feed(pcm: ByteArray, nowMs: Long): List<ByteArray> {
@@ -136,9 +186,12 @@ class SpeechSendGate(
         // speech comes, the 450 ms silence timeout closes it and drops
         // the pre-roll. A single speech frame that fails the gate only
         // delays the utterance start by one block.
+        // FIX56: in continuous mode the rejected block becomes a
+        // silence block of the same size — the model hears a pause
+        // where the music was, and the stream keeps real-time pace.
         if (rms >= effectiveSpeechRms && spectralGateEnabled && !sending) {
             if (!spectralGate.isSpeechLike(firstFrameSamples(pcm))) {
-                return emptyList()
+                return if (continuousStream) silenceBlocks(pcm.size, pcm.size) else emptyList()
             }
         }
         if (rms >= effectiveSpeechRms) {
@@ -166,10 +219,18 @@ class SpeechSendGate(
         }
         if (utteranceStartMs < 0) {
             // No utterance open: drop any buffered transient, close the gate.
+            // FIX56: in continuous mode the dropped pre-roll and this
+            // block are compensated with silence, so no time is lost
+            // from the stream (see the class doc).
+            val droppedBytes = preRollBytes
             preRoll.clear()
             preRollBytes = 0
             sending = false
-            return emptyList()
+            return if (continuousStream) {
+                silenceBlocks(droppedBytes + pcm.size, pcm.size)
+            } else {
+                emptyList()
+            }
         }
         val speechSpan = lastSpeechMs - utteranceStartMs
         if (sending || speechSpan >= minSpeechSpanMs) {
@@ -183,10 +244,22 @@ class SpeechSendGate(
         }
         preRoll.addLast(pcm)
         preRollBytes += pcm.size
+        var trimmedBytes = 0
         while (preRollBytes > maxPreRollBytes && preRoll.isNotEmpty()) {
-            preRollBytes -= preRoll.removeFirst().size
+            val dropped = preRoll.removeFirst().size
+            preRollBytes -= dropped
+            trimmedBytes += dropped
         }
-        return emptyList()
+        // FIX56: pre-roll overflow trimmed the oldest held blocks.
+        // In continuous mode emit silence for them now (they were the
+        // oldest part of the stream, so order is preserved); the
+        // rest of the hold is still just a delay, made whole by the
+        // flush. Outside continuous mode they are dropped as before.
+        return if (continuousStream && trimmedBytes > 0) {
+            silenceBlocks(trimmedBytes, pcm.size)
+        } else {
+            emptyList()
+        }
     }
 
     @Synchronized
@@ -203,6 +276,8 @@ class SpeechSendGate(
         lastBlockRms = 0f
         effectiveSpeechRms = speechRms
         firstBlockAtMs = -1L
+        // FIX56: continuousStream is NOT reset here — it follows the
+        // capture source, which survives reconnects (see the field).
     }
 
     /** Whether an utterance is currently open (audio flowing to Gemini). */

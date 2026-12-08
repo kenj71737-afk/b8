@@ -139,4 +139,73 @@ Gate logic mirrored in Python (100 ms blocks), 6 scenarios:
 
 ## Verification
 
-(Pending emulator test — filled in after the long-session run.)
+Build: commit `b75b28b7`, tag `v1.2.36-fix57`, Actions run
+47993960990 attempt 1 — "Build APK" success, "Create GitHub
+Release" failure (usual). APK debug 1.2.36 / versionCode 41 /
+minSdk 29, 57,315,029 bytes, MD5
+`ebace3528af1b72f4a4ef06c2b0d37e2`.
+
+Install: root-backup route again (force-stop, tar
+`/data/data/com.alad.app/` 12,555,420 bytes / 574 entries,
+uninstall FIX56, install FIX57 UID 10089, restore + chown +
+restorecon, RECORD_AUDIO + overlay appop re-granted). Both
+Gemini key fields still filled afterwards, "Đang dùng: Key 2";
+key contents never read.
+
+Emulator test 2026-12-08 (MEmu-Android12, VB-Cable loopback,
+media volume 8/15, browser mode, CCTV 《新闻联播》20261206
+`v=N9Ifc6OPvTo`):
+
+- Path note: with the video already unmuted at session start,
+  the WebAudio tap wins and the session runs the system path
+  (threshold 600, continuous=false; 114 IN in 2.5 min, gaps
+  ≤3 s — healthy, stopped early by the tester). The decisive
+  MIC-fallback run replicates the FIX56 conditions: session
+  started while the video was still muted, MIC fallback +
+  continuous stream engaged, then unmuted.
+- MIC session 12:42:39–12:56:05 VN (13m26s), video 1:45→15:10,
+  sound from video ~2:05. Capture source MIC, continuous ON,
+  `VADthr=300/32768` from the first second — no 60 s deaf
+  intro needed: first IN 1 s after unmute.
+- **Decisive criterion passed.** IN density per minute from
+  first IN: 25 27 25 26 24 21 29 25 28 26 27 28 21
+  (333 IN / 402 OUT total). No collapse past the video 5:22
+  mark or after either key rotation (12:48:39 and 12:54:40,
+  quiet-moment deferred; reconnect + setupComplete <0.5 s
+  each). FIX56 same video: 26 24 26 25 24 then 0–5/min.
+- Longest IN gap 9 s; zero gaps >20 s (FIX56: 101 s longest,
+  8 gaps >20 s).
+- Threshold events: exactly one, 300 at session start; all 80
+  stream-stats ticks `vadThr=300`, including across both
+  rotations — never bounced back to 600. Real audio sent
+  climbed steadily 0→263.6 s (~20 s/min), fed=sent exact,
+  droppedOldest=0, congested=0 (FIX56 froze at 92.9 s,
+  +13.1 s in 9 min).
+- IN→OUT latency median <1 s, p90 1 s, max 3 s; last OUT
+  12:56:01 "vào năm 2030" matched the bubble at video 15:10 —
+  content current at session end, not minutes behind (FIX56
+  bubble ~3 min behind). 90 s CABLE recording near the end
+  (video ~12:03–13:33, RMS 0.0293, peak 0.237) + Groq
+  Whisper zh confirms original speech flowing in that window,
+  consistent with the bubble/log content.
+- Auto-delay: 110 samples (FIX56: 55), converged 20 s cap →
+  3.049 s, EMA ~0.85–1.2 s at the end.
+- Regression: bubble auto-showed with the session and updated
+  throughout; voice segments flowed the whole session; stall
+  watchdog never fired (never needed); zero Closing 1008;
+  25/333 IN fragments carried Vietnamese diacritics
+  (echoTargetLanguage display), no repeated-sentence echo
+  loop (max repeat 2×, ordinary words). Key rotation ran
+  twice, ending on Key 1.
+- Network: Mimvox installed and Ready on the PC, no model
+  download during the test; no network stall observed.
+- Cleanup: session stopped cleanly (pill + bubble gone),
+  playback default restored to Headphones (Ready), recording
+  left as CABLE Output, verified in the Sound panel both
+  tabs; temp tasks/files removed; MT5 and Mimvox untouched.
+- Known limitation unchanged: speech quieter than ~300 RMS on
+  the MIC path still waits for the 120 s starvation mark to
+  relax to 200; gain normalization remains the next candidate
+  if that is ever hit in practice. Lip-sync by ear still
+  needs the real phone (dub voice is on the call channel on
+  the emulator and cannot be heard/recorded on the PC).

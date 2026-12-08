@@ -44,6 +44,18 @@ object LagTracker {
     private var lastOutMs = -1L
     private var voiceSegSeq = 0L
     private var onsetsSinceVoiceSeg = 0
+    // FIX62: media delay currently applied to the picture and the
+    // auto-delay estimate, refreshed by the service heartbeat.
+    // Logged on every VOICE_SEG so the applied delay can be judged
+    // against the measured onset->voice lag directly (the user's
+    // browser-mode phone log showed auto-delay at 4.6-16.1 s).
+    @Volatile private var appliedDelayMs = -1L
+    @Volatile private var estimatedDelayMs = -1L
+
+    fun setDelays(appliedMs: Long, estimatedMs: Long) {
+        appliedDelayMs = appliedMs
+        estimatedDelayMs = estimatedMs
+    }
 
     @Synchronized
     fun resetSession() {
@@ -117,7 +129,8 @@ object LagTracker {
             "VOICE_SEG",
             "seg=$voiceSegSeq onset_to_voice_ms=$onsetToVoice " +
                 "out_to_voice_ms=$outToVoice in_age_ms=$inAge " +
-                "pending_ms=$pendingMs phrases_since=$onsetsSinceVoiceSeg"
+                "pending_ms=$pendingMs phrases_since=$onsetsSinceVoiceSeg " +
+                "applied_delay_ms=$appliedDelayMs estimated_delay_ms=$estimatedDelayMs"
         )
         onsetsSinceVoiceSeg = 0
         // Onsets at or before the paired one are spoken history.

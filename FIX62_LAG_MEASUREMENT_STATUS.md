@@ -24,6 +24,22 @@ disconnects, clean key rotation). The open questions were true
 voice lag and whether 9-17 s IN gaps were quiet scenes or
 capture dropouts.
 
+A second phone log the same evening (external session ending in
+a 1008 inactivity disconnect, then a browser-mode session
+22:03-22:18+, whole-sentence, IN 28-53/min, IN->OUT median
+198 ms) showed the burst age accumulating in browser mode too
+(median 15.8 s, max 174.7 s) — the utterance-reset flaw is not
+external-mode-specific, so the segment fix covers every mode.
+That log also showed auto-delay running high in browser mode
+(16.1 s seed, min 4.6 s, ~7.2 s at the end, 170 samples) and
+20-28 s IN gaps; the new log therefore records applied vs
+estimated delay on every voice segment and a capture heartbeat
+that can attribute those gaps. It also exposed a logging gap:
+`CAPTURE_SOURCE SYSTEM` first appeared 15 min into the browser
+session because the WebAudio tap path never reported itself as
+a capture source — FIX62 logs `CAPTURE_SOURCE WEBAUDIO` when
+the tap activates (and the heartbeat source follows it).
+
 ## 2. New measurement
 
 - **Phrase segments** (`SpeechSendGate`): a segment starts at a
@@ -45,8 +61,10 @@ capture dropouts.
   800 ms earlier — a bounded estimate, since exact content
   alignment is unknowable), `out_to_voice_ms` and `in_age_ms`
   (exact anchors vs the latest translated/source fragment),
-  `pending_ms` and `phrases_since`. `VOICE_BURST` age now uses
-  the same bounded segment estimate.
+  `pending_ms`, `phrases_since`, `applied_delay_ms` and
+  `estimated_delay_ms` (so auto-delay can be judged against the
+  measured onset->voice lag). `VOICE_BURST` age now uses the
+  same bounded segment estimate.
 - **Capture heartbeat** every 5 s (`CAPTURE_HB`): capture
   source, fed/sent-real/sent-silence audio seconds, queue,
   dropped/congested counters, last + peak RMS (5 s window), VAD

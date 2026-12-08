@@ -1303,6 +1303,10 @@ class AudioDubbingForegroundService : Service() {
                     while (isActive) {
                         delay(5000L)
                         val manager = webSocketManager ?: continue
+                        LagTracker.setDelays(
+                            DubbingSessionRepository.selectedMediaDelayMs.value.toLong(),
+                            DubbingSessionRepository.estimatedDubbingDelayMs.value.toLong()
+                        )
                         val voiceSec = audioPlayerManager?.cumVoiceWrittenSec() ?: 0.0
                         val diffSec = manager.sentRealSec() - voiceSec
                         LagLog.event(
@@ -1422,6 +1426,17 @@ class AudioDubbingForegroundService : Service() {
                     },
                     onStatus = { message -> Log.i(TAG, "Browser audio: $message") },
                     onModeChanged = { webAudioActive ->
+                        // FIX62: the WebAudio tap is a capture source
+                        // too — log it. Without this, browser-mode
+                        // logs showed no CAPTURE_SOURCE at session
+                        // start (user phone log 08/12: first source
+                        // event 15 min in, when the tap died and
+                        // system capture took over), and the capture
+                        // heartbeat reported a stale source.
+                        if (webAudioActive) {
+                            currentCaptureSourceName = "WEBAUDIO"
+                            LagLog.event("CAPTURE_SOURCE", "WEBAUDIO")
+                        }
                         serviceScope.launch(Dispatchers.IO) {
                             if (webAudioActive) {
                                 // Stop system playback capture only after the first

@@ -115,4 +115,82 @@ a Gemini voice.
 
 ## Verification
 
-(Pending build + emulator test — filled in after the test run.)
+Build: tag `v1.2.37-fix58`, commit
+`0cf08a3f2b3fb463cb0210bb52c0de5bd7ed2bd3`, Actions run
+`48031203466` — "Build APK" success on attempt 1 ("Create GitHub
+Release" failed as usual, APK unaffected). APK debug
+57,489,944 bytes, MD5 `e9515da03a54377d4bb36c922ce85445`,
+aapt2: `com.alad.app` versionName 1.2.37, versionCode 42,
+minSdk 29.
+
+Emulator test 08/12/2026 16:47–17:02 VN, MEmu-Android12,
+VB-Cable MIC fallback (session started while the video was
+muted, then unmuted; STREAM_MUSIC restored to 8/15), CCTV
+《新闻联播》20261206 browser mode, video 0:55→15:52. Installed
+by root backup/restore (backup 11,165,902 bytes, 590 entries,
+DataStore 273 bytes listed only, never read); both Gemini keys
+survived — the session connected and translated throughout.
+
+- **Voice switching works.** 9 automatic gender switches
+  (Charon↔Aoede) plus the manual ones below; every switch
+  reconnected and reached `setupComplete` in 0.42–0.68 s.
+  Switch timeline (VN clock): 16:49:55 →Aoede (F0 176 Hz),
+  16:50:27 →Charon (156), 16:51:09 →Aoede (174), 16:55:12
+  →Charon (159), 16:55:40 →Aoede (173), 16:57:59 →Charon
+  (154), 16:59:22 →Aoede (171), 17:01:31 →Aoede (190, female
+  anchor on screen at video 14:46), 17:02:39 →Charon (155),
+  17:02:50 →Aoede (219). No flapping: the shortest gap between
+  automatic switches was 28 s, most were minutes. Pending time
+  before each switch was 7–220 ms (the output-quiet wait rarely
+  binds because decisions arrive between phrases).
+- **Classification:** 158 final utterances — 37 FEMALE_1
+  (F0 median 179 Hz, range 171–215), 18 MALE (median 155 Hz,
+  range 122–160), 103 UNCERTAIN. Of the uncertain, 75 had too
+  few confident frames (<16) and 28 sat in the 161–170 Hz
+  buffer band: these two anchors' pitches are close (male
+  ~155, female ~179), so the band absorbs a real share of
+  utterances and confirmation can take a while — the first
+  female candidate appeared at 16:48:08 but the switch only
+  confirmed at 16:49:55 after intervening male/uncertain
+  utterances reset the candidate. The voice therefore lags a
+  speaker change by up to ~1–2 minutes in the worst case here,
+  typically much less. Uncertain utterances never flip the
+  voice (by design).
+- **Two female voices: not directly verified.** Only one
+  female cluster formed (centre drifted 176→200 Hz as higher
+  female utterances pulled the EMA); no FEMALE_2 assignment
+  occurred. The video's female speech may be one anchor plus
+  similar-pitched reporters, and the 40 Hz new-cluster gap was
+  never crossed by a sustained utterance. The clustering logic
+  is in place and logged, but a two-women test on real content
+  is still owed; do not claim it works yet.
+- **"Giọng Gemini" button:** main-screen card and pill "Giọng"
+  button both open the picker (screenshots 307/308/318). At
+  16:59:47 a manual fixed pick (Charon) applied immediately
+  (log: manual request → switch → reconnect → setupComplete
+  0.51 s) and translation kept flowing; the picker then showed
+  "Đang đọc bằng: Charon" with auto off (320). Re-enabling
+  auto at 17:01:19 resumed gender switching (→Aoede at
+  17:01:31). Minor: re-enabling auto when the slot voice equals
+  the manual voice still reconnects once (slot label change).
+- **No PC dependency:** the picker and classifier run on the
+  phone; preset voices are Gemini's. Grep of the new code
+  shows no PC/hub endpoint. PC off = ALAD still dubs (phone
+  network + key quota permitting).
+- **Regression:** first IN fragment 16:47:57, ~6 s after
+  unmute; IN density 22–29 fragments/min every minute
+  (381 IN / 456 OUT total), longest IN gap 9.7 s, no stall —
+  FIX57 behaviour intact. Stream stats: fed 920.0 s / sent
+  919.8 s, droppedOldest=0, congested=0, vadThr=300 on all
+  92 ticks (threshold survived every voice-switch reconnect).
+  0 closes 1008. Auto-delay 126 samples, converging ~3.0–4.9 s.
+  Bubble auto-showed and auto-hid with the session. Echo gate
+  cycled normally; Vietnamese-looking IN fragments (42) are
+  the known echoTargetLanguage mirroring, no echo loop.
+- **Limits:** the dub voice rides the voice channel on the
+  emulator, so switching was verified by log + picker state,
+  not by ear. Real-phone test is still the final check for
+  voice quality/AEC/lip-sync, and for two-women content.
+- PC audio restored after the test (playback → Headphones
+  "Ready", verified by COM default-endpoint query; recording
+  stayed CABLE Output). MT5 (PID 4632) and Mimvox untouched.

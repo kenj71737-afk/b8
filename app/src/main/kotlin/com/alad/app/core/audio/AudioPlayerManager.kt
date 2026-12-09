@@ -19,6 +19,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -188,6 +189,21 @@ class AudioPlayerManager(private val context: Context) {
     // from the model output (see launchPlaybackLoop). Only used for
     // the resume log; reset with the gate state in start()/stop().
     @Volatile private var silentChunksDropped = 0
+    // FIX65: smoothness stats for the lag log (heartbeat fields).
+    // voiceGap300/1000 count audible write gaps >= 300 ms / 1 s
+    // (the "khung" the user hears mid-sentence); silenceTrimmedMs
+    // is internal near-silence compressed out of the model stream;
+    // prebufferCount/lastPrebufferMs describe the jitter buffer.
+    @Volatile private var voiceGap300Count = 0
+    @Volatile private var voiceGap1000Count = 0
+    @Volatile private var silenceTrimmedMsTotal = 0L
+    @Volatile private var prebufferCount = 0
+    @Volatile private var lastPrebufferMs = 0L
+    // FIX65: consecutive near-silent samples seen across chunks
+    // (silence compression state) and a queue generation so a
+    // seek (clearPendingAudio) aborts an in-flight prebuffer.
+    @Volatile private var quietRunSamples = 0
+    @Volatile private var queueGeneration = 0
     @Volatile private var initialVoiceDelayMs: Long = 0L
     @Volatile private var initialVoiceDelayApplied: Boolean = false
 
@@ -239,6 +255,25 @@ class AudioPlayerManager(private val context: Context) {
         // digital silence (the FIX53 test: 98% of chunks were
         // all-zero PCM). Such chunks carry no voice.
         private const val SILENCE_PEAK = 16
+        // FIX65: jitter prebuffer. The model streams voice at
+        // roughly real-time pace (phone log 09/12: voice_written
+        // tracked elapsed time, pending ~0) into a ~42 ms track
+        // buffer, so any arrival pause became an audible gap
+        // mid-sentence ("khung, khong suon cau"). Holding the
+        // first ~650 ms of a segment before writing keeps a
+        // cushion that absorbs fragment waits; the applied
+        // picture delay (~2.4 s) already has the headroom, and
+        // the segment-lag estimator re-measures the extra hold.
+        private const val JITTER_PREBUFFER_MS = 650L
+        private const val PREBUFFER_MAX_WAIT_MS = 850L
+        private const val REBUFFER_GAP_MS = 700L
+        // FIX65: internal near-silence longer than this is
+        // compressed to the cap. Digital-silence chunks are
+        // already dropped (FIX54); this catches low-level PCM
+        // pauses inside mixed chunks. 240 ms keeps natural
+        // phrase pauses while removing dead air.
+        private const val SILENCE_CAP_MS = 240
+        private const val QUIET_SAMPLE = 128
     }
 
     @Volatile private var currentVolume: Float = 1.0f
@@ -364,6 +399,13 @@ class AudioPlayerManager(private val context: Context) {
         totalFramesWritten = 0L
         lastDubSoundEndMs = 0L
         silentChunksDropped = 0
+        // FIX65: fresh smoothness stats for the new session.
+        voiceGap300Count = 0
+        voiceGap1000Count = 0
+        silenceTrimmedMsTotal = 0L
+        prebufferCount = 0
+        lastPrebufferMs = 0L
+        quietRunSamples = 0
         // FIX62: fresh voice-segment state for the new session.
         cumVoiceFramesWritten = 0L
         voiceSegOpen = false
@@ -427,7 +469,7 @@ class AudioPlayerManager(private val context: Context) {
 
         val minBufferSize = AudioTrack.getMinBufferSize(SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT)
         // Smaller AudioTrack buffer reduces the extra delay before translated voice is heard.
-        val bufferSize = maxOf(minBufferSize, 2048)
+        val bufferSize = maxOf(minBufferSize, SAMPLE_RATE * 2 / 4) // FIX65: ~250 ms track buffer (was ~42 ms)
 
         val audioFormat = AudioFormat.Builder()
             .setSampleRate(SAMPLE_RATE)
@@ -479,191 +521,260 @@ class AudioPlayerManager(private val context: Context) {
     // FIX41: the playback loop, shared by start() and switchToAlarmStream()
     // (the switch restarts the loop on the same scope after rebuilding the
     // track, so queued translated audio survives it).
+    // FIX65: persona DSP filter state (was a loop local; the
+    // playback loop is now split into take/prebuffer/write steps).
+    @Volatile private var dspPrevSample = 0f
+
+    /** FIX65: compress internal near-silence: keep at most
+     *  SILENCE_CAP_MS of consecutive quiet samples (across chunk
+     *  boundaries), drop the excess. Returns the trimmed chunk,
+     *  possibly empty. */
+    private fun trimSilence(chunk: ByteArray): ByteArray {
+        val capSamples = SILENCE_CAP_MS * SAMPLE_RATE / 1000
+        val out = ByteArray(chunk.size)
+        var outLen = 0
+        var dropped = 0
+        var i = 0
+        while (i + 1 < chunk.size) {
+            val low = chunk[i].toInt() and 0xFF
+            val high = chunk[i + 1].toInt()
+            val sample = ((high shl 8) or low).toShort().toInt()
+            val a = if (sample < 0) -sample else sample
+            if (a < QUIET_SAMPLE) {
+                quietRunSamples++
+                if (quietRunSamples > capSamples) {
+                    dropped++
+                    i += 2
+                    continue
+                }
+            } else {
+                quietRunSamples = 0
+            }
+            out[outLen++] = chunk[i]
+            out[outLen++] = chunk[i + 1]
+            i += 2
+        }
+        if (dropped > 0) silenceTrimmedMsTotal += dropped * 1000L / SAMPLE_RATE
+        return if (outLen == chunk.size) chunk else out.copyOf(outLen)
+    }
+
+    /** FIX65: take the next real voice chunk from the queue,
+     *  skipping muted/digital-silence chunks and compressing
+     *  internal near-silence. Null only on timeout. */
+    private suspend fun nextVoiceChunk(timeoutMs: Long?): ByteArray? {
+        while (true) {
+            val chunk = if (timeoutMs == null) {
+                audioChannel.receive()
+            } else {
+                withTimeoutOrNull(timeoutMs) { audioChannel.receive() } ?: return null
+            }
+            pendingAudioBytes.addAndGet(-chunk.size.toLong())
+            if (audioChannel.isEmpty) pendingAudioBytes.set(0L)
+            if (isDubbingMuted || currentVolume <= 0.01f) continue
+            // FIX54: drop digital-silence chunks (see git history:
+            // 98% of model chunks were all-zero PCM).
+            if (peakAbs(chunk) < SILENCE_PEAK) {
+                silentChunksDropped++
+                continue
+            }
+            val trimmed = trimSilence(chunk)
+            if (trimmed.isEmpty()) {
+                silentChunksDropped++
+                continue
+            }
+            if (silentChunksDropped > 0) {
+                Log.d(TAG, "FIX54: voice resumed after $silentChunksDropped silent chunks dropped")
+                silentChunksDropped = 0
+            }
+            return trimmed
+        }
+    }
+
+    /** FIX65: smoothness fields for the heartbeat lag log. */
+    fun smoothnessStats(): String =
+        "voice_gaps300=$voiceGap300Count voice_gaps1000=$voiceGap1000Count " +
+            "silence_trimmed_ms=$silenceTrimmedMsTotal prebuffers=$prebufferCount " +
+            "last_prebuffer_ms=$lastPrebufferMs"
+
+    // FIX41: the playback loop, shared by start() and switchToAlarmStream()
+    // (the switch restarts the loop on the same scope after rebuilding the
+    // track, so queued translated audio survives it).
+    // FIX65: segment starts (first chunk, or after a >=700 ms write
+    // gap) go through a jitter prebuffer: collect ~650 ms of voice
+    // (max wait 850 ms) before writing, so model fragment waits
+    // mid-sentence are absorbed by the cushion instead of becoming
+    // audible gaps. Continuous chunks write immediately.
     private fun launchPlaybackLoop() {
         playbackJob = playerScope.launch {
-            var prevSample = 0f
-            for (chunk in audioChannel) {
-                pendingAudioBytes.addAndGet(-chunk.size.toLong())
-                if (audioChannel.isEmpty) pendingAudioBytes.set(0L)
-                if (isDubbingMuted || currentVolume <= 0.01f) {
-                    continue
-                }
-
-                // FIX54: the translate model streams digital-silence
-                // chunks while it has nothing to say — 98% of chunks
-                // in the FIX53 test were all-zero PCM (2994 bytes
-                // each), only 91 of 4682 carried real voice. Writing
-                // silence to the track made the FIX53 echo gate report
-                // "dub sounding" for silence (holding the MIC closed
-                // for no reason) and made the gate's burst timings
-                // measure silence trains, not voice. Drop silent
-                // chunks before any processing; they carry no audio.
-                // The initial voice hold is spent on the first REAL
-                // chunk below, not on leading silence.
-                if (peakAbs(chunk) < SILENCE_PEAK) {
-                    silentChunksDropped++
-                    continue
-                }
-                if (silentChunksDropped > 0) {
-                    Log.d(TAG, "FIX54: voice resumed after $silentChunksDropped silent chunks dropped")
-                    silentChunksDropped = 0
-                }
-                if (!initialVoiceDelayApplied) {
-                    initialVoiceDelayApplied = true
-                    val waitMs = initialVoiceDelayMs
-                    if (waitMs > 0L) delay(waitMs)
-                }
-
-                try {
-                    // Direct software PCM scaling with logarithmic curve for 100% audible control on all devices
-                    val vol = currentVolume.coerceIn(0f, 1f)
-                    val gain = (vol * vol * 1.35f)
-                    val persona = currentVoicePersona
-
-                    val numSamples = chunk.size / 2
-                    if (normScratch.size < numSamples) normScratch = FloatArray(numSamples)
-
-                    // 1. Voice Persona Character Filtering (DSP timbre
-                    // shaping), into a scratch buffer. FIX50: the
-                    // filter changes the peak, so the chunk peak must
-                    // be measured AFTER the filter, before any gain.
-                    // FIX51: skipped entirely while a fixed dub voice
-                    // is on — the sample passes through unchanged (the
-                    // preset voice must not be reshaped on top). The
-                    // persona filter only runs when the model mirrors
-                    // the speaker (fixedDubVoice empty).
-                    var chunkPeak = 0f
-                    for (i in 0 until numSamples) {
-                        val byteIndex = i * 2
-                        val low = chunk[byteIndex].toInt() and 0xFF
-                        val high = chunk[byteIndex + 1].toInt()
-                        var sample = ((high shl 8) or low).toShort().toFloat()
-
-                        if (fixedDubVoice.isEmpty()) {
-                            sample = when (persona) {
-                                "Charon" -> {
-                                    // Deep & Resonant: warm low-end boost and smooth high roll-off
-                                    val filtered = (sample * 0.70f) + (prevSample * 0.30f)
-                                    filtered * 1.08f
-                                }
-                                "Puck" -> {
-                                    // Energetic & Crisp: presence high-shelf boost
-                                    val diff = sample - prevSample
-                                    (sample * 0.85f) + (diff * 0.28f)
-                                }
-                                "Aoede" -> {
-                                    // Melodic & Warm: balanced harmonic warmth
-                                    (sample * 0.82f) + (prevSample * 0.18f)
-                                }
-                                "Fenrir" -> {
-                                    // Authoritative & Bold: firm dynamic presence
-                                    val diff = sample - prevSample
-                                    (sample * 0.90f) + (diff * 0.18f)
-                                }
-                                "Kore" -> {
-                                    // Gentle & Calm: gentle softening
-                                    (sample * 0.75f) + (prevSample * 0.25f)
-                                }
-                                else -> sample
-                            }
+            while (true) {
+                val chunk = nextVoiceChunk(null) ?: continue
+                val now = SystemClock.elapsedRealtime()
+                val gapMs = if (lastVoiceWriteMs == 0L) Long.MAX_VALUE
+                    else now - lastVoiceWriteMs
+                if (gapMs >= REBUFFER_GAP_MS) {
+                    val batch = mutableListOf(chunk)
+                    var bufferedMs = chunk.size / 48L
+                    val t0 = SystemClock.elapsedRealtime()
+                    val gen = queueGeneration
+                    while (bufferedMs < JITTER_PREBUFFER_MS) {
+                        val waited = SystemClock.elapsedRealtime() - t0
+                        if (waited >= PREBUFFER_MAX_WAIT_MS) break
+                        val next = nextVoiceChunk(PREBUFFER_MAX_WAIT_MS - waited) ?: break
+                        if (gen != queueGeneration) {
+                            batch.clear()
+                            break
                         }
-                        prevSample = sample
-                        normScratch[i] = sample
-                        val a = abs(sample)
-                        if (a > chunkPeak) chunkPeak = a
+                        batch.add(next)
+                        bufferedMs += next.size / 48L
                     }
-
-                    // 2. FIX50: level normalization (AGC), per chunk —
-                    // no lookahead, no added delay. The smoothed gain
-                    // lifts a quiet model output (peak ~0.3 FS) to
-                    // the 0.70 FS target in ~3 chunks; on a loud
-                    // onset it is pulled down AT ONCE if the smoothed
-                    // gain would push the chunk past the limiter knee,
-                    // so the soft limiter stays a safety net instead
-                    // of doing the work (and distorting) all the time.
-                    // Never attenuates below unity; silence holds the
-                    // gain instead of chasing noise.
-                    if (chunkPeak > NORM_SILENCE_FLOOR) {
-                        val desired = (NORM_TARGET_PEAK / chunkPeak)
-                            .coerceIn(1.0f, NORM_MAX_GAIN)
-                        normGain += (desired - normGain) *
-                            if (desired > normGain) NORM_ATTACK else NORM_RELEASE
-                        val fitGain = SOFT_LIMIT_KNEE / (chunkPeak * gain)
-                        if (fitGain < normGain) normGain = fitGain.coerceAtLeast(1.0f)
+                    if (batch.isEmpty()) continue
+                    val waitedMs = SystemClock.elapsedRealtime() - t0
+                    prebufferCount++
+                    lastPrebufferMs = bufferedMs
+                    LagLog.event(
+                        "VOICE_PREBUFFER",
+                        "buffered_ms=$bufferedMs waited_ms=$waitedMs chunks=${batch.size}"
+                    )
+                    if (!initialVoiceDelayApplied) {
+                        initialVoiceDelayApplied = true
+                        // The prebuffer wait already spent part of
+                        // the initial alignment hold.
+                        val waitMs = (initialVoiceDelayMs - waitedMs).coerceAtLeast(0L)
+                        if (waitMs > 0L) delay(waitMs)
                     }
-
-                    // 3. Volume Gain Scaling with Soft Limiter
-                    val processedChunk = ByteArray(chunk.size)
-                    var outPeak = 0f
-                    for (i in 0 until numSamples) {
-                        val byteIndex = i * 2
-                        val limited = softLimit(normScratch[i] * normGain * gain)
-                        val scaled = limited.toInt()
-
-                        processedChunk[byteIndex] = (scaled and 0xFF).toByte()
-                        processedChunk[byteIndex + 1] = ((scaled shr 8) and 0xFF).toByte()
-                        val a = abs(limited)
-                        if (a > outPeak) outPeak = a
+                    for (c in batch) processAndWrite(c)
+                } else {
+                    if (!initialVoiceDelayApplied) {
+                        initialVoiceDelayApplied = true
+                        if (initialVoiceDelayMs > 0L) delay(initialVoiceDelayMs)
                     }
-                    // FIX50: peak-hold level meter of the audio
-                    // actually written (after normalization + limiter).
-                    levelEma = if (outPeak > levelEma) outPeak else levelEma * LEVEL_DECAY
-
-                    // FIX53: count frames actually handed to the
-                    // track — the echo gate (isDubSounding) compares
-                    // this against the playback head position.
-                    // FIX62: audible-start estimate for a segment
-                    // beginning with this chunk: frames already in
-                    // the track ahead of it, at playback speed.
-                    val segGapMs = SystemClock.elapsedRealtime() - lastVoiceWriteMs
-                    val isSegStart = lastVoiceWriteMs == 0L || segGapMs >= 700L
-                    var audibleMs = 0L
-                    if (isSegStart) {
-                        val head = try {
-                            audioTrack?.playbackHeadPosition?.toLong() ?: -1L
-                        } catch (e: Exception) { -1L }
-                        val speed = currentPlaybackSpeed.coerceIn(0.75f, 1.35f)
-                        val aheadMs = if (head >= 0L)
-                            ((totalFramesWritten - head).coerceAtLeast(0L) * 1000L /
-                                (SAMPLE_RATE * speed)).toLong()
-                        else 0L
-                        audibleMs = SystemClock.elapsedRealtime() + aheadMs
-                    }
-                    val written = audioTrack?.write(processedChunk, 0, processedChunk.size) ?: 0
-                    if (written > 0) {
-                        // FIX61: first real chunk written after a
-                        // >=700 ms gap = a new voice segment reaching
-                        // the track (audible start follows within the
-                        // track buffer). Logged for lag analysis.
-                        val writeNow = SystemClock.elapsedRealtime()
-                        if (isSegStart) {
-                            LagLog.event("VOICE_WRITE", "gap_ms=${if (lastVoiceWriteMs == 0L) -1 else writeNow - lastVoiceWriteMs} pending_ms=${getPendingAudioMs()}")
-                            // FIX62: close the previous segment, then
-                            // report this one (every segment, so
-                            // per-segment lag can be computed).
-                            if (voiceSegOpen) {
-                                val speed = currentPlaybackSpeed.coerceIn(0.75f, 1.35f)
-                                val durMs = (voiceSegFrames * 1000L /
-                                    (SAMPLE_RATE * speed)).toLong()
-                                onVoiceSegmentEnd?.invoke(
-                                    voiceSegAudibleStartMs + durMs, durMs)
-                            }
-                            voiceSegOpen = true
-                            voiceSegFrames = 0L
-                            voiceSegAudibleStartMs = audibleMs
-                            onVoiceSegmentStart?.invoke(
-                                writeNow, audibleMs, getPendingAudioMs())
-                        }
-                        lastVoiceWriteMs = writeNow
-                        totalFramesWritten += written / 2
-                        cumVoiceFramesWritten += written / 2
-                        voiceSegFrames += written / 2
-                    }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error writing audio chunk", e)
+                    processAndWrite(chunk)
                 }
             }
         }
+    }
+
+    /** DSP (persona filter, AGC, limiter) + write one chunk.
+     *  FIX65: also counts/logs audible write gaps >= 300 ms. */
+    private fun processAndWrite(chunk: ByteArray) {
+        if (lastVoiceWriteMs > 0L) {
+            val gap = SystemClock.elapsedRealtime() - lastVoiceWriteMs
+            if (gap >= 300L) {
+                voiceGap300Count++
+                if (gap >= 1000L) voiceGap1000Count++
+                LagLog.event("VOICE_GAP", "gap_ms=$gap pending_ms=${getPendingAudioMs()}")
+            }
+        }
+            try {
+                // Direct software PCM scaling with logarithmic curve for 100% audible control on all devices
+                val vol = currentVolume.coerceIn(0f, 1f)
+                val gain = (vol * vol * 1.35f)
+                val persona = currentVoicePersona
+
+                val numSamples = chunk.size / 2
+                if (normScratch.size < numSamples) normScratch = FloatArray(numSamples)
+
+                // 1. Voice Persona Character Filtering (DSP timbre
+                // shaping), into a scratch buffer. FIX50: the
+                // filter changes the peak, so the chunk peak must
+                // be measured AFTER the filter, before any gain.
+                // FIX51: skipped entirely while a fixed dub voice
+                // is on — the sample passes through unchanged (the
+                // preset voice must not be reshaped on top). The
+                // persona filter only runs when the model mirrors
+                // the speaker (fixedDubVoice empty).
+                var chunkPeak = 0f
+                for (i in 0 until numSamples) {
+                    val byteIndex = i * 2
+                    val low = chunk[byteIndex].toInt() and 0xFF
+                    val high = chunk[byteIndex + 1].toInt()
+                    var sample = ((high shl 8) or low).toShort().toFloat()
+
+                    if (fixedDubVoice.isEmpty()) {
+                        sample = when (persona) {
+                            "Charon" -> {
+                                // Deep & Resonant: warm low-end boost and smooth high roll-off
+                                val filtered = (sample * 0.70f) + (dspPrevSample * 0.30f)
+                                filtered * 1.08f
+                            }
+                            "Puck" -> {
+                                // Energetic & Crisp: presence high-shelf boost
+                                val diff = sample - dspPrevSample
+                                (sample * 0.85f) + (diff * 0.28f)
+                            }
+                            "Aoede" -> {
+                                // Melodic & Warm: balanced harmonic warmth
+                                (sample * 0.82f) + (dspPrevSample * 0.18f)
+                            }
+                            "Fenrir" -> {
+                                // Authoritative & Bold: firm dynamic presence
+                                val diff = sample - dspPrevSample
+                                (sample * 0.90f) + (diff * 0.18f)
+                            }
+                            "Kore" -> {
+                                // Gentle & Calm: gentle softening
+                                (sample * 0.75f) + (dspPrevSample * 0.25f)
+                            }
+                            else -> sample
+                        }
+                    }
+                    dspPrevSample = sample
+                    normScratch[i] = sample
+                    val a = abs(sample)
+                    if (a > chunkPeak) chunkPeak = a
+                }
+
+                // 2. FIX50: level normalization (AGC), per chunk —
+                // no lookahead, no added delay. The smoothed gain
+                // lifts a quiet model output (peak ~0.3 FS) to
+                // the 0.70 FS target in ~3 chunks; on a loud
+                // onset it is pulled down AT ONCE if the smoothed
+                // gain would push the chunk past the limiter knee,
+                // so the soft limiter stays a safety net instead
+                // of doing the work (and distorting) all the time.
+                // Never attenuates below unity; silence holds the
+                // gain instead of chasing noise.
+                if (chunkPeak > NORM_SILENCE_FLOOR) {
+                    val desired = (NORM_TARGET_PEAK / chunkPeak)
+                        .coerceIn(1.0f, NORM_MAX_GAIN)
+                    normGain += (desired - normGain) *
+                        if (desired > normGain) NORM_ATTACK else NORM_RELEASE
+                    val fitGain = SOFT_LIMIT_KNEE / (chunkPeak * gain)
+                    if (fitGain < normGain) normGain = fitGain.coerceAtLeast(1.0f)
+                }
+
+                // 3. Volume Gain Scaling with Soft Limiter
+                val processedChunk = ByteArray(chunk.size)
+                var outPeak = 0f
+                for (i in 0 until numSamples) {
+                    val byteIndex = i * 2
+                    val limited = softLimit(normScratch[i] * normGain * gain)
+                    val scaled = limited.toInt()
+
+                    processedChunk[byteIndex] = (scaled and 0xFF).toByte()
+                    processedChunk[byteIndex + 1] = ((scaled shr 8) and 0xFF).toByte()
+                    val a = abs(limited)
+                    if (a > outPeak) outPeak = a
+                }
+                // FIX50: peak-hold level meter of the audio
+                // actually written (after normalization + limiter).
+                levelEma = if (outPeak > levelEma) outPeak else levelEma * LEVEL_DECAY
+
+                // FIX53: count frames actually handed to the
+                // track — the echo gate (isDubSounding) compares
+                // this against the playback head position.
+                // FIX62: audible-start estimate for a segment
+                // beginning with this chunk: frames already in
+                // the track ahead of it, at playback speed.
+                val segGapMs = SystemClock.elapsedRealtime() - lastVoiceWriteMs
+                val isSegStart = lastVoiceWriteMs == 0L || segGapMs >= 700L
+                var audibleMs = 0L
+                if (isSegStart) {
+                    val head = try {
+                        audioTrack?.playbackHeadPosition?.toLong() ?: -1L
+                } catch (e: Exception) {
+                Log.e(TAG, "Error writing audio chunk", e)
+            }
     }
 
     /**
@@ -747,7 +858,7 @@ class AudioPlayerManager(private val context: Context) {
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
         val minBufferSize = AudioTrack.getMinBufferSize(SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT)
-        val bufferSize = maxOf(minBufferSize, 2048)
+        val bufferSize = maxOf(minBufferSize, SAMPLE_RATE * 2 / 4) // FIX65: ~250 ms track buffer (was ~42 ms)
         val audioFormat = AudioFormat.Builder()
             .setSampleRate(SAMPLE_RATE)
             .setChannelMask(CHANNEL_CONFIG)
@@ -830,6 +941,7 @@ class AudioPlayerManager(private val context: Context) {
     /** FIX16: drop translated-audio chunks queued for the pre-seek position,
      * so the old scene's dub is not played over the new picture. */
     fun clearPendingAudio() {
+        queueGeneration++ // FIX65: abort any in-flight prebuffer
         var dropped = 0
         while (audioChannel.tryReceive().isSuccess) dropped++
         pendingAudioBytes.set(0L)

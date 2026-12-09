@@ -1314,7 +1314,8 @@ class AudioDubbingForegroundService : Service() {
                                 "pending_ms=${audioPlayerManager?.getPendingAudioMs() ?: -1} " +
                                 "in_ago_ms=${LagTracker.inAgoMs()} " +
                                 "out_ago_ms=${LagTracker.outAgoMs()} " +
-                                "pending_phrases=${LagTracker.pendingPhrases()}"
+                                "pending_phrases=${LagTracker.pendingPhrases()} " +
+                                (audioPlayerManager?.smoothnessStats() ?: "")
                         )
                     }
                 }

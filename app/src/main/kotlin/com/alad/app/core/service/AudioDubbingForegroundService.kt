@@ -526,7 +526,11 @@ class AudioDubbingForegroundService : Service() {
                 var catchUpSpeed = 0f
                 var lastAppliedSpeed = -1f
                 val applyEffectivePlaybackSpeed: () -> Unit = {
-                    val effective = maxOf(basePlaybackSpeed, catchUpSpeed).coerceIn(0.75f, 1.35f)
+                    // FIX67: external mode never plays slower than
+                    // real time — a base speed under 1.0 only falls
+                    // further behind the undelayed source.
+                    val floor = if (activeExternalMode) 1.0f else 0.75f
+                    val effective = maxOf(basePlaybackSpeed, catchUpSpeed).coerceIn(floor, 1.35f)
                     if (effective != lastAppliedSpeed) {
                         lastAppliedSpeed = effective
                         audioPlayerManager?.setPlaybackSpeed(effective)
@@ -553,6 +557,9 @@ class AudioDubbingForegroundService : Service() {
                     // FIX29: alarm mode mutes the other app (STREAM_MUSIC
                     // -> 0) and moves the dub onto the notification stream
                     // (FIX49; was the alarm stream).
+                    // FIX67: external-app mode = immediate playback
+                    // from the first chunk (no voice hold ever).
+                    audioPlayerManager?.setImmediatePlayback(externalAppMode)
                     audioPlayerManager?.start(useAlarmStream = alarmMode)
                     audioPlayerManager?.setVoicePersona(voicePersona)
                     // FIX51: tell the player which preset voice the
@@ -597,6 +604,10 @@ class AudioDubbingForegroundService : Service() {
                                 "Tiếng gốc đang trễ theo hình qua kênh thông báo — nhạc nền vẫn giữ nguyên"
                             )
                         } else {
+                            // FIX67: external background is never
+                            // delayed either (explicit 0, not just
+                            // the player default).
+                            backgroundAudioPlayer?.setDelayMs(0L)
                             DubbingSessionRepository.setConnectionStatus("Đang lọc giọng gốc — tiếng nền + giọng dịch phát qua kênh thông báo")
                         }
                         Log.i(TAG, "Voice-filter mode on: background player started (notification stream)")
@@ -944,8 +955,13 @@ class AudioDubbingForegroundService : Service() {
 
                 LagLog.init(applicationContext)
                 LagTracker.resetSession()
+                // FIX67: external segments log applied/estimated 0
+                // from the first segment, not -1 until the first
+                // heartbeat refresh.
+                if (externalAppMode) LagTracker.setDelays(0L, 0L)
                 LagLog.sessionStart(
                     "mode=${if (externalAppMode) "external" else "browser"} " +
+                    "playback=${if (externalAppMode) "immediate" else "delayed"} " +
                     "voice=${dubVoice.ifEmpty { "mirror" }} persona=$voicePersona " +
                     "wholeSentence=$wholeSentence target=$targetLang"
                 )
@@ -1099,13 +1115,17 @@ class AudioDubbingForegroundService : Service() {
                         }
                     }
 
-                    // 7. FIX19: external-app mode switch. Dropping the voice hold
-                    // live only matters before the first translated audio
-                    // arrives; after that the hold is already spent.
+                    // 7. FIX19/FIX67: external-app mode switch.
+                    // Turning it on switches playback to immediate
+                    // live (any voice hold counting down is
+                    // abandoned, speed floor rises to 1.0); turning
+                    // it off does not re-arm a hold — the first-audio
+                    // logic owns the browser hold.
                     launch {
                         repository.externalAppModeFlow.collect { enabled ->
                             activeExternalMode = enabled
-                            if (enabled) audioPlayerManager?.setInitialVoiceDelayMs(0L)
+                            audioPlayerManager?.setImmediatePlayback(enabled)
+                            applyEffectivePlaybackSpeed()
                         }
                     }
                 }
@@ -1117,8 +1137,11 @@ class AudioDubbingForegroundService : Service() {
                 // translated audio piles up in the player queue (the voice
                 // is falling behind the picture) the player speeds up until
                 // it catches up, then returns to the user's chosen speed.
-                // Thresholds with a hysteresis band so the speed does not
-                // flap: >4 s queued -> 1.35x, >2 s -> 1.20x, <0.8 s -> off.
+                // FIX67: thresholds lowered (was >4 s -> 1.35x, >2 s ->
+                // 1.20x, <0.8 s -> off) so a backlog starts clearing
+                // before it is seconds deep — immediate playback must
+                // keep up with the source. Hysteresis band unchanged
+                // in spirit so the speed does not flap.
                 catchUpJob?.cancel()
                 catchUpJob = serviceScope.launch {
                     while (isActive) {
@@ -1134,9 +1157,9 @@ class AudioDubbingForegroundService : Service() {
                         }
                         val pendingMs = player.getPendingAudioMs()
                         val target = when {
-                            pendingMs > 4000L -> 1.35f
-                            pendingMs > 2000L -> 1.20f
-                            pendingMs < 800L -> 0f
+                            pendingMs > 2500L -> 1.35f
+                            pendingMs > 1200L -> 1.20f
+                            pendingMs < 500L -> 0f
                             else -> catchUpSpeed // hysteresis band: hold current speed
                         }
                         if (target != catchUpSpeed) {
@@ -1299,15 +1322,24 @@ class AudioDubbingForegroundService : Service() {
                     while (isActive) {
                         delay(5000L)
                         val manager = webSocketManager ?: continue
-                        LagTracker.setDelays(
-                            DubbingSessionRepository.selectedMediaDelayMs.value.toLong(),
-                            DubbingSessionRepository.estimatedDubbingDelayMs.value.toLong()
-                        )
+                        // FIX67: external mode has no picture delay
+                        // and no voice hold — log applied/estimated
+                        // as 0 (not the stale browser slider value)
+                        // so VOICE_SEG proves immediate playback.
+                        if (activeExternalMode) {
+                            LagTracker.setDelays(0L, 0L)
+                        } else {
+                            LagTracker.setDelays(
+                                DubbingSessionRepository.selectedMediaDelayMs.value.toLong(),
+                                DubbingSessionRepository.estimatedDubbingDelayMs.value.toLong()
+                            )
+                        }
                         val voiceSec = audioPlayerManager?.cumVoiceWrittenSec() ?: 0.0
                         val diffSec = manager.sentRealSec() - voiceSec
                         LagLog.event(
                             "CAPTURE_HB",
-                            "source=$currentCaptureSourceName " +
+                            "playback=${if (activeExternalMode) "immediate" else "delayed"} " +
+                                "source=$currentCaptureSourceName " +
                                 manager.captureHeartbeat() + " " +
                                 "voice_written_s=${"%.1f".format(voiceSec)} " +
                                 "speech_voice_diff_s=${"%.1f".format(diffSec)} " +

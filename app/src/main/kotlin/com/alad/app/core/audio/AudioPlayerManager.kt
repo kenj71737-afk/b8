@@ -204,8 +204,28 @@ class AudioPlayerManager(private val context: Context) {
     @Volatile private var lastChunkArrivalMs = 0L
     @Volatile private var initialVoiceDelayMs: Long = 0L
     @Volatile private var initialVoiceDelayApplied: Boolean = false
+    // FIX67: external-app mode plays the dub the moment it arrives
+    // (user design decision 09/12 18:00: no picture delay exists in
+    // another app, so any voice hold only falls further behind the
+    // source). While immediate, the initial voice hold can never be
+    // armed and a hold already counting down is abandoned.
+    @Volatile private var immediatePlayback: Boolean = false
+
+    fun setImmediatePlayback(immediate: Boolean) {
+        immediatePlayback = immediate
+        if (immediate) {
+            initialVoiceDelayMs = 0L
+            initialVoiceDelayApplied = true
+        }
+    }
 
     fun setInitialVoiceDelayMs(delayMs: Long) {
+        // FIX67: never arm a voice hold in immediate (external) mode.
+        if (immediatePlayback) {
+            initialVoiceDelayMs = 0L
+            initialVoiceDelayApplied = true
+            return
+        }
         // FIX31: voice hold cap 10s -> 20s (the media delay can be 20s now).
         initialVoiceDelayMs = delayMs.coerceIn(0L, 20000L)
         initialVoiceDelayApplied = false
@@ -540,7 +560,16 @@ class AudioPlayerManager(private val context: Context) {
                 lastChunkArrivalMs = arrivalMs
                 if (!initialVoiceDelayApplied) {
                     initialVoiceDelayApplied = true
-                    if (initialVoiceDelayMs > 0L) delay(initialVoiceDelayMs)
+                    // FIX67: chunked wait so switching to external
+                    // (immediate) mode mid-hold abandons the rest of
+                    // the hold instead of sitting it out; in browser
+                    // mode the total wait is unchanged.
+                    var holdLeftMs = if (immediatePlayback) 0L else initialVoiceDelayMs
+                    while (holdLeftMs > 0L && !immediatePlayback) {
+                        val stepMs = minOf(holdLeftMs, 50L)
+                        delay(stepMs)
+                        holdLeftMs -= stepMs
+                    }
                 }
                 processAndWrite(chunk)
             }

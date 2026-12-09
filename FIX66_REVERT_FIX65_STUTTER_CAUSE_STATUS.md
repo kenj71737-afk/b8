@@ -91,4 +91,51 @@ Same pinned debug keystore; cert SHA-256 must stay
 
 ## Verification
 
-(Pending emulator test — filled in by the doc commit.)
+CI run 48242974958: Build APK success (Release job failure as
+usual), artifact 16255206775. APK 1.2.46/51, minSdk 29,
+57,366,300 bytes, MD5 `c0911ad48d7441292ae886822fecacaa`
+(identical in the goal files folder and your_files), cert
+SHA-256 `f09e70e8...a557` unchanged (checked via openssl on
+the APK signing certificate; no Java on the VM for apksigner).
+
+Emulator MEmu-Android12, 2026-12-09: install-over FIX65 ->
+FIX66 Success, same UID 10093, keys kept (session connected,
+SETUP_COMPLETE, translated). Browser session CCTV/YouTube,
+wholeSentence=false, MIC -> WEBAUDIO, 809 s total with
+~11.5 min flowing (fed 731 s): IN 419 / OUT 426, longest IN
+gap 11.9 s, 0 disconnects, 3 key rotations (1 stall at the
+MIC->WEBAUDIO switch, then clean 5-minute rotations), bubble
+live. Onset->voice median 2.83 s p90 4.53 s (emulator
+MIC/WebAudio path; phone FIX64 was 1.15 s); applied delay
+median 4.07 s; every delay step <=750 ms; pending_ms 0 at
+every burst/segment — playback behaviour is the FIX64 path
+again, no prebuffer hold in the numbers. Heartbeat
+diagnostics: gaps300=15 gaps1000=13 (all at segment starts /
+scene pauses; VOICE_GAP median 2.04 s between segments),
+chunk_gaps100=2303 chunk_gaps300=21 — model voice chunks
+arrive in 250 ms quanta with only 21 arrival gaps >=300 ms
+in ~12 min, so arrival starvation is not the roughness.
+OUT transcription fragments stayed ~1 s / median 14 chars on
+the emulator too (33% ending in sentence punctuation on this
+dialogue content): the clause prompt does not change the
+transcription cadence, which is model-side; whether the
+spoken delivery flows better is for the user's ear on the
+phone, with chunk_gaps/gaps in the next log as the objective
+check. PC audio restored and verified (playback Headphones,
+recording CABLE Output); MT5 untouched (PID 8576); Mimvox
+API left off; emulator left on FIX66 with keys kept, session
+stopped.
+Log: `alad-memu-test/fix66-lag-log-session.txt`, screenshots
+648-652 (MCP frames were stale during the session; the lag
+log is the evidence).
+
+## User instructions
+
+Install FIX66 over FIX65 (no uninstall, keys/settings kept).
+Watch in-app (browser) mode and judge by ear whether
+sentences flow better than FIX64/FIX65, then ALAD ->
+"Gui log do tre" and send the log. If it still pauses
+between fragments, the remaining choice is the
+wholeSentence toggle ON (whole sentences, smoother, voice
+later) versus OFF (clause-level, earlier) — a model delivery
+trade-off, not a player fault.

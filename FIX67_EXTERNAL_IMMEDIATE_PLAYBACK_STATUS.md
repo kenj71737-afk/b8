@@ -64,4 +64,38 @@ Same pinned debug keystore; cert SHA-256 must stay
 
 ## Verification
 
-(Pending — filled in after the emulator test.)
+CI run 48287152339: Build APK success (Release job failure as
+usual), artifact 16274716989. APK 1.2.47/52, minSdk 29,
+57,367,347 bytes, MD5 `1007557de0965d1e2795552360f0582f`
+(identical in the goal files folder and your_files), cert
+SHA-256 `f09e70e8...a557` unchanged (apksigner).
+
+Emulator MEmu-Android12, 2026-12-09: install-over FIX66 ->
+FIX67 Success, same UID 10093, keys kept (SETUP_COMPLETE in
+both sessions; key values never read). PC audio routed
+CABLE Input / CABLE Output for the test and restored to
+Headphones / CABLE Output after; MT5 untouched (PID 8576),
+Mimvox API off, emulator left on FIX67 with keys, sessions
+stopped. Log: `fix67-lag-log-session.txt`; screenshots
+653-681 in `~/workspace/alad-memu-test/`.
+
+External session (wholeSentence=true, MIC fallback, CCTV
+20261206 in Chrome, 538 s; first ~5 min silent until the
+emulator media volume was raised, then flowing):
+SESSION_START `mode=external playback=immediate`, every
+CAPTURE_HB `playback=immediate`, all 32 VOICE_SEG
+`applied_delay_ms=0 estimated_delay_ms=0 pending_ms=0`,
+zero DELAY_CHANGE and zero AUTO_DELAY samples. IN 114 /
+OUT 145, onset->voice median 1.92 s p90 2.99 s (emulator MIC
+path; phone whole-sentence external is the user's next log,
+against the 3.57 s clause-mode mark), longest IN gap 7.1 s,
+0 disconnects, bubble live.
+
+Browser regression (wholeSentence=true, MIC, same CCTV video,
+973 s total, ~11 min flowing): SESSION_START
+`mode=browser playback=delayed`, IN 293 / OUT 360,
+onset->voice median 1.97 s p90 3.24 s, applied delay median
+3.07 s (2.42-4.09 s), 37 DELAY_CHANGEs every step <=750 ms,
+pending median 0, longest IN gap 8.0 s, 2 clean 5-minute key
+rotations, 0 disconnects. Browser estimator/delay behaviour
+unchanged.

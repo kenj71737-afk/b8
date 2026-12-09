@@ -772,7 +772,45 @@ class AudioPlayerManager(private val context: Context) {
                 if (isSegStart) {
                     val head = try {
                         audioTrack?.playbackHeadPosition?.toLong() ?: -1L
-                } catch (e: Exception) {
+                    } catch (e: Exception) { -1L }
+                    val speed = currentPlaybackSpeed.coerceIn(0.75f, 1.35f)
+                    val aheadMs = if (head >= 0L)
+                        ((totalFramesWritten - head).coerceAtLeast(0L) * 1000L /
+                            (SAMPLE_RATE * speed)).toLong()
+                    else 0L
+                    audibleMs = SystemClock.elapsedRealtime() + aheadMs
+                }
+                val written = audioTrack?.write(processedChunk, 0, processedChunk.size) ?: 0
+                if (written > 0) {
+                    // FIX61: first real chunk written after a
+                    // >=700 ms gap = a new voice segment reaching
+                    // the track (audible start follows within the
+                    // track buffer). Logged for lag analysis.
+                    val writeNow = SystemClock.elapsedRealtime()
+                    if (isSegStart) {
+                        LagLog.event("VOICE_WRITE", "gap_ms=${if (lastVoiceWriteMs == 0L) -1 else writeNow - lastVoiceWriteMs} pending_ms=${getPendingAudioMs()}")
+                        // FIX62: close the previous segment, then
+                        // report this one (every segment, so
+                        // per-segment lag can be computed).
+                        if (voiceSegOpen) {
+                            val speed = currentPlaybackSpeed.coerceIn(0.75f, 1.35f)
+                            val durMs = (voiceSegFrames * 1000L /
+                                (SAMPLE_RATE * speed)).toLong()
+                            onVoiceSegmentEnd?.invoke(
+                                voiceSegAudibleStartMs + durMs, durMs)
+                        }
+                        voiceSegOpen = true
+                        voiceSegFrames = 0L
+                        voiceSegAudibleStartMs = audibleMs
+                        onVoiceSegmentStart?.invoke(
+                            writeNow, audibleMs, getPendingAudioMs())
+                    }
+                    lastVoiceWriteMs = writeNow
+                    totalFramesWritten += written / 2
+                    cumVoiceFramesWritten += written / 2
+                    voiceSegFrames += written / 2
+                }
+            } catch (e: Exception) {
                 Log.e(TAG, "Error writing audio chunk", e)
             }
     }

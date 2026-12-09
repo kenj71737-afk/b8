@@ -343,8 +343,26 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
                                 "half-finished sentence or a lone fragment. A complete sentence " +
                                 "carries the full meaning; a fragment loses it. "
                             else
-                                "Begin output as soon as each short meaningful phrase is understood; " +
-                                "do not wait for the full sentence or paragraph. Keep phrases short, ") +
+                                // FIX66: clause-level, continuous delivery.
+                                // Phone logs 09/12 (wholeSentence=false):
+                                // output transcription arrived as ~1 s
+                                // fragments (median 14-17 chars, only
+                                // ~16-20% ending in sentence punctuation)
+                                // and the voice paused between fragments
+                                // ("khung, khong suon cau") even though
+                                // playback pending stayed ~0 and FIX65's
+                                // jitter buffer did not help — the pauses
+                                // are in the model's own delivery, driven
+                                // by the old "short phrases" instruction.
+                                // Ask for complete clauses spoken in one
+                                // continuous breath instead; wholeSentence
+                                // mode above is unchanged.
+                                "Begin output as soon as each complete clause is understood; " +
+                                "do not wait for the full sentence or paragraph, but never " +
+                                "split a clause into fragments. Speak each clause in one " +
+                                "continuous, flowing breath with natural intonation, and " +
+                                "carry straight into the next clause without pausing " +
+                                "between fragments, ") +
                             "preserve meaning and speaker intent, avoid explanations and repetition, " +
                             "and maintain source order with minimal pauses.")
                     }))

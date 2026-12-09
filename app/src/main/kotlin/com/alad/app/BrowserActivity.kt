@@ -896,7 +896,7 @@ class BrowserActivity : Activity() {
 
               function attachVideo(v) {
                 if (!v || videoStates.has(v) || v.readyState < 2) return;
-                const s = {frames:[], last:0, lastSeekAt:0, canvas:document.createElement('canvas'), ctx:null, active:false};
+                const s = {frames:[], pool:[], last:0, lastSeekAt:0, lastEffDelay:-1, lastChosen:null, lastStyle:'', canvas:document.createElement('canvas'), ctx:null, active:false};
                 const c=s.canvas;
                 c.style.cssText='position:fixed;display:none;pointer-events:none;z-index:2147483000;background:#000;object-fit:fill;';
                 document.body.appendChild(c); s.ctx=c.getContext('2d',{alpha:false}); videoStates.set(v,s);
@@ -921,7 +921,16 @@ class BrowserActivity : Activity() {
                     v.webkitDisplayingFullscreen===true;
                   // Keep the delayed canvas/audio pipeline active during DOM fullscreen.
                   // Native detached fullscreen is rejected by WebChromeClient above.
-                  for(const a of window.__aladAudioStates||[]) { try { a.delay.delayTime.setTargetAtTime(effDelay,a.ctx.currentTime,0.04); } catch(_){} }
+                  // FIX66: only touch the DelayNode when the effective
+                  // delay actually changes. Calling setTargetAtTime on
+                  // every animation frame restarted the exponential
+                  // approach ~60x/s and kept the WebView main thread
+                  // (which also runs the ScriptProcessor PCM tap)
+                  // busy for nothing.
+                  if (Math.abs(effDelay - s.lastEffDelay) > 0.005) {
+                    s.lastEffDelay = effDelay;
+                    for(const a of window.__aladAudioStates||[]) { try { a.delay.delayTime.setTargetAtTime(effDelay,a.ctx.currentTime,0.04); } catch(_){} }
+                  }
                   // FIX31: thưa dần tốc độ chụp khung hình khi trễ dài để
                   // bộ đệm khung hình luôn ~400 khung ở mọi độ trễ (trễ
                   // 20s mà chụp mỗi 30ms thì giữ ~730 canvas, dễ tràn RAM
@@ -932,9 +941,15 @@ class BrowserActivity : Activity() {
                     s.last=now;
                     const w=Math.min(640,Math.max(2,Math.round(v.videoWidth||r.width)));
                     const h=Math.max(2,Math.round(w*((v.videoHeight||r.height)/Math.max(1,v.videoWidth||r.width))));
-                    const f=document.createElement('canvas'); f.width=w; f.height=h;
+                    // FIX66: reuse pooled frame canvases instead of
+                    // allocating a new canvas every capture (~33/s);
+                    // the allocation churn was main-thread GC pressure
+                    // on the same thread that taps the audio.
+                    const f=s.pool.pop() || document.createElement('canvas');
+                    if(f.width!==w)f.width=w; if(f.height!==h)f.height=h;
                     try { f.getContext('2d').drawImage(v,0,0,w,h); s.frames.push({t:now,frame:f});
-                      const keep=(window.__aladDelaySeconds+2)*1000; while(s.frames.length&&now-s.frames[0].t>keep)s.frames.shift();
+                      const keep=(window.__aladDelaySeconds+2)*1000;
+                      while(s.frames.length&&now-s.frames[0].t>keep){ const old=s.frames.shift(); if(s.pool.length<8)s.pool.push(old.frame); }
                     } catch(e) {
                       if(!s.captureFailed) notify('Trang web chặn lấy khung hình video. Đã tắt độ trễ để tránh lệch âm thanh và hình ảnh.');
                       s.captureFailed=true;
@@ -954,12 +969,33 @@ class BrowserActivity : Activity() {
                     const scale=Math.min(r.width/Math.max(1,vw), r.height/Math.max(1,vh));
                     const cw=Math.max(2, vw*scale), ch=Math.max(2, vh*scale);
                     const cx=Math.max(0, r.left+(r.width-cw)/2), cy=Math.max(0, r.top+(r.height-ch)/2);
-                    c.style.display='block'; c.style.left=cx+'px'; c.style.top=cy+'px';
-                    c.style.width=Math.min(cw,innerWidth)+'px'; c.style.height=Math.min(ch,innerHeight)+'px';
-                    if(chosen) { c.width=chosen.width; c.height=chosen.height; s.ctx.drawImage(chosen,0,0); }
-                    else { c.width=Math.max(2,Math.round(cw)); c.height=Math.max(2,Math.round(ch)); s.ctx.fillStyle='#000'; s.ctx.fillRect(0,0,c.width,c.height); }
+                    // FIX66: write styles / redraw only on change.
+                    // Assigning c.width every frame resets the canvas
+                    // and forces a full repaint at 60 fps even when
+                    // the delayed frame has not changed (captures run
+                    // at ~33/s), stealing main-thread time from the
+                    // audio tap.
+                    const styleKey=cx+'|'+cy+'|'+cw+'|'+ch;
+                    if(styleKey!==s.lastStyle) {
+                      s.lastStyle=styleKey;
+                      c.style.display='block'; c.style.left=cx+'px'; c.style.top=cy+'px';
+                      c.style.width=Math.min(cw,innerWidth)+'px'; c.style.height=Math.min(ch,innerHeight)+'px';
+                    }
+                    if(chosen) {
+                      if(chosen!==s.lastChosen) {
+                        s.lastChosen=chosen;
+                        if(c.width!==chosen.width)c.width=chosen.width;
+                        if(c.height!==chosen.height)c.height=chosen.height;
+                        s.ctx.drawImage(chosen,0,0);
+                      }
+                    }
+                    else if(s.lastChosen!==null) {
+                      s.lastChosen=null;
+                      c.width=Math.max(2,Math.round(cw)); c.height=Math.max(2,Math.round(ch));
+                      s.ctx.fillStyle='#000'; s.ctx.fillRect(0,0,c.width,c.height);
+                    }
                     v.style.opacity='0.01'; s.active=true;
-                  } else { c.style.display='none'; if(s.active)v.style.opacity=''; s.active=false; }
+                  } else { if(s.active){c.style.display='none'; v.style.opacity=''; s.lastStyle=''; s.lastChosen=null;} s.active=false; }
                   requestAnimationFrame(tick);
                 }
                 requestAnimationFrame(tick);

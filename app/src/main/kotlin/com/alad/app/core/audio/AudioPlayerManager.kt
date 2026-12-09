@@ -19,7 +19,6 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -189,21 +188,20 @@ class AudioPlayerManager(private val context: Context) {
     // from the model output (see launchPlaybackLoop). Only used for
     // the resume log; reset with the gate state in start()/stop().
     @Volatile private var silentChunksDropped = 0
-    // FIX65: smoothness stats for the lag log (heartbeat fields).
-    // voiceGap300/1000 count audible write gaps >= 300 ms / 1 s
-    // (the "khung" the user hears mid-sentence); silenceTrimmedMs
-    // is internal near-silence compressed out of the model stream;
-    // prebufferCount/lastPrebufferMs describe the jitter buffer.
+    // FIX66: diagnostic-only smoothness counters for the lag log
+    // (heartbeat fields). FIX65's jitter prebuffer + silence
+    // compression were reverted at the user's order (phone test
+    // 09/12 13:18: still stuttering, "not that fault"); playback
+    // is back to the FIX64 path. What stays is measurement:
+    // voiceGap300/1000 count audible write gaps >= 300 ms / 1 s,
+    // chunkGap100/300 count model voice-chunk ARRIVAL gaps, so
+    // the next phone log can separate model-side fragment pauses
+    // (arrival gaps) from player-side write gaps.
     @Volatile private var voiceGap300Count = 0
     @Volatile private var voiceGap1000Count = 0
-    @Volatile private var silenceTrimmedMsTotal = 0L
-    @Volatile private var prebufferCount = 0
-    @Volatile private var lastPrebufferMs = 0L
-    // FIX65: consecutive near-silent samples seen across chunks
-    // (silence compression state) and a queue generation so a
-    // seek (clearPendingAudio) aborts an in-flight prebuffer.
-    @Volatile private var quietRunSamples = 0
-    @Volatile private var queueGeneration = 0
+    @Volatile private var chunkGap100Count = 0
+    @Volatile private var chunkGap300Count = 0
+    @Volatile private var lastChunkArrivalMs = 0L
     @Volatile private var initialVoiceDelayMs: Long = 0L
     @Volatile private var initialVoiceDelayApplied: Boolean = false
 
@@ -255,25 +253,6 @@ class AudioPlayerManager(private val context: Context) {
         // digital silence (the FIX53 test: 98% of chunks were
         // all-zero PCM). Such chunks carry no voice.
         private const val SILENCE_PEAK = 16
-        // FIX65: jitter prebuffer. The model streams voice at
-        // roughly real-time pace (phone log 09/12: voice_written
-        // tracked elapsed time, pending ~0) into a ~42 ms track
-        // buffer, so any arrival pause became an audible gap
-        // mid-sentence ("khung, khong suon cau"). Holding the
-        // first ~650 ms of a segment before writing keeps a
-        // cushion that absorbs fragment waits; the applied
-        // picture delay (~2.4 s) already has the headroom, and
-        // the segment-lag estimator re-measures the extra hold.
-        private const val JITTER_PREBUFFER_MS = 650L
-        private const val PREBUFFER_MAX_WAIT_MS = 850L
-        private const val REBUFFER_GAP_MS = 700L
-        // FIX65: internal near-silence longer than this is
-        // compressed to the cap. Digital-silence chunks are
-        // already dropped (FIX54); this catches low-level PCM
-        // pauses inside mixed chunks. 240 ms keeps natural
-        // phrase pauses while removing dead air.
-        private const val SILENCE_CAP_MS = 240
-        private const val QUIET_SAMPLE = 128
     }
 
     @Volatile private var currentVolume: Float = 1.0f
@@ -399,13 +378,12 @@ class AudioPlayerManager(private val context: Context) {
         totalFramesWritten = 0L
         lastDubSoundEndMs = 0L
         silentChunksDropped = 0
-        // FIX65: fresh smoothness stats for the new session.
+        // FIX66: fresh diagnostic counters for the new session.
         voiceGap300Count = 0
         voiceGap1000Count = 0
-        silenceTrimmedMsTotal = 0L
-        prebufferCount = 0
-        lastPrebufferMs = 0L
-        quietRunSamples = 0
+        chunkGap100Count = 0
+        chunkGap300Count = 0
+        lastChunkArrivalMs = 0L
         // FIX62: fresh voice-segment state for the new session.
         cumVoiceFramesWritten = 0L
         voiceSegOpen = false
@@ -469,7 +447,7 @@ class AudioPlayerManager(private val context: Context) {
 
         val minBufferSize = AudioTrack.getMinBufferSize(SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT)
         // Smaller AudioTrack buffer reduces the extra delay before translated voice is heard.
-        val bufferSize = maxOf(minBufferSize, SAMPLE_RATE * 2 / 4) // FIX65: ~250 ms track buffer (was ~42 ms)
+        val bufferSize = maxOf(minBufferSize, 2048) // FIX66: back to the FIX64 ~42 ms track buffer
 
         val audioFormat = AudioFormat.Builder()
             .setSampleRate(SAMPLE_RATE)
@@ -521,141 +499,56 @@ class AudioPlayerManager(private val context: Context) {
     // FIX41: the playback loop, shared by start() and switchToAlarmStream()
     // (the switch restarts the loop on the same scope after rebuilding the
     // track, so queued translated audio survives it).
-    // FIX65: persona DSP filter state (was a loop local; the
-    // playback loop is now split into take/prebuffer/write steps).
+    // Persona DSP filter state, kept across chunks.
     @Volatile private var dspPrevSample = 0f
 
-    /** FIX65: compress internal near-silence: keep at most
-     *  SILENCE_CAP_MS of consecutive quiet samples (across chunk
-     *  boundaries), drop the excess. Returns the trimmed chunk,
-     *  possibly empty. */
-    private fun trimSilence(chunk: ByteArray): ByteArray {
-        val capSamples = SILENCE_CAP_MS * SAMPLE_RATE / 1000
-        val out = ByteArray(chunk.size)
-        var outLen = 0
-        var dropped = 0
-        var i = 0
-        while (i + 1 < chunk.size) {
-            val low = chunk[i].toInt() and 0xFF
-            val high = chunk[i + 1].toInt()
-            val sample = ((high shl 8) or low).toShort().toInt()
-            val a = if (sample < 0) -sample else sample
-            if (a < QUIET_SAMPLE) {
-                quietRunSamples++
-                if (quietRunSamples > capSamples) {
-                    dropped++
-                    i += 2
-                    continue
-                }
-            } else {
-                quietRunSamples = 0
-            }
-            out[outLen++] = chunk[i]
-            out[outLen++] = chunk[i + 1]
-            i += 2
-        }
-        if (dropped > 0) silenceTrimmedMsTotal += dropped * 1000L / SAMPLE_RATE
-        return if (outLen == chunk.size) chunk else out.copyOf(outLen)
-    }
-
-    /** FIX65: take the next real voice chunk from the queue,
-     *  skipping muted/digital-silence chunks and compressing
-     *  internal near-silence. Null only on timeout. */
-    private suspend fun nextVoiceChunk(timeoutMs: Long?): ByteArray? {
-        while (true) {
-            val chunk = if (timeoutMs == null) {
-                audioChannel.receive()
-            } else {
-                withTimeoutOrNull(timeoutMs) { audioChannel.receive() } ?: return null
-            }
-            pendingAudioBytes.addAndGet(-chunk.size.toLong())
-            if (audioChannel.isEmpty) pendingAudioBytes.set(0L)
-            if (isDubbingMuted || currentVolume <= 0.01f) continue
-            // FIX54: drop digital-silence chunks (see git history:
-            // 98% of model chunks were all-zero PCM).
-            if (peakAbs(chunk) < SILENCE_PEAK) {
-                silentChunksDropped++
-                continue
-            }
-            val trimmed = trimSilence(chunk)
-            if (trimmed.isEmpty()) {
-                silentChunksDropped++
-                continue
-            }
-            if (silentChunksDropped > 0) {
-                Log.d(TAG, "FIX54: voice resumed after $silentChunksDropped silent chunks dropped")
-                silentChunksDropped = 0
-            }
-            return trimmed
-        }
-    }
-
-    /** FIX65: smoothness fields for the heartbeat lag log. */
+    /** FIX66: diagnostic fields for the heartbeat lag log. */
     fun smoothnessStats(): String =
         "gaps300=$voiceGap300Count gaps1000=$voiceGap1000Count " +
-            "trim_ms=$silenceTrimmedMsTotal prebuf=$prebufferCount " +
-            "last_prebuf_ms=$lastPrebufferMs"
+            "chunk_gaps100=$chunkGap100Count chunk_gaps300=$chunkGap300Count"
 
     // FIX41: the playback loop, shared by start() and switchToAlarmStream()
     // (the switch restarts the loop on the same scope after rebuilding the
     // track, so queued translated audio survives it).
-    // FIX65: segment starts (first chunk, or after a >=700 ms write
-    // gap) go through a jitter prebuffer: collect ~650 ms of voice
-    // (max wait 850 ms) before writing, so model fragment waits
-    // mid-sentence are absorbed by the cushion instead of becoming
-    // audible gaps. Continuous chunks write immediately.
+    // FIX66: this is the FIX64 loop again — chunks write as they
+    // arrive, no jitter prebuffer, no silence compression (both
+    // reverted; see the counters comment above). The only addition
+    // is arrival-gap counting for real voice chunks.
     private fun launchPlaybackLoop() {
         playbackJob = playerScope.launch {
             while (true) {
-                val chunk = nextVoiceChunk(null) ?: continue
-                val now = SystemClock.elapsedRealtime()
-                val gapMs = if (lastVoiceWriteMs == 0L) Long.MAX_VALUE
-                    else now - lastVoiceWriteMs
-                if (gapMs >= REBUFFER_GAP_MS) {
-                    val batch = mutableListOf(chunk)
-                    var bufferedMs = chunk.size / 48L
-                    val t0 = SystemClock.elapsedRealtime()
-                    val gen = queueGeneration
-                    while (bufferedMs < JITTER_PREBUFFER_MS) {
-                        val waited = SystemClock.elapsedRealtime() - t0
-                        if (waited >= PREBUFFER_MAX_WAIT_MS) break
-                        val next = nextVoiceChunk(PREBUFFER_MAX_WAIT_MS - waited) ?: break
-                        if (gen != queueGeneration) {
-                            batch.clear()
-                            break
-                        }
-                        batch.add(next)
-                        bufferedMs += next.size / 48L
-                    }
-                    if (batch.isEmpty()) continue
-                    val waitedMs = SystemClock.elapsedRealtime() - t0
-                    prebufferCount++
-                    lastPrebufferMs = bufferedMs
-                    LagLog.event(
-                        "VOICE_PREBUFFER",
-                        "buffered_ms=$bufferedMs waited_ms=$waitedMs chunks=${batch.size}"
-                    )
-                    if (!initialVoiceDelayApplied) {
-                        initialVoiceDelayApplied = true
-                        // The prebuffer wait already spent part of
-                        // the initial alignment hold.
-                        val waitMs = (initialVoiceDelayMs - waitedMs).coerceAtLeast(0L)
-                        if (waitMs > 0L) delay(waitMs)
-                    }
-                    for (c in batch) processAndWrite(c)
-                } else {
-                    if (!initialVoiceDelayApplied) {
-                        initialVoiceDelayApplied = true
-                        if (initialVoiceDelayMs > 0L) delay(initialVoiceDelayMs)
-                    }
-                    processAndWrite(chunk)
+                val chunk = audioChannel.receive()
+                pendingAudioBytes.addAndGet(-chunk.size.toLong())
+                if (audioChannel.isEmpty) pendingAudioBytes.set(0L)
+                if (isDubbingMuted || currentVolume <= 0.01f) continue
+                // FIX54: drop digital-silence chunks (see git history:
+                // 98% of model chunks were all-zero PCM).
+                if (peakAbs(chunk) < SILENCE_PEAK) {
+                    silentChunksDropped++
+                    continue
                 }
+                if (silentChunksDropped > 0) {
+                    Log.d(TAG, "FIX54: voice resumed after $silentChunksDropped silent chunks dropped")
+                    silentChunksDropped = 0
+                }
+                val arrivalMs = SystemClock.elapsedRealtime()
+                if (lastChunkArrivalMs > 0L) {
+                    val arrivalGap = arrivalMs - lastChunkArrivalMs
+                    if (arrivalGap >= 100L) chunkGap100Count++
+                    if (arrivalGap >= 300L) chunkGap300Count++
+                }
+                lastChunkArrivalMs = arrivalMs
+                if (!initialVoiceDelayApplied) {
+                    initialVoiceDelayApplied = true
+                    if (initialVoiceDelayMs > 0L) delay(initialVoiceDelayMs)
+                }
+                processAndWrite(chunk)
             }
         }
     }
 
     /** DSP (persona filter, AGC, limiter) + write one chunk.
-     *  FIX65: also counts/logs audible write gaps >= 300 ms. */
+     *  FIX66: also counts/logs audible write gaps >= 300 ms (diagnostic only). */
     private fun processAndWrite(chunk: ByteArray) {
         if (lastVoiceWriteMs > 0L) {
             val gap = SystemClock.elapsedRealtime() - lastVoiceWriteMs
@@ -896,7 +789,7 @@ class AudioPlayerManager(private val context: Context) {
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
         val minBufferSize = AudioTrack.getMinBufferSize(SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT)
-        val bufferSize = maxOf(minBufferSize, SAMPLE_RATE * 2 / 4) // FIX65: ~250 ms track buffer (was ~42 ms)
+        val bufferSize = maxOf(minBufferSize, 2048) // FIX66: back to the FIX64 ~42 ms track buffer
         val audioFormat = AudioFormat.Builder()
             .setSampleRate(SAMPLE_RATE)
             .setChannelMask(CHANNEL_CONFIG)
@@ -979,7 +872,6 @@ class AudioPlayerManager(private val context: Context) {
     /** FIX16: drop translated-audio chunks queued for the pre-seek position,
      * so the old scene's dub is not played over the new picture. */
     fun clearPendingAudio() {
-        queueGeneration++ // FIX65: abort any in-flight prebuffer
         var dropped = 0
         while (audioChannel.tryReceive().isSuccess) dropped++
         pendingAudioBytes.set(0L)

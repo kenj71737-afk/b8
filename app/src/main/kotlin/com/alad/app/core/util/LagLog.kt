@@ -75,7 +75,7 @@ object LagLog {
             }
             val now = SystemClock.elapsedRealtime()
             val wall = wallFmt.format(Date())
-            val clean = details.replace('\n', ' ').take(300)
+            val clean = details.replace('\n', ' ').take(420) // FIX65: heartbeat + smoothness fields
             f.appendText("$now $wall $name $clean\n")
         } catch (e: Exception) {
             Log.w(TAG, "lag log write failed", e)

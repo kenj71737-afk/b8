@@ -52,7 +52,32 @@ Same pinned debug keystore; cert SHA-256 must stay
 
 ## Verification
 
-(pending emulator session)
+Baseline (user phone, browser, FIX64): 11:35 session VOICE_BURST
+spacing median 7.2 s, 19/32 >5 s; 11:48 session (144 s)
+onset->voice median 1.127 s, applied 2.353 s, burst spacing
+median 8.102 s, 10/16 >5 s, VOICE_WRITE gap median 8.158 s
+max 24.447 s.
+
+Emulator MEmu-Android12, 2026-12-09: install-over FIX64 ->
+FIX65 (1.2.45/50) Success, same UID 10093, keys kept (session
+connected and translated). Browser session CCTV, MIC fallback,
+wholeSentence=false, ~10.3 min flowing (video 0:11 -> 10:31):
+IN 276 / OUT 333, longest IN gap 11.0 s, 0 disconnects, 2 clean
+key rotations, bubble live. Onset->voice median 1.647 s p90
+2.976 s (MIC path, includes prebuffer hold); applied delay
+median 2.964 s p90 3.440 s; delay steps <=750 ms. Prebuffer:
+74 segment starts, buffered median 750 ms, waited median
+711 ms. VOICE_GAP >=300 ms: 82 total, of which only 9 were
+mid-segment (313-607 ms, none >=1 s); the rest were phrase
+pauses at segment starts. Segment duration median 4.4 s,
+total voice 320.7 s. Heartbeat smoothness fields were cut by
+the 300-char LagLog detail cap; FIX65c shortens the field names
+and raises the cap to 420, then re-verifies.
+
+Log: `alad-memu-test/fix65-lag-log-session.txt`, screenshots
+626-644. Voice on the emulator rides the voice channel, so
+smoothness is judged from these log metrics; the user's ear on
+the phone is the final check.
 
 ## User instructions
 

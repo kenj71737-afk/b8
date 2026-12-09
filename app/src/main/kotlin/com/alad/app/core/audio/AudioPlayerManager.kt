@@ -592,9 +592,9 @@ class AudioPlayerManager(private val context: Context) {
 
     /** FIX65: smoothness fields for the heartbeat lag log. */
     fun smoothnessStats(): String =
-        "voice_gaps300=$voiceGap300Count voice_gaps1000=$voiceGap1000Count " +
-            "silence_trimmed_ms=$silenceTrimmedMsTotal prebuffers=$prebufferCount " +
-            "last_prebuffer_ms=$lastPrebufferMs"
+        "gaps300=$voiceGap300Count gaps1000=$voiceGap1000Count " +
+            "trim_ms=$silenceTrimmedMsTotal prebuf=$prebufferCount " +
+            "last_prebuf_ms=$lastPrebufferMs"
 
     // FIX41: the playback loop, shared by start() and switchToAlarmStream()
     // (the switch restarts the loop on the same scope after rebuilding the

@@ -84,4 +84,21 @@ lag change.
 
 ## Verification
 
-(appended after emulator test)
+Emulator MEmu-Android12, 2026-12-09 morning. Install-over
+`pm install -r` from FIX62 (1.2.42/47) to FIX63 (1.2.43/48):
+Success, same UID 10093, both Gemini keys kept (masked UI,
+Key 1 active). Browser session CCTV 20261206, MIC fallback
+(system capture unavailable on emulator; PC playback routed
+to VB-Cable, volume 8/15), wholeSentence=false, 748 s:
+IN 297 / OUT 359 (21–29/min after minute 1), longest IN gap
+10.2 s, 0 disconnects, 2 clean key rotations, bubble live.
+Onset->voice median 1,570 ms p90 3,023 ms (98 segments);
+applied delay median 3,131 ms p90 3,800 ms (range
+2,335–4,688 ms; quarter medians 3,274 / 3,188 / 2,910 /
+3,050 ms) — no longer ~8 s, tracking segment lag + margin.
+DELAY_CHANGE 31, steps ≤750 ms except the seed step
+3,000 -> 4,000 ms (1,000 ms), fixed in FIX64 together with
+deadband 500 -> 250 ms (applied median sat ~0.5 s above the
+segment-lag + 1 s target). Log:
+`alad-memu-test/fix63-lag-log-session.txt`, screenshots
+578–591. PC audio restored after test; MT5 untouched.

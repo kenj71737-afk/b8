@@ -833,10 +833,16 @@ class AudioDubbingForegroundService : Service() {
                                 audioPlayerManager?.setInitialVoiceDelayMs(0L)
                                 Log.i(TAG, "External-app mode: first translation latency=${elapsed}ms; no voice hold")
                             } else {
-                                // Add a modest playback safety margin; keep the automatic range bounded.
-                                // FIX31: adaptive delay cap 10s -> 20s.
-                                val adaptiveDelay = (seedSample + 1000L).coerceIn(1500L, 20000L).toInt()
-                                LagLog.event("DELAY_CHANGE", "old_ms=${DubbingSessionRepository.estimatedDubbingDelayMs.value} new_ms=$adaptiveDelay sample_ms=$elapsed seed_capped_ms=$seedSample seed=1")
+                                // FIX64: the seed step obeys the same
+                                // 750 ms cap as every later change
+                                // (FIX63 emulator log: seed jumped
+                                // 3000 -> 4000 ms in one step, a 1 s
+                                // picture jump at session start).
+                                val currentDelay = DubbingSessionRepository.estimatedDubbingDelayMs.value
+                                val adaptiveDelay = (seedSample + 1000L).coerceIn(1500L, 20000L)
+                                    .coerceIn(currentDelay - LatencyEma.MAX_STEP_MS, currentDelay + LatencyEma.MAX_STEP_MS)
+                                    .toInt()
+                                LagLog.event("DELAY_CHANGE", "old_ms=$currentDelay new_ms=$adaptiveDelay sample_ms=$elapsed seed_capped_ms=$seedSample seed=1")
                                 DubbingSessionRepository.setEstimatedDubbingDelayMs(adaptiveDelay)
                                 val selectedDelay = DubbingSessionRepository.selectedMediaDelayMs.value
                                 val remainingVoiceDelay = (selectedDelay - elapsed).coerceAtLeast(0L)

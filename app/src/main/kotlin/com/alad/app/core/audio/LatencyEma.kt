@@ -46,6 +46,15 @@ package com.alad.app.core.audio
  * each jump, not voice being paused. Capping each applied change
  * at 750 ms keeps convergence (samples arrive per phrase) while
  * bounding every jump; the 500 ms deadband is unchanged.
+ *
+ * FIX64: deadband 500 -> 250 ms. FIX63 emulator verification
+ * (12.5 min, MIC fallback): onset->voice median 1.57 s but
+ * applied delay median 3.13 s — the 500 ms deadband plus EMA
+ * lag left the picture ~0.5 s further behind than the
+ * segment-lag + 1 s margin target. 250 ms still suppresses
+ * per-phrase jitter (steps remain capped at 750 ms) while
+ * tracking the target closer. The seed step is capped too
+ * (see AudioDubbingForegroundService).
  */
 class LatencyEma(
     private val marginMs: Long = 1000L,
@@ -65,7 +74,7 @@ class LatencyEma(
      * now, or null when the change from [currentDelayMs] is below the
      * deadband (so the picture does not jitter on every turn).
      */
-    fun sample(latencyMs: Long, currentDelayMs: Long, deadbandMs: Long = 500L): Int? {
+    fun sample(latencyMs: Long, currentDelayMs: Long, deadbandMs: Long = 250L): Int? {
         val sample = latencyMs.coerceIn(0L, MAX_SAMPLE_MS)
         emaMs = if (emaMs == null) sample else (emaMs!! * 7 + sample * 3) / 10
         val target = (emaMs!! + marginMs).coerceIn(minDelayMs, maxDelayMs)

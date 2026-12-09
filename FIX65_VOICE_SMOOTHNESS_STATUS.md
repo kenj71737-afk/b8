@@ -74,10 +74,22 @@ total voice 320.7 s. Heartbeat smoothness fields were cut by
 the 300-char LagLog detail cap; FIX65c shortens the field names
 and raises the cap to 420, then re-verifies.
 
-Log: `alad-memu-test/fix65-lag-log-session.txt`, screenshots
-626-644. Voice on the emulator rides the voice channel, so
-smoothness is judged from these log metrics; the user's ear on
-the phone is the final check.
+FIX65c re-verification (install-over, same UID, keys kept):
+browser session, MIC -> WEBAUDIO, 334 s flowing, IN 322 /
+OUT 325, 0 disconnects, 1 clean key rotation. Heartbeat
+smoothness fields now survive: gaps300=12 gaps1000=8
+trim_ms=8886 (8.9 s internal silence compressed) prebuf=9
+last_prebuf_ms=750. Mid-segment gaps: 4 (408-500 ms, none
+>=1 s). Onset->voice median 1.806 s, applied delay 4.134 s
+(high seed, only 9 segments). PC audio restored (playback
+Headphones, recording CABLE Output, verified); MT5 untouched;
+Mimvox API left off; emulator left on FIX65c with keys kept.
+
+Log: `alad-memu-test/fix65-lag-log-session.txt` +
+`fix65c-lag-log-session.txt`, screenshots 626-647. Voice on the
+emulator rides the voice channel, so smoothness is judged from
+these log metrics; the user's ear on the phone is the final
+check.
 
 ## User instructions
 

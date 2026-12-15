@@ -1,135 +1,70 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">DubLive</string>
-    <string name="url_hint">Nhập URL web phim hoặc YouTube…</string>
-    <string name="open">Mở</string>
-    <string name="start_dub">Bắt đầu lồng tiếng</string>
-    <string name="stop_dub">Dừng lồng tiếng</string>
-    <string name="open_local_file">Mở file video trên máy</string>
-    <string name="settings_title">Cài đặt</string>
-    <string name="local_player_title">Xem file trên máy</string>
-    <string name="delay_off">Tắt trễ hình</string>
-    <string name="delay_on">Bật trễ hình</string>
-    <string name="expand_app">Phóng to</string>
-    <string name="collapse_app">Thu nhỏ</string>
-    <!-- v1.0.48 — "Ẩn thanh trên": hide ALL top chrome so the video
-         fills the screen; "☰ Hiện thanh" (floating, in the video
-         frame) brings the bars back. -->
-    <string name="hide_bars">Ẩn thanh</string>
-    <string name="show_bars">☰ Hiện thanh</string>
-    <!-- v1.0.49 — floating "Chọn vùng" button: sits immediately right
-         of "☰ Hiện thanh" in the same floating row (top-left) while
-         the top bars are hidden. -->
-    <string name="pick_region_float">Chọn vùng</string>
-    <string name="settings_gemini_key1">Key Gemini 1</string>
-    <string name="settings_gemini_key2">Key Gemini 2 (xoay khi key 1 chết im lặng)</string>
-    <string name="settings_groq_key">Key Groq (dự phòng Whisper, không bắt buộc)</string>
-    <string name="settings_deepseek_key">Key DeepSeek (dịch dự phòng khi Gemini 429, không bắt buộc — lấy ở platform.deepseek.com)</string>
-    <string name="settings_force_groq">Ép dùng Groq (đọc bằng giọng máy)</string>
-    <string name="settings_force_groq_hint">Bật: bỏ qua Gemini Live, dịch bằng Groq; đọc bằng giọng tiếng Việt của máy. Không cần key Gemini để đọc nữa — key Gemini chỉ dùng khi tắt nút này (Gemini Live) hoặc làm dự phòng dịch. Cần key Groq đúng để dịch. Tắt: về như cũ — Gemini Live trước, Groq dự phòng.</string>
-    <string name="settings_accurate_mode">Chế độ dịch chuẩn (Whisper → Gemini dịch → giọng máy đọc)</string>
-    <string name="settings_accurate_mode_hint">Bật: bỏ qua Gemini Live, đi đường vòng — Whisper nghe hết câu, Gemini dịch chữ trước (tắt thinking, nhìn nguyên câu nên chuẩn nghĩa hơn Live dịch tới đâu nói tới đó), Groq chỉ là dự phòng khi Gemini hết lượt; đọc bằng giọng tiếng Việt của máy. Câu dịch đầu ra chậm hơn Live vài giây (phải chờ hết câu + dịch + đọc). Nếu bật cả nút này và “Ép dùng Groq” thì nút này thắng. Cần key Groq (Whisper) và key Gemini (dịch). Tắt: về như cũ — Gemini Live trước, Groq dự phòng.</string>
-    <string name="settings_subtitle_mode">Chế độ phụ đề (dịch theo phụ đề, nhanh hơn)</string>
-    <string name="settings_subtitle_mode_hint">Video có phụ đề (YouTube, Bilibili…) thì dịch theo chữ phụ đề — nhanh và chuẩn hơn nghe tiếng (không cần Whisper, dịch thẳng chữ). Không có phụ đề thì tự dùng chế độ nghe tiếng. Cần key Gemini (dịch) hoặc key Groq (dự phòng). Tắt: về như cũ — nghe tiếng rồi dịch.</string>
-    <string name="settings_ocr_mode">Chế độ đọc chữ từ hình (OCR)</string>
-    <string name="settings_ocr_mode_hint">Video phụ đề cháy cứng vào hình (Hồng Quả…) thì đọc chữ từ hình rồi dịch — không cần track phụ đề. App chụp màn hình (xin quyền ghi màn hình lúc bắt đầu, chọn “Toàn bộ màn hình”), đọc chữ Trung bằng ML Kit ngay trên máy (không cần mạng để đọc chữ), dịch thẳng chữ rồi đọc bằng giọng máy + hiện phụ đề Việt trên hình. Bật nút này thì các chế độ khác (phụ đề / dịch chuẩn / ép Groq) tạm tắt — chỉ đọc chữ từ hình, không dùng đường nghe tiếng. Không thấy chữ thì chờ, không tự về đường nghe tiếng. Cần key Gemini (dịch) hoặc key Groq (dự phòng).</string>
-    <string name="settings_ocr_exclusive_hint">Đang bật OCR: chỉ dùng đọc chữ từ hình, các chế độ khác tạm tắt.</string>
-    <!-- v1.0.52 — Hub PC mode (Settings). -->
-    <string name="settings_hub_pc_mode">Hub PC (máy tính dịch, không cần key trên điện thoại)</string>
-    <string name="settings_hub_pc_mode_hint">Bật: điện thoại chỉ thu tiếng rồi gửi lên máy tính nhà (cùng WiFi) — máy tính nghe (Whisper), dịch rồi đọc bằng giọng Edge, gửi phụ đề Việt + giọng đọc về điện thoại. Không cần key Gemini/Groq trên điện thoại nữa (key nằm trên máy tính). Trễ mỗi câu ~10 giây (chủ yếu giọng đọc trên PC mất 5–10 giây); trễ hình tự khớp theo. Bật nút này thì các chế độ khác (OCR / phụ đề / dịch chuẩn / ép Groq) tạm tắt. Cần máy tính BẬT + cùng WiFi + địa chỉ Hub đúng bên dưới.</string>
-    <string name="settings_hub_pc_url">Địa chỉ Hub PC</string>
-    <string name="settings_hub_pc_url_hint">http://192.168.1.7:8081</string>
-    <string name="settings_hub_pc_exclusive_hint">Đang bật Hub PC: chỉ dùng máy tính dịch, các chế độ khác tạm tắt.</string>
-    <string name="hub_pc_mode_on">Chế độ: Hub PC (máy tính dịch) — %1$s</string>
-    <!-- v1.0.44 — manual subtitle region ("Chọn vùng phụ đề"): the
-         user draws a rectangle around the exact subtitle line and
-         OCR reads ONLY inside it. -->
-    <string name="ocr_region_button">Chọn vùng phụ đề</string>
-    <string name="ocr_region_auto">Vùng phụ đề: Tự động</string>
-    <string name="ocr_region_manual">Vùng phụ đề: Tay chọn ✓</string>
-    <string name="ocr_region_done">Xong</string>
-    <string name="ocr_region_cancel">Hủy</string>
-    <string name="ocr_region_saved">Đã lưu vùng phụ đề tay chọn — OCR chỉ đọc trong khung đó</string>
-    <string name="ocr_region_saved_fs">Đã lưu vùng phụ đề (x %1$d–%2$d%%, y %3$d–%4$d%% màn hình) — OCR chỉ đọc trong khung đó</string>
-    <!-- v1.0.51 — "🔍 Tự tìm phụ đề": auto-detect the subtitle band on
-         the current frame and save it as the manual OCR region (no
-         hand-picking). -->
-    <string name="ocr_auto_detect_button">🔍 Tự tìm phụ đề</string>
-    <string name="ocr_auto_detect_float">🔍 Tự tìm</string>
-    <string name="ocr_auto_detect_searching">Đang tìm phụ đề…</string>
-    <string name="ocr_auto_detect_no_session">Chưa có phiên lồng tiếng — hãy bấm “Bắt đầu lồng tiếng” trước, rồi bấm “🔍 Tự tìm phụ đề”.</string>
-    <string name="ocr_region_fs_enter_hint">Vùng phụ đề tay chọn được chọn lúc xem thường — có thể lệch khi phóng to. Bấm “Chọn vùng phụ đề” để khoanh lại cho đúng.</string>
-    <string name="ocr_region_fs_exit_hint">Đã thoát phóng to — vùng phụ đề tay chọn được chọn lúc phóng to, có thể lệch ở cửa sổ nhỏ. Bấm “Chọn vùng phụ đề” để khoanh lại nếu phụ đề không hiện.</string>
-    <string name="ocr_region_cleared">Đã xóa vùng tay chọn — về chế độ tự động</string>
-    <string name="settings_ocr_manual_use">Dùng vùng phụ đề đã chọn tay</string>
-    <string name="settings_ocr_manual_hint">Khi bật, OCR chỉ đọc trong khung bạn đã khoanh (thay cho tự động tìm phụ đề). Tắt để về tự động. Khoanh khung bằng nút “Chọn vùng phụ đề” ở màn hình chính, lúc video đang phát.</string>
-    <string name="settings_ocr_manual_none">Chưa chọn vùng — bấm “Chọn vùng phụ đề” ở màn hình chính rồi khoanh đúng dòng phụ đề.</string>
-    <string name="settings_ocr_manual_saved">Đã chọn vùng: %1$s — tắt ô trên để về tự động, hoặc bấm “Xóa vùng tay chọn”.</string>
-    <string name="settings_ocr_clear_region">Xóa vùng tay chọn</string>
-    <string name="settings_elevenlabs_key">Key ElevenLabs (sắp có — để trống lúc này)</string>
-    <string name="settings_source_lang">Ngôn ngữ nguồn</string>
-    <string name="settings_whole_sentence">Dịch nguyên câu hoàn chỉnh (chờ hết câu)</string>
-    <string name="settings_voice">Giọng đọc tiếng Việt</string>
-    <string name="settings_voice_note">Model dịch trực tiếp giữ giọng gốc của nhân vật; chọn giọng ở đây chỉ có tác dụng ở chế độ dự phòng Groq/TTS.</string>
-    <string name="settings_tts_voice">Giọng máy đọc bản dịch (Google TTS)</string>
-    <string name="settings_tts_voice_hint">Giọng tiếng Việt của máy dùng để đọc bản dịch. “Tự động” = giọng chất lượng cao nhất (ưu tiên giọng mạng/neural, hay hơn giọng chung “vi-VN-language”). Đổi giọng có tác dụng khi bắt đầu lồng tiếng lần sau; tốc độ và cao độ dưới đây có tác dụng ngay cả khi đang lồng tiếng.</string>
-    <string name="settings_tts_voice_auto">Tự động (giọng hay nhất)</string>
-    <string name="settings_tts_voice_loading">Đang liệt kê giọng trên máy…</string>
-    <string name="settings_tts_voice_none">Không liệt kê được giọng trên máy này — giữ Tự động.</string>
-    <string name="settings_tts_rate">Tốc độ đọc giọng máy (0,50× – 2,00×)</string>
-    <string name="settings_tts_pitch">Cao độ giọng máy (0,50 – 2,00)</string>
-    <string name="settings_dub_length">Độ dài câu lồng so với gốc</string>
-    <string name="settings_dub_length_hint">Chỉ áp dụng cho đường Gemini Live (không ảnh hưởng chế độ ép Groq — ở đó giọng đọc theo câu dịch Groq, không qua prompt Live). Ngắn = câu lồng chỉ dài khoảng 3/4 câu gốc (như cũ); Vừa = khoảng 85%; Dài = khoảng bằng câu gốc. Câu càng dài, giọng càng có thể nói chưa xong khi nhân vật đã ngừng mở miệng — xem chỉ số “lệch hình” trên diagnostics, nếu lệch tăng thì hạ về Ngắn. Đổi mức có tác dụng khi bắt đầu lồng tiếng lần sau.</string>
-    <string name="settings_dub_length_short">Ngắn ~0,75× (như cũ)</string>
-    <string name="settings_dub_length_medium">Vừa ~0,85× (mặc định)</string>
-    <string name="settings_dub_length_long">Dài ~1,0×</string>
-    <string name="settings_stretch_cap">Trần stretch giọng lồng (bắt kịp khi trễ)</string>
-    <string name="settings_stretch_cap_hint">Tốc độ tối đa giọng lồng được tăng để bắt kịp hình. 1,35× là mặc định (đã chốt); hạ xuống 1,20× thì giọng ít méo hơn khi bắt kịp nhưng bắt kịp chậm hơn. Đổi trần có tác dụng khi bắt đầu lồng tiếng lần sau; trần đang dùng hiện trên HUD (“tốc độ … (trần 1,20×)”).</string>
-    <string name="settings_stretch_cap_135">1,35× (mặc định)</string>
-    <string name="settings_stretch_cap_120">1,20× (ít méo hơn)</string>
-    <string name="settings_max_delay">Trễ hình tối đa (giây)</string>
-    <string name="settings_base_delay">Trễ hình cơ bản (giây) — trễ ban đầu khi bắt đầu lồng tiếng</string>
-    <string name="delay_minus">Trễ −1s</string>
-    <string name="delay_plus">Trễ +1s</string>
-    <string name="base_delay_set">Trễ hình cơ bản: %1$d giây</string>
-    <string name="settings_test_key">Kiểm tra key Gemini</string>
-    <string name="settings_save">Lưu cài đặt</string>
-    <string name="settings_saved">Đã lưu cài đặt</string>
-    <string name="key_ok">Key dùng được</string>
-    <string name="key_bad">Key lỗi hoặc hết hạn mức</string>
-    <string name="need_key_first">Nhập key Gemini trong Cài đặt trước</string>
-    <string name="capture_failed">Không lấy được tiếng hệ thống, đang dùng mic thay thế</string>
-    <string name="dub_running">DubLive đang lồng tiếng…</string>
-    <string name="notif_channel">Lồng tiếng live</string>
-    <string name="start_dub_mic">Lồng tiếng bằng mic (không cần ghi màn hình)</string>
-    <string name="need_mic_permission">Cần quyền micro để lồng tiếng. Nếu không cấp, app không nghe được tiếng phim.</string>
-    <string name="mic_denied">Chưa cấp quyền micro. Đã thử chế độ mic — nếu vẫn không có tiếng, vào Cài đặt ứng dụng để cấp quyền Micro rồi thử lại.</string>
-    <string name="mic_hint">Chế độ mic: app nghe tiếng loa ngoài qua micro — để loa đủ to, tránh chỗ ồn.</string>
-    <string name="mic_no_permission">Chưa cấp quyền micro nên không thu được tiếng. Vào Cài đặt ứng dụng để cấp quyền Micro rồi thử lại.</string>
-    <string name="share_tip_title">Chọn “Chia sẻ toàn bộ màn hình” nhé</string>
-    <string name="share_tip_message">Ở màn hình tiếp theo, bấm Tiếp tục rồi chọn “Chia sẻ toàn bộ màn hình”.\n\nĐừng chọn “Chia sẻ một ứng dụng” — nếu chọn đúng app DubLive thì app sẽ không lấy được tiếng phim và có thể tự thoát.</string>
-    <string name="share_tip_ok">Đã hiểu, tiếp tục</string>
-    <string name="share_tip_cancel">Hủy</string>
-    <string name="start_failed">Không mở được ghi màn hình, đã chuyển sang chế độ mic.</string>
-    <string name="projection_failed">Không ghi được màn hình, đã chuyển sang chế độ mic.</string>
-    <string name="service_failed">Không mở được dịch vụ lồng tiếng, đã chuyển sang chế độ mic.</string>
-    <string name="status_idle">Trạng thái: chưa lồng tiếng</string>
-    <string name="level_label">Mức tiếng:</string>
-    <string name="view_live_errors">Xem lỗi Live</string>
-    <string name="subtitle_hide">Ẩn phụ đề</string>
-    <string name="subtitle_show">Hiện phụ đề</string>
-    <string name="settings_original_volume">Âm lượng tiếng gốc khi lồng tiếng (lúc giọng dịch đang nói)</string>
-    <string name="settings_dub_volume">Âm lượng giọng dịch</string>
-    <string name="settings_dub_volume_note">Giọng dịch và tiếng gốc cùng đi một đường âm thanh: âm thanh phương tiện khi lấy tiếng trong trang/file được (trang cho phép), đường cuộc gọi khi trang chặn lấy tiếng và phải thu hệ thống. Nút âm lượng trên thân máy lúc đang xem sẽ chỉnh chung cả hai; hai thanh trượt trong app chỉnh tỉ lệ giữa hai tiếng. Không dùng đường báo thức.</string>
-    <string name="call_volume_hint">Giọng dịch dùng âm lượng cuộc gọi: lúc giọng đang nói, bấm nút tăng âm lượng trên điện thoại để tăng riêng giọng dịch</string>
-    <string name="media_volume_hint">Giọng dịch dùng âm lượng phương tiện, chung với tiếng gốc: nút âm lượng trên điện thoại chỉnh chung cả hai — kéo thanh trượt Âm lượng giọng dịch trong Cài đặt để đổi tỉ lệ giữa hai tiếng</string>
-    <string name="settings_vad_threshold">Độ nhạy nghe tiếng — ngưỡng càng cao càng ít tạp âm (250–900)</string>
-    <string name="settings_vad_threshold_hint">Kéo cao quá giọng dịch sẽ bị nghẹn, nói ngắt quãng — nếu bị nghẹn thì kéo xuống 400–600</string>
-    <string name="settings_spectral_gate">Lọc nhạc nền bằng phổ tần số (thử nghiệm)</string>
-    <string name="settings_spectral_gate_hint">Nếu giọng bị nghẹn thì tắt thử, hoặc kéo ngưỡng bắt đầu xuống 400–600</string>
-    <string name="live_errors_title">Nhật ký lỗi Live (8 lỗi gần nhất)</string>
-    <string name="live_errors_empty">Chưa có lỗi Live nào. Nếu app báo lỗi, bấm lại nút này để xem toàn bộ lịch sử lỗi rồi chụp màn hình gửi lại.</string>
-    <string name="key_live_ok">Live nối được (model %1$s) — key và model Live đều tốt</string>
-    <string name="key_live_bad">Live không nối được: %1$s</string>
-    <string name="key_testing_live">Đang kiểm tra Live (mở nối thử tới Gemini Live)…</string>
+    <string name="app_name_full">DubLive</string>
+    <string name="system_status">System Status</string>
+    <string name="status_connected">Live Dubbing Active</string>
+    <string name="status_disconnected">Ready / Disconnected</string>
+    <string name="target_dubbing_language">Target Dubbing Language</string>
+    <string name="select_language">Select Language</string>
+    <string name="no_results_found">No results found</string>
+    <string name="floating_widget">Floating Widget</string>
+    <string name="enable_overlay">Bật bong bóng phụ đề/điều khiển khi xem trong trình duyệt</string>
+    <string name="grant_permission_widget">Grant permission to use widget</string>
+    <string name="btn_stop">Stop Dubbing</string>
+    <string name="btn_start">Start Dubbing</string>
+    <string name="settings">Settings</string>
+    <string name="gemini_api_key">Gemini API Key</string>
+    <string name="dubbing_volume">AI Dubbing Volume: %1$d%%</string>
+    <string name="original_volume">Original Video Volume: %1$d%%</string>
+    <string name="volume_description">Adjust AI voice and original media volume independently.</string>
+    <string name="save_settings">Save Settings</string>
+    <string name="settings_saved">Settings saved</string>
+    <string name="hide">Hide</string>
+    <string name="show">Show</string>
+    <string name="get_api_key">Get Gemini API Key</string>
+    <string name="api_key_guide">To use this app, you need a free Gemini API Key from Google AI Studio.</string>
+    <string name="help_title">How to use DubLive</string>
+    <string name="help_content">1. Go to settings and set your Gemini API Key.\n2. Choose your target language and dialect.\n3. Adjust the Audio Mixer sliders for AI voice and background media.\n4. Tap \'Start Dubbing\' to begin real-time translation.\n5. If installing on Samsung devices (One UI 6+), temporarily disable Auto Blocker in Security settings if installation is blocked.</string>
+    <string name="close">Close</string>
+
+    <string name="voice_persona">AI Voice Persona</string>
+    <string name="voice_persona_desc">Choose the AI narrator voice for live speech synthesis</string>
+    <string name="voice_puck">Puck (Energetic &amp; Friendly)</string>
+    <string name="voice_charon">Charon (Deep &amp; Resonant)</string>
+    <string name="voice_aoede">Aoede (Melodic &amp; Warm)</string>
+    <string name="voice_fenrir">Fenrir (Crisp &amp; Authoritative)</string>
+    <string name="voice_kore">Kore (Gentle &amp; Calm)</string>
+
+    <!-- FIX51: fixed dub voice (preset Gemini voice for the whole session) -->
+    <string name="dub_voice">Giọng lồng cố định</string>
+    <string name="dub_voice_desc">Một giọng đọc duy nhất cho mọi nhân vật — áp dụng từ phiên lồng tiếng sau</string>
+    <string name="dub_voice_hint">Mọi nhân vật trong phim đều chung một giọng đã chọn. Khi bật giọng cố định, bộ lọc giọng điệu bên dưới không còn tác dụng. Chọn “Giữ giọng diễn viên gốc” để về lại như cũ: mỗi nhân vật giữ giọng của mình.</string>
+    <string name="dub_charon">Charon — Nam trầm (mặc định)</string>
+    <string name="dub_algenib">Algenib — Nam trầm, kể chuyện kịch tính</string>
+    <string name="dub_alnilam">Alnilam — Nam trầm, dứt khoát</string>
+    <string name="dub_aoede">Aoede — Nữ vừa, dẫn chương trình</string>
+    <string name="dub_achernar">Achernar — Nữ cao, kể chuyện nhẹ nhàng</string>
+    <string name="dub_callirrhoe">Callirrhoe — Nữ vừa, thân thiện</string>
+    <string name="dub_actor_voice">Giữ giọng diễn viên gốc</string>
+
+    <string name="dubbing_mode">Dubbing Mode</string>
+    <string name="mode_hybrid">Voice + Subtitles</string>
+    <string name="mode_audio_only">Audio Only</string>
+    <string name="mode_subtitle_only">Subtitles Only (Silent)</string>
+    <string name="live_subtitles">Live Subtitles</string>
+    <string name="subtitles_preview">Live Translation Transcript</string>
+    <string name="subtitles_waiting">Waiting for speech input...</string>
+
+    <!-- New v1.3.0 features -->
+    <string name="audio_mixer">Dual Audio Mixer</string>
+    <string name="dubbed_voice_volume">AI Dubbed Voice</string>
+    <string name="original_media_volume">Original Media Audio</string>
+    <string name="target_dialect">Regional Accent / Dialect</string>
+    <string name="select_dialect">Select Dialect (Optional)</string>
+    <string name="standard_dialect">Standard / Default</string>
+    <string name="dual_subtitles">Dual Live Subtitles</string>
+    <string name="dual_subtitles_desc">Display original spoken speech above translated subtitles</string>
+    <string name="mute_dubbing">Mute AI Voice</string>
+    <string name="mute_original">Mute Original Media</string>
 </resources>

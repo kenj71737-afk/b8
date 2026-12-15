@@ -9,25 +9,19 @@ android {
 
     defaultConfig {
         applicationId = "com.dublive.live"
-        minSdk = 29
+        minSdk = 26
         targetSdk = 34
-        versionCode = 56
-        versionName = "1.0.55"
-
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        vectorDrawables {
-            useSupportLibrary = true
-        }
+        versionCode = 57
+        versionName = "1.0.56"
     }
 
     signingConfigs {
-        // FIX61: pinned debug keystore so every CI build shares one
-        // signature and installs over the previous build, keeping
-        // settings + keys. Keystore committed at repo root as
-        // dublive-debug.jks (debug key for a personally sideloaded app,
-        // standard debug credentials — NOT a release signing key;
-        // repo is public; one-time reinstall from v1.0.53 is required because DubLive had no pinned key before v1.0.54). If the file is
-        // absent, Gradle's default debug signing applies.
+        // v1.0.56 — pinned debug keystore from the v1.0.54/55 round
+        // (dublive-debug.jks at repo root, standard debug credentials,
+        // sideload-only, NOT a release key) so this build installs
+        // over v1.0.55 keeping keys/settings. v1.0.53 had no pinned
+        // key, so coming from 1.0.53 still needs one uninstall +
+        // key re-entry. Absent file -> Gradle default debug signing.
         getByName("debug") {
             val pinnedDebugKeystore = rootProject.file("dublive-debug.jks")
             if (pinnedDebugKeystore.exists()) {
@@ -49,13 +43,13 @@ android {
         }
         release {
             isMinifyEnabled = false
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
         }
     }
-    lint {
-        checkReleaseBuilds = false
-        abortOnError = false
-    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -63,53 +57,25 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
-    buildFeatures {
-        compose = true
-    }
-    composeOptions {
-        kotlinCompilerExtensionVersion = "1.5.14"
-    }
-    packaging {
-        resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
-        }
-    }
 }
 
 dependencies {
-
-    implementation("androidx.core:core-ktx:1.12.0")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.7.0")
-    implementation("androidx.lifecycle:lifecycle-service:2.7.0")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.7.0")
-    
-    // Compose
-    implementation("androidx.activity:activity-compose:1.8.2")
-    implementation(platform("androidx.compose:compose-bom:2024.02.00"))
-    implementation("androidx.compose.ui:ui")
-    implementation("androidx.compose.ui:ui-graphics")
-    implementation("androidx.compose.ui:ui-tooling-preview")
-    implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
-    
-    // Coroutines
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
-    
-    // DataStore (Standard Preferences)
-    implementation("androidx.datastore:datastore-preferences:1.0.0")
-
-    // OkHttp for WebSocket
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("com.google.android.material:material:1.12.0")
+    implementation("androidx.constraintlayout:constraintlayout:2.1.4")
+    implementation("androidx.media3:media3-exoplayer:1.3.1")
+    implementation("androidx.media3:media3-ui:1.3.1")
+    implementation("androidx.media3:media3-common:1.3.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-
-    // Accompanist for Permissions (if needed)
-    implementation("com.google.accompanist:accompanist-permissions:0.34.0")
-
-    // Testing
-    testImplementation("junit:junit:4.13.2")
-    androidTestImplementation("androidx.test.ext:junit:1.1.5")
-    androidTestImplementation("androidx.test.espresso:espresso-core:3.5.1")
-    androidTestImplementation(platform("androidx.compose:compose-bom:2024.02.00"))
-    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
-    debugImplementation("androidx.compose.ui:ui-tooling")
-    debugImplementation("androidx.compose.ui:ui-test-manifest")
+    implementation("com.squareup.okio:okio:3.6.0")
+    // v1.0.39 — ML Kit Text Recognition v2, CHINESE script, BUNDLED
+    // variant (com.google.mlkit group): the model ships inside the
+    // APK, so OCR runs on-device and offline with NO Google Play
+    // services model download. (The play-services-mlkit group is the
+    // UNBUNDLED thin client — it downloads the model on first use
+    // and fails on a phone without Play services, e.g. a China-ROM
+    // device. Do NOT swap this for the play-services artifact.)
+    // ~4 MB per ABI. Used by OcrCapture for burned-in subtitles.
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
 }

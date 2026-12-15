@@ -3,88 +3,67 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <!-- FIX52: MODIFY_AUDIO_SETTINGS (normal permission, auto-granted)
-         lets the MIC fallback create an AcousticEchoCanceler, so the
-         mic hears less of the dub voice playing on the speaker. -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- FIX46: BLUETOOTH_CONNECT (runtime, API 31+) lets getDevices()
-         return Bluetooth A2DP devices, so HeadphoneRouter can pin the
-         alarm-stream tracks to wireless earphones. Without it the
-         Bluetooth devices are hidden and the dub falls back to the
-         phone speaker. Legacy permissions kept for API <= 30 only. -->
-    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
-    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <!-- v1.0.37 — file:// URIs from some pickers (CM File Manager)
+         open the raw path, which needs this on API <= 32 (on API 33+
+         READ_MEDIA_VIDEO above is the replacement). The primary fix
+         is copying file:// picks into the app-private cache dir
+         (LocalPlayerActivity.openVideo), so the player works even
+         without this permission; this entry is the backup. -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
+    <!-- v1.0.28 — package visibility (Android 11+): without this,
+         PackageManager.getPackageInfo("com.google.android.tts")
+         throws NameNotFoundException, so the v1.0.27 "pin Google"
+         check always returned false. getEngines() is now the
+         primary detection; this entry is the backup. -->
+    <queries>
+        <package android:name="com.google.android.tts" />
+    </queries>
 
     <application
-        android:name=".DubLiveApplication"
-        android:label="@string/app_name_full"
-        android:icon="@mipmap/ic_launcher"
-        android:roundIcon="@mipmap/ic_launcher_round"
         android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
-        tools:targetApi="31">
-        <activity
-            android:name=".BrowserActivity"
-            android:exported="true"
-            android:configChanges="orientation|screenSize|keyboardHidden">
-            <!-- Receive a shared video/page URL from YouTube, Facebook, or a browser. -->
-            <intent-filter>
-                <action android:name="android.intent.action.SEND" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="text/plain" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="http" />
-                <data android:scheme="https" />
-            </intent-filter>
-        </activity>
+        android:theme="@style/Theme.DubLive"
+        android:usesCleartextTraffic="false"
+        android:networkSecurityConfig="@xml/network_security_config"
+        tools:targetApi="34">
+
         <activity
             android:name=".MainActivity"
-            android:label="@string/app_name"
-            android:exported="true"
-            android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        
+
         <activity
-            android:name=".TransparentCaptureActivity"
+            android:name=".SettingsActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="false"
-            android:taskAffinity=""
-            android:excludeFromRecents="true"
-            android:launchMode="singleInstance"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-            
-        <service android:name=".core.service.AudioDubbingForegroundService"
-            android:foregroundServiceType="mediaProjection|mediaPlayback"
-            android:exported="false" />
-            
-        <service android:name=".core.service.OverlayWidgetService"
-            android:exported="false" />
+            android:label="@string/settings_title" />
 
-        <!-- FIX61: share the lag-measurement log file. -->
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.fileprovider"
+        <activity
+            android:name=".LocalPlayerActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/file_paths" />
-        </provider>
+            android:label="@string/local_player_title" />
+
+        <service
+            android:name=".DubbingService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection|microphone" />
     </application>
-
 </manifest>

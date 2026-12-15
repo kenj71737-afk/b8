@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v1.0.52 — Hub PC talks to the home PC over plain HTTP on the
+     LAN (the hub serves HTTP only, port 8081 — no TLS). Android's
+     network security config CANNOT express an IP range: a <domain>
+     matches ONE host exactly (verified 06/12/2026 — a "192.168.0.0/16"
+     entry would match nothing, and the hub connection would fail
+     with "CLEARTEXT ... not permitted"). So the allowlist names the
+     verified hub IP exactly (192.168.1.7); 10.0.2.2 is the emulator
+     alias for the host PC, localhost is for local testing. If the PC
+     gets a different LAN IP, ADD IT HERE and rebuild — changing the
+     URL in Settings alone is NOT enough (the config is static).
+     Everything else stays HTTPS-only (base-config false + the
+     manifest's usesCleartextTraffic="false"). -->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">192.168.1.7</domain>
+        <domain includeSubdomains="false">10.0.2.2</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

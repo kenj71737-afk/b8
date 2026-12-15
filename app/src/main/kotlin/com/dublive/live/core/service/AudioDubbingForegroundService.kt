@@ -1070,6 +1070,7 @@ class AudioDubbingForegroundService : Service() {
                             }
                         }
                     }
+                }
 
                 // FIX28: key watchdog — one loop, two checks, every 10 s.
                 // (1) STALL: speech has been flowing but no translated

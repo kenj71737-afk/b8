@@ -138,30 +138,45 @@ class UserPreferencesRepository(private val context: Context) {
      * re-enters the keys once.
      */
     suspend fun importLegacyDubLivePrefsIfNeeded() {
-        context.dataStore.edit { prefs ->
-            if (prefs[LEGACY_DUBLIVE_IMPORTED] == true) return@edit
-            val legacy = context.getSharedPreferences("dublive_prefs", Context.MODE_PRIVATE)
-            val key1 = legacy.getString("gemini_key_1", "").orEmpty().trim()
-            val key2 = legacy.getString("gemini_key_2", "").orEmpty().trim()
-            if (prefs[API_KEY].isNullOrEmpty() && key1.isNotEmpty()) prefs[API_KEY] = key1
-            if (prefs[GEMINI_API_KEY_2].isNullOrEmpty() && key2.isNotEmpty()) {
-                prefs[GEMINI_API_KEY_2] = key2
+        // v1.0.55 hardening: this runs unguarded from
+        // MainActivity.onCreate, so it must never throw. A restored
+        // backup could carry values whose types differ from what the
+        // typed getters expect (ClassCastException), and a DataStore
+        // edit can fail with IOException — either used to be a
+        // crash-on-open candidate. Read defensively from the raw map
+        // and swallow failures: worst case the user re-enters keys.
+        try {
+            context.dataStore.edit { prefs ->
+                if (prefs[LEGACY_DUBLIVE_IMPORTED] == true) return@edit
+                val legacy = context
+                    .getSharedPreferences("dublive_prefs", Context.MODE_PRIVATE)
+                    .all
+                val key1 = (legacy["gemini_key_1"] as? String).orEmpty().trim()
+                val key2 = (legacy["gemini_key_2"] as? String).orEmpty().trim()
+                if (prefs[API_KEY].isNullOrEmpty() && key1.isNotEmpty()) prefs[API_KEY] = key1
+                if (prefs[GEMINI_API_KEY_2].isNullOrEmpty() && key2.isNotEmpty()) {
+                    prefs[GEMINI_API_KEY_2] = key2
+                }
+                val wholeSentence = legacy["whole_sentence"] as? Boolean
+                if (prefs[WHOLE_SENTENCE] == null && wholeSentence != null) {
+                    prefs[WHOLE_SENTENCE] = wholeSentence
+                }
+                val spectralGate = legacy["spectral_gate"] as? Boolean
+                if (prefs[SPECTRAL_MUSIC_FILTER] == null && spectralGate != null) {
+                    prefs[SPECTRAL_MUSIC_FILTER] = spectralGate
+                }
+                val dubVolumePct = (legacy["dub_volume_pct"] as? Number)?.toInt()
+                if (prefs[VOLUME_RATIO] == null && dubVolumePct != null) {
+                    prefs[VOLUME_RATIO] = (dubVolumePct / 100f).coerceIn(0f, 1.5f)
+                }
+                val originalVolumePct = (legacy["original_volume_pct"] as? Number)?.toInt()
+                if (prefs[ORIGINAL_VOLUME] == null && originalVolumePct != null) {
+                    prefs[ORIGINAL_VOLUME] = (originalVolumePct / 100f).coerceIn(0f, 1f)
+                }
+                prefs[LEGACY_DUBLIVE_IMPORTED] = true
             }
-            if (prefs[WHOLE_SENTENCE] == null && legacy.contains("whole_sentence")) {
-                prefs[WHOLE_SENTENCE] = legacy.getBoolean("whole_sentence", false)
-            }
-            if (prefs[SPECTRAL_MUSIC_FILTER] == null && legacy.contains("spectral_gate")) {
-                prefs[SPECTRAL_MUSIC_FILTER] = legacy.getBoolean("spectral_gate", true)
-            }
-            if (prefs[VOLUME_RATIO] == null && legacy.contains("dub_volume_pct")) {
-                prefs[VOLUME_RATIO] =
-                    (legacy.getInt("dub_volume_pct", 90) / 100f).coerceIn(0f, 1.5f)
-            }
-            if (prefs[ORIGINAL_VOLUME] == null && legacy.contains("original_volume_pct")) {
-                prefs[ORIGINAL_VOLUME] =
-                    (legacy.getInt("original_volume_pct", 80) / 100f).coerceIn(0f, 1f)
-            }
-            prefs[LEGACY_DUBLIVE_IMPORTED] = true
+        } catch (e: Exception) {
+            android.util.Log.e("UserPreferencesRepository", "legacy prefs import failed", e)
         }
     }
 }

@@ -205,7 +205,11 @@ fun MainScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Image(
-                                painter = painterResource(id = R.mipmap.ic_launcher),
+                                // v1.0.55: NOT R.mipmap.ic_launcher — that is
+                                // an adaptive-icon XML in DubLive and
+                                // painterResource() throws on it (crash on
+                                // open in v1.0.54). Use the vector logo.
+                                painter = painterResource(id = R.drawable.ic_dublive_logo),
                                 contentDescription = "DubLive Logo",
                                 modifier = Modifier.fillMaxSize()
                             )

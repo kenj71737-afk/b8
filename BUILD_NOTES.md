@@ -5,7 +5,7 @@
 - Phần riêng DubLive cũ KHÔNG có trong v1.0.54 vì xung đột cấu trúc ALAD: Hub PC, OCR phụ đề cháy cứng, file ExoPlayer, phụ đề track, chuỗi Gemini → DeepSeek → Groq/dịch chuẩn/ép Groq, Google TTS picker. Không xóa lịch sử: tag `v1.0.53-dublive` + APK v1.0.53 giữ nguyên để revert.
 - Chữ ký: DubLive trước v1.0.54 không ghim khóa (mỗi CI một debug key ngẫu nhiên; cert v1.0.53 `92225590…e9b9`) nên không cài đè giữ dữ liệu từ v1.0.53 được; phải gỡ cũ/cài mới/nhập lại key một lần. v1.0.54 ghim `dublive-debug.jks` (debug sideload, không phải release key) để từ bản này cài đè giữ key. Có import một lần từ SharedPreferences `dublive_prefs` nếu dữ liệu cũ còn.
 - Không hardcode key; không USAGE_ALARM/STREAM_ALARM (tap chết dùng USAGE_NOTIFICATION như ALAD FIX49); không hồi sinh FIX58/Mimvox FIX59–60.
-- Build: GitHub Actions nhánh `dublive-v1`, tag `v1.0.54-dublive`, tối đa 3 lần; giao Debug APK. Run/MD5/kiểm chứng cập nhật sau khi build xong. Máy thật là verdict cho giọng đầu/môi khớp/giọng.
+- Build: GitHub Actions nhánh `dublive-v1`, tag `v1.0.54-dublive`, tối đa 3 lần; giao Debug APK. Lần 1 run 49548334904 fail ngay vì `gradle-wrapper.jar` chưa từng được track trên nhánh DubLive (gradlew cũ tự tải Gradle, gradlew ALAD cần jar) — đã bổ sung jar của ALAD và build lại. Run/MD5/kiểm chứng cập nhật sau khi build xong. Máy thật là verdict cho giọng đầu/môi khớp/giọng.
 
 # DubLive v1.0.53 — SỬA APP TỰ ĐÓNG Ở CHẾ ĐỘ HUB PC + SAI TRẠNG THÁI "GROQ" + VỠ BỐ CỤC 6 NÚT + KHÓA TẤT CẢ ĐIỀU KHIỂN OCR KHI HUB PC BẬT (06/12/2026, ĐÃ GIAO — run 47613578472 success lần 1/3, APK 53.763.048 byte MD5 8532711e69e30f0a5457dc73922cf93f — versionCode 54, versionName 1.0.53)
 

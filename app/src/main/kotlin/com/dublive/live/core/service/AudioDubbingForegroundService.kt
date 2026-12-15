@@ -49,7 +49,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class AudioDubbingForegroundService : Service() {
 
     companion object {
-        private const val CHANNEL_ID = "alad_dubbing_channel"
+        private const val CHANNEL_ID = "dublive_dubbing_channel"
         private const val NOTIFICATION_ID = 101
 
         const val ACTION_START = "ACTION_START"
@@ -215,7 +215,7 @@ class AudioDubbingForegroundService : Service() {
                 // Discard translated audio still waiting to play and clear
                 // the subtitle, so nothing from the old scene is spoken over
                 // the new picture. The WebAudio/frame delay re-syncs itself
-                // in JS (see __dubliveSeekAt in BrowserActivity).
+                // in JS (see __aladSeekAt in BrowserActivity).
                 audioPlayerManager?.clearPendingAudio()
                 DubbingSessionRepository.clearSubtitle()
                 Log.i(TAG, "Re-sync after video seek: pending audio + subtitle cleared")
@@ -500,6 +500,576 @@ class AudioDubbingForegroundService : Service() {
                     .build()
 
                 webSocketManager = DubLiveWebSocketManager(okHttpClient)
+
+                // FIX20: auto catch-up speed coordination. The effective
+                // playback speed is the faster of the user's chosen speed
+                // and the catch-up speed (0 = catch-up off). Both the
+                // settings observer (item 3) and the catch-up loop go
+                // through this helper so they never fight over the
+                // AudioTrack, and the track is only touched when the
+                // effective speed actually changes.
+                var basePlaybackSpeed = DubbingSessionRepository.dubbingPlaybackSpeed.value
+                var lastAppliedSpeed = -1f
+                val applyEffectivePlaybackSpeed: () -> Unit = {
+                    val effective = basePlaybackSpeed.coerceIn(0.75f, 1.35f)
+                    if (effective != lastAppliedSpeed) {
+                        lastAppliedSpeed = effective
+                        audioPlayerManager?.setPlaybackSpeed(effective)
+                    }
+                }
+
+                // Initialize AudioPlayerManager if not in SUBTITLE_ONLY mode
+                if (dubbingMode != UserPreferencesRepository.MODE_SUBTITLE_ONLY) {
+                    audioPlayerManager = AudioPlayerManager(applicationContext)
+                    // FIX46: surface headphone-routing failures (missing
+                    // Bluetooth permission, pin refused) under the status
+                    // badge instead of failing silently to the speaker.
+                    audioPlayerManager?.onRoutingWarning = { warning ->
+                        DubbingSessionRepository.setRoutingWarningDub(warning)
+                    }
+                    // FIX62: every played voice segment feeds the
+                    // lag tracker for per-segment lag measurement.
+                    audioPlayerManager?.onVoiceSegmentStart = { writeMs, audibleMs, pendingMs ->
+                        LagTracker.onVoiceSegmentStart(writeMs, audibleMs, pendingMs)
+                    }
+                    audioPlayerManager?.onVoiceSegmentEnd = { endMs, durMs ->
+                        LagTracker.onVoiceSegmentEnd(endMs, durMs)
+                    }
+                    // FIX29: alarm mode mutes the other app (STREAM_MUSIC
+                    // -> 0) and moves the dub onto the notification stream
+                    // (FIX49; was the alarm stream).
+                    // FIX67: external-app mode = immediate playback
+                    // from the first chunk (no voice hold ever).
+                    audioPlayerManager?.start(useAlarmStream = alarmMode)
+                    audioPlayerManager?.setVoicePersona(voicePersona)
+                    // FIX51: tell the player which preset voice the
+                    // model is speaking with, so it can skip the
+                    // persona DSP (set once per session, next to
+                    // setVoicePersona — NOT live-collected: the model
+                    // voice is fixed at setup).
+                    audioPlayerManager?.setFixedDubVoice(dubVoice)
+                    audioPlayerManager?.setDubbingAudio(volumeRatio, isDubbingMuted)
+                    audioPlayerManager?.setOriginalMediaAudio(originalVolume, isOriginalMuted)
+                    applyEffectivePlaybackSpeed()
+
+                    if (alarmMode) {
+                        // FIX29: play the voice-filtered background (music
+                        // + effects, dialogue removed) on the notification
+                        // stream under the dub (FIX49; was the alarm
+                        // stream). The "original media" slider now
+                        // drives this background loudness.
+                        // FIX37: in browser delayed-background mode the
+                        // filter follows the user's switch (off = the full
+                        // original audio, dialogue included) and the
+                        // background is delayed to match the picture, so
+                        // the music and effects stay in sync with it.
+                        backgroundAudioPlayer = BackgroundAudioPlayer(applicationContext)
+                        backgroundAudioPlayer?.onRoutingWarning = { warning ->
+                            DubbingSessionRepository.setRoutingWarningBackground(warning)
+                        }
+                        backgroundAudioPlayer?.onPassthroughChanged = { passthrough ->
+                            DubbingSessionRepository.setConnectionStatus(
+                                if (passthrough) "Phim này tiếng mono — không lọc được giọng gốc, đang phát nguyên tiếng phim"
+                                else "Đang lọc giọng gốc — chỉ giữ tiếng nền"
+                            )
+                        }
+                        backgroundAudioPlayer?.start()
+                        backgroundAudioPlayer?.setVolume(originalVolume, isOriginalMuted)
+                        backgroundAudioPlayer?.setFilterEnabled(false)
+                        backgroundAudioPlayer?.setDelayMs(
+                            DubbingSessionRepository.selectedMediaDelayMs.value.toLong()
+                        )
+                        DubbingSessionRepository.setConnectionStatus(
+                            "Tiếng gốc đang trễ theo hình qua kênh thông báo — nhạc nền vẫn giữ nguyên"
+                        )
+                        Log.i(TAG, "Voice-filter mode on: background player started (notification stream)")
+                    }
+                }
+
+                webSocketManager?.onStatusChanged = { status ->
+                    // FIX27: a successful Live setup ends the error episode —
+                    // a later quota error may flip to the other key again.
+                    // FIX28: it also clears the auto-reconnect failure count.
+                    if (status == "Gemini Ready") {
+                        geminiFailoverTried.set(false)
+                        failedReconnects.set(0)
+                    }
+                    DubbingSessionRepository.setConnectionStatus(status)
+                }
+
+                // FIX27: Gemini reported a key/quota error on the Live
+                // connection. Switch to the other key and reconnect instead
+                // of stopping the dub; if both keys are spent, say so.
+                webSocketManager?.onKeyError = { errMsg ->
+                    if (switchGeminiKey(errMsg)) {
+                        reconnectNow()
+                    } else if (!reconnectInFlight.get()) {
+                        // FIX28: if a rotation/stall reconnect is already
+                        // running, this error belongs to the dying socket —
+                        // say nothing, the fresh session is on its way.
+                        val both = geminiKeys[0].isNotEmpty() && geminiKeys[1].isNotEmpty()
+                        DubbingSessionRepository.setConnectionStatus(
+                            if (both) "Cả 2 key Gemini đều hết hạn mức — hạn mức miễn phí hồi lại theo ngày"
+                            else "Lỗi key Gemini: $errMsg"
+                        )
+                    }
+                }
+
+                // FIX28: the socket dropped on its own (server closed the
+                // session, network hiccup...) — reconnect without making
+                // the user stop/start by hand, alternating keys so a dead
+                // key is not retried immediately. After 5 straight failures
+                // with no successful setup in between, stop trying and say
+                // so instead of looping forever on a dead network.
+                // NOTE: no `return@onDisconnected` here — a lambda assigned
+                // to a property has no implicit label (that broke the first
+                // FIX28 build), so this is plain if/else.
+                webSocketManager?.onDisconnected = { code, reason ->
+                    LagLog.event("DISCONNECT", "code=$code reason=$reason")
+                    if (DubbingSessionRepository.isDubbingRunning.value) {
+                        if (failedReconnects.get() >= MAX_AUTO_RECONNECTS) {
+                            DubbingSessionRepository.setConnectionStatus(
+                                "Mất kết nối Gemini — kiểm tra mạng rồi bật lại"
+                            )
+                        } else {
+                            failedReconnects.incrementAndGet()
+                            serviceScope.launch {
+                                delay(2000)
+                                if (DubbingSessionRepository.isDubbingRunning.value) {
+                                    // FIX53: Gemini closes an idle
+                                    // session with 1008 "Session closed
+                                    // due to client inactivity" after
+                                    // ~2 min with no audio in. That is
+                                    // not a key/quota failure — rotating
+                                    // to the other key every 2 minutes
+                                    // just burns both keys. Reconnect
+                                    // on the SAME key instead.
+                                    if (code == 1008 && reason.contains("inactivity", ignoreCase = true)) {
+                                        Log.i(TAG, "FIX53: session closed for inactivity — reconnecting on the same key (no failover)")
+                                        DubbingSessionRepository.setConnectionStatus("Phiên đóng do không có tiếng vào — đang nối lại bằng key hiện tại")
+                                        reconnectNow()
+                                    } else {
+                                        rotateKeyAndReconnect("disconnect")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // FIX17: the translate model returns translated AUDIO (the dubbing
+                // voice, played through AudioPlayerManager) plus outputTranscription
+                // text for subtitles. It never emits [[TVB:...]] speaker markers —
+                // formatting requests are unsupported in translation mode — so the
+                // old code routed every text delta through a marker parser that
+                // dropped it all: no subtitles and no voice. Subtitles now come
+                // straight from the transcription delta, and the Android TTS
+                // director is no longer used (it would double-speak over Gemini).
+                // FIX34: translated text of the CURRENT voice burst, for the
+                // FIX30 noise gate. The gate used to judge each chunk by the
+                // live subtitle, which accumulates across turns (turnComplete
+                // never fires, so it is never cleared) — after a cry scene
+                // the stale cry text made the gate drop the first chunks of
+                // the next real sentence. Now the text resets at each burst
+                // start (see the FIX33 sampler below), so a burst is judged
+                // only by its own words. Written from the text callback,
+                // read/cleared from the audio callback — both run on the
+                // WebSocket reader thread, so no synchronization is needed.
+                val burstTranslatedText = StringBuilder()
+
+                // FIX32/FIX33/FIX39: continuous auto-delay adaptation.
+                // (Moved up here so the source-text callback below can
+                // feed it too; see the FIX39 note there.)
+                val latencyEma = LatencyEma()
+                // FIX43: 500 ms burst gap (was the 1000 ms default). In phrase
+                // mode the latency sampler only runs at burst starts; rapid
+                // dialogue (Cantonese film, 24/11) has < 1 s pauses between
+                // phrases, so no burst ever started and the auto delay stayed
+                // frozen at its 5.238 s seed. 500 ms catches those pauses;
+                // the EMA (30%/sample) + 500 ms deadband still smooth out
+                // any noisy sample from a mid-phrase pause.
+                val burstDetector = AudioBurstDetector(500L)
+                // FIX56: count of auto-delay latency samples taken
+                // this session (logged with every sample so a test
+                // can count them; FIX55 managed only 2 in 13.75 min
+                // because silence padding kept the burst detector
+                // from ever seeing a gap).
+                var autoDelaySamples = 0
+
+                webSocketManager?.onTextMessageReceived = { textDelta ->
+                    LagLog.countOut()
+                    LagTracker.onOut(SystemClock.elapsedRealtime())
+                    LagLog.event("OUT", textDelta)
+                    // FIX28: translated output proves the key is alive.
+                    lastOutputAtMs.set(SystemClock.elapsedRealtime())
+                    burstTranslatedText.append(textDelta)
+                    DubbingSessionRepository.appendSubtitleText(textDelta)
+                }
+
+                webSocketManager?.onSourceTextReceived = { sourceChunk ->
+                    LagLog.countIn()
+                    LagTracker.onIn(SystemClock.elapsedRealtime())
+                    LagLog.event("IN", sourceChunk)
+                    // FIX56: input transcription is the stall
+                    // watchdog's liveness signal (see
+                    // IN_STALL_TIMEOUT_MS) — arm it, stamp it, and
+                    // clear the stall escalation.
+                    lastInputTranscriptionAtMs.set(SystemClock.elapsedRealtime())
+                    inputTranscriptionSeen.set(true)
+                    consecutiveInStalls.set(0)
+                    DubbingSessionRepository.appendSourceSubtitleText(sourceChunk)
+                    // FIX63: no whole-sentence duration sampler
+                    // here any more. FIX39 fed sentence duration
+                    // + 1.5 s overhead as the latency sample, so
+                    // long sentences inflated the auto delay far
+                    // beyond the real voice lag (phone browser
+                    // log 09/12: sample median 5.7 s, applied
+                    // delay median 8.2 s, measured onset->voice
+                    // median 1.1 s). The burst sampler below now
+                    // feeds the measured segment lag in both
+                    // modes.
+                }
+
+                // FIX32/FIX33: continuous auto-delay adaptation. Before
+                // FIX32 the auto delay was measured exactly once (the first
+                // translated audio) and then frozen — and that first
+                // latency was clamped at 8 s, so the delay showed exactly
+                // 10 s (8 + 2) on every video. FIX32 added per-turn EMA
+                // sampling, but armed it on the turn-complete signal — and
+                // the translate model does not send turn-complete, so no
+                // sample ever ran (the delay stayed at its 12.901 s seed
+                // for 24 minutes on the user's phone). FIX33 samples on
+                // burst starts instead: a translated-audio chunk arriving
+                // after >= 1 s of silence. Same EMA, same guards; only
+                // the trigger changed. (latencyEma / burstDetector are
+                // defined above the text callbacks so FIX39 can use them.)
+
+                webSocketManager?.onTurnComplete = {
+                    // FIX28: a completed turn is translated output too.
+                    lastOutputAtMs.set(SystemClock.elapsedRealtime())
+                    // FIX21 safety net: if the whole turn was only non-verbal
+                    // noise (a pain cry, a groan, laughter...), drop its
+                    // queued audio and clear the subtitle at once instead of
+                    // letting it linger. The system instruction is the main
+                    // filter; this catches the cases where the model
+                    // vocalized a groan anyway. In external-app mode the
+                    // audio is usually already played by now, so the
+                    // instruction does the work there; in browser mode the
+                    // audio is still queued behind the video delay and this
+                    // drops it before it is heard.
+                    val sourceText = DubbingSessionRepository.liveSourceSubtitleText.value
+                    val translatedText = DubbingSessionRepository.liveSubtitleText.value
+                    if (UtteranceFilter.isMeaningless(sourceText) || UtteranceFilter.isMeaningless(translatedText)) {
+                        audioPlayerManager?.clearPendingAudio()
+                        DubbingSessionRepository.clearSubtitle()
+                        Log.i(TAG, "Filtered meaningless utterance (source='$sourceText' translated='$translatedText')")
+                    } else {
+                        DubbingSessionRepository.onTurnComplete()
+                    }
+                }
+
+                var activeDubbingMode = dubbingMode
+                val firstAudioSentAtMs = AtomicLong(0L)
+                val firstTranslatedAudioMeasured = AtomicBoolean(false)
+
+                webSocketManager?.onBinaryMessageReceived = { audioChunk ->
+                    // FIX56: the model streams digital-silence padding
+                    // chunks while it has nothing to say (98% of
+                    // chunks in the FIX53 test). Silence proves
+                    // nothing: it must not count as translated
+                    // output for the stall/rotation watchdogs, must
+                    // not seed the first-latency measurement, and
+                    // must not feed the burst detector (with silence
+                    // fed in, chunk gaps never reach 500 ms, no burst
+                    // ever starts, and the auto delay took only 2
+                    // samples in 13.75 minutes in the FIX55 test).
+                    val isVoiceChunk = AudioUtils.peakAbs(audioChunk) >= VOICE_CHUNK_PEAK
+                    // FIX28: translated audio proves the key is alive.
+                    if (isVoiceChunk) {
+                        lastOutputAtMs.set(SystemClock.elapsedRealtime())
+                    }
+                    if (isVoiceChunk && !firstTranslatedAudioMeasured.get()) {
+                        val sentAt = firstAudioSentAtMs.get()
+                        if (sentAt > 0L) {
+                            // FIX32: the first-latency clamp was 8 s, so the
+                            // delay showed exactly 10 s (8 + 2) whenever the
+                            // first translation took 8 s or more — which is
+                            // nearly always (cold start + first phrase).
+                            // 18 s lets the seed reach the 20 s delay cap.
+                            val elapsed = (SystemClock.elapsedRealtime() - sentAt).coerceIn(0L, 18000L)
+                            firstTranslatedAudioMeasured.set(true)
+                            // FIX63: cold-start latency (connect +
+                            // first phrase) is not steady state;
+                            // cap the seed so the picture does not
+                            // start 10-20 s behind and crawl back
+                            // 750 ms per sample.
+                            val seedSample = elapsed.coerceAtMost(LatencyEma.MAX_SEED_MS)
+                            latencyEma.seed(seedSample)
+                            // FIX64: the seed step obeys the same
+                            // 750 ms cap as every later change
+                            // (FIX63 emulator log: seed jumped
+                            // 3000 -> 4000 ms in one step, a 1 s
+                            // picture jump at session start).
+                            val currentDelay = DubbingSessionRepository.estimatedDubbingDelayMs.value
+                            val adaptiveDelay = (seedSample + 1000L).coerceIn(1500L, 20000L)
+                                .coerceIn(currentDelay - LatencyEma.MAX_STEP_MS, currentDelay + LatencyEma.MAX_STEP_MS)
+                                .toInt()
+                            LagLog.event("DELAY_CHANGE", "old_ms=$currentDelay new_ms=$adaptiveDelay sample_ms=$elapsed seed_capped_ms=$seedSample seed=1")
+                            DubbingSessionRepository.setEstimatedDubbingDelayMs(adaptiveDelay)
+                            val selectedDelay = DubbingSessionRepository.selectedMediaDelayMs.value
+                            val remainingVoiceDelay = (selectedDelay - elapsed).coerceAtLeast(0L)
+                            audioPlayerManager?.setInitialVoiceDelayMs(remainingVoiceDelay)
+                            Log.i(TAG, "First translation latency=${elapsed}ms; source delay=${selectedDelay}ms; translated voice hold=${remainingVoiceDelay}ms")
+                        }
+                    }
+                    // FIX33: burst-start latency sample for the continuous
+                    // auto delay. The detector is fed for every chunk;
+                    // only a burst start samples (the first chunk of the
+                    // session counts as a burst start, and its sample just
+                    // refines the seed). Skipped in external-app mode (no
+                    // media delay there) and when no utterance has been
+                    // seen yet. A stale utterance start (older than 20 s)
+                    // means this burst belongs to an older utterance —
+                    // skip the sample instead of feeding a wrong latency
+                    // into the EMA.
+                    val nowMs = SystemClock.elapsedRealtime()
+                    // FIX56: only voice chunks feed the burst
+                    // detector — silence padding arrives with
+                    // <500 ms gaps forever, so fed with every chunk
+                    // the detector never saw a burst start and the
+                    // auto delay starved (2 samples in 13.75 min,
+                    // FIX55). Voice bursts have real pauses between
+                    // phrases, so samples now arrive per phrase.
+                    val isBurstStart = isVoiceChunk && burstDetector.onChunk(nowMs)
+                    // FIX63: hoisted so the auto-delay sampler below
+                    // can feed the same segment-lag estimate.
+                    val burstLatency = if (isBurstStart) LagTracker.burstOnsetAgeMs(nowMs) else -1L
+                    if (isBurstStart) {
+                        // FIX62: burst age is the bounded phrase-
+                        // segment estimate (LagTracker), NOT time
+                        // since the utterance opened — continuous
+                        // dialogue keeps one utterance open for
+                        // minutes and the old age accumulated to
+                        // 164 s on the user's phone. The auto-delay
+                        // sampler below keeps its own anchor and
+                        // 20 s guard; dubbing behaviour is unchanged.
+                        LagLog.countBurst(burstLatency)
+                        LagLog.event("VOICE_BURST", "utterance_start_age_ms=$burstLatency pending_ms=${audioPlayerManager?.getPendingAudioMs() ?: -1}")
+                    }
+                    // FIX34: a new burst resets the gate's text, so the
+                    // burst is judged only by its own words.
+                    if (isBurstStart) burstTranslatedText.clear()
+                    if (isBurstStart) {
+                        // FIX63: sample the measured segment lag
+                        // (phrase onset -> this voice burst, the
+                        // bounded LagTracker estimate logged as
+                        // onset_to_voice_ms on VOICE_SEG) in BOTH
+                        // modes. The old anchors — sentence start
+                        // in whole-sentence mode, utterance start
+                        // in phrase mode — counted how long the
+                        // source sentence/utterance had been open,
+                        // so samples ran 5.7 s median (max 19.6 s)
+                        // on the user's phone while the voice
+                        // actually arrived ~1.1 s after the last
+                        // phrase onset, and the picture sat ~8 s
+                        // behind for no benefit. Segment lag is
+                        // what the picture delay must cover.
+                        val sampleMs = burstLatency
+                        if (sampleMs in 0L..20000L) {
+                            val current = DubbingSessionRepository.estimatedDubbingDelayMs.value
+                            val updated = latencyEma.sample(sampleMs, current.toLong())
+                            autoDelaySamples++
+                            if (updated != null) {
+                                DubbingSessionRepository.setEstimatedDubbingDelayMs(updated)
+                                LagLog.event("DELAY_CHANGE", "old_ms=$current new_ms=$updated sample_ms=$sampleMs ema_ms=${latencyEma.ema()} src=segment")
+                            }
+                            Log.i(TAG, "FIX63: auto-delay sample #$autoDelaySamples ${sampleMs}ms segment lag (EMA ${latencyEma.ema()}ms, delay $current -> ${updated ?: current}ms)")
+                            LagLog.countAutoDelay(sampleMs)
+                            LagLog.event("AUTO_DELAY", "sample_ms=$sampleMs src=segment ema_ms=${latencyEma.ema()} delay_ms=${updated ?: current}")
+                        }
+                    }
+                    if (activeDubbingMode != UserPreferencesRepository.MODE_SUBTITLE_ONLY) {
+                        // FIX30: progressive noise gate — while the
+                        // translated text of this burst SO FAR is only
+                        // cries/groans (no real word yet), drop the voice
+                        // chunks instead of speaking them. This works in
+                        // external-app mode too, where the turn-complete
+                        // filter arrives too late because the voice plays
+                        // the moment it arrives. Real sentences are never
+                        // dropped: the first real word opens the gate, and
+                        // empty text (no transcription yet) means "no
+                        // evidence", so the chunk plays.
+                        // FIX34: the text judged here is the CURRENT BURST's
+                        // text (reset at each burst start above), not the
+                        // live subtitle — the subtitle accumulates across
+                        // turns, so stale cry text used to drop the first
+                        // chunks of the next real sentence after a cry scene.
+                        val translatedSoFar = burstTranslatedText.toString()
+                        if (translatedSoFar.isNotEmpty() && UtteranceFilter.isMeaningless(translatedSoFar)) {
+                            Log.d(TAG, "FIX30: dropped voice chunk, burst so far is noise ('$translatedSoFar')")
+                        } else {
+                            audioPlayerManager?.playAudioData(audioChunk)
+                        }
+                    }
+                }
+
+                LagLog.init(applicationContext)
+                LagTracker.resetSession()
+                LagLog.sessionStart(
+                    "mode=browser " +
+                    "playback=delayed " +
+                    "voice=${dubVoice.ifEmpty { "mirror" }} persona=$voicePersona " +
+                    "wholeSentence=$wholeSentence target=$targetLang"
+                )
+                webSocketManager?.connect(
+                    apiKey = currentGeminiKey(),
+                    sourceLang = "",
+                    targetLang = targetLang,
+                    voicePersona = voicePersona,
+                    fixedDubVoice = dubVoice,
+                    dubbingMode = dubbingMode,
+                    targetDialect = targetDialect,
+                    wholeSentence = wholeSentence,
+                    spectralMusicFilter = spectralMusicFilter
+                )
+
+                // FIX19: in external-app mode the phone shows another app, so
+                // the floating widget is the only place subtitles can appear.
+                // Start it automatically when the overlay permission is
+                // already granted; otherwise the user turns it on from the
+                // widget card on the main screen.
+                // FIX55: browser mode too. BrowserActivity has no subtitle
+                // UI of its own, so the floating bubble is the subtitle
+                // display there as well — but it only auto-started for
+                // external-app mode, so in the browser the user saw no
+                // subtitles unless they had enabled the widget by hand
+                // first (FIX54 test had to start it over adb). Auto-start
+                // in both modes when the permission is granted, and
+                // remember whether THIS session started it so stopDubbing
+                // removes it again; a manually started widget is left
+                // alone. Re-starting a running widget is a safe no-op
+                // (views attach once in its onCreate).
+                if (android.provider.Settings.canDrawOverlays(applicationContext)) {
+                    if (DubbingSessionRepository.isDubbingRunning.value) {
+                        try {
+                            if (!OverlayWidgetService.isWidgetActive.value) {
+                                overlayAutoStartedBySession = true
+                            }
+                            applicationContext.startService(Intent(applicationContext, OverlayWidgetService::class.java))
+                            Log.i(TAG, "FIX55: overlay widget auto-started (browser mode, session-owned=$overlayAutoStartedBySession)")
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Could not auto-start overlay widget", e)
+                        }
+                    }
+                } else {
+                    Log.i(TAG, "FIX55: overlay permission not granted — bubble not auto-started")
+                }
+
+                // Dynamic observation for audio controls and settings
+                settingsObservationJob?.cancel()
+                settingsObservationJob = serviceScope.launch {
+                    // 1. Reactive dubbing volume updates
+                    launch {
+                        kotlinx.coroutines.flow.combine(
+                            DubbingSessionRepository.dubbingVolume,
+                            DubbingSessionRepository.isDubbingMuted
+                        ) { vol, muted -> Pair(vol, muted) }.collect { (vol, muted) ->
+                            audioPlayerManager?.setDubbingAudio(vol, muted)
+                        }
+                    }
+
+                    // 2. Reactive original media volume & ducking updates
+                    // FIX29: in alarm mode the slider drives the filtered
+                    // background loudness (STREAM_MUSIC stays 0).
+                    // FIX41: also after a mid-session switch to the
+                    // delayed-background mode.
+                    launch {
+                        kotlinx.coroutines.flow.combine(
+                            DubbingSessionRepository.originalVolumeRatio,
+                            DubbingSessionRepository.isOriginalMuted
+                        ) { ratio, muted -> Pair(ratio, muted) }.collect { (ratio, muted) ->
+                            if (alarmMode || delayedBackgroundActive.get()) {
+                                backgroundAudioPlayer?.setVolume(ratio, muted)
+                            } else {
+                                audioPlayerManager?.setOriginalMediaAudio(ratio, muted)
+                            }
+                        }
+                    }
+
+                    // FIX37: in browser delayed-background mode, keep the
+                    // background delay matched to the picture delay as the
+                    // auto delay adapts.
+                    // FIX41: the collector runs always now and checks the
+                    // live flag, so a mid-session switch gets the delay
+                    // updates too (the session-start flag alone would miss
+                    // it — the collector was never launched then).
+                    launch {
+                        DubbingSessionRepository.selectedMediaDelayMs.collect { delayMs ->
+                            if (delayedBackgroundActive.get()) {
+                                backgroundAudioPlayer?.setDelayMs(delayMs.toLong())
+                            }
+                        }
+                    }
+
+                    // 3. Apply translated voice playback speed immediately when adjusted.
+                    // FIX20: this only changes the BASE speed; the catch-up
+                    // loop may raise the effective speed above it.
+                    launch {
+                        DubbingSessionRepository.dubbingPlaybackSpeed.collect { speed ->
+                            basePlaybackSpeed = speed
+                            applyEffectivePlaybackSpeed()
+                        }
+                    }
+
+                    // 4. Real-time voice persona timbre shaping without dropping WebSocket
+                    launch {
+                        repository.voicePersonaFlow.collect { newVoice ->
+                            audioPlayerManager?.setVoicePersona(newVoice)
+                        }
+                    }
+
+                    // 5. Real-time dubbing mode switching without dropping WebSocket
+                    launch {
+                        repository.dubbingModeFlow.collect { newMode ->
+                            activeDubbingMode = newMode
+                        }
+                    }
+
+                    // 6. Reconnect WebSocket ONLY when target language or dialect genuinely changes
+                    launch {
+                        var activeLang = targetLang
+                        var activeDialect = targetDialect
+                        kotlinx.coroutines.flow.combine(
+                            repository.targetLangFlow,
+                            repository.targetDialectFlow
+                        ) { lang, dialect -> Pair(lang, dialect) }.collect { (newLang, newDialect) ->
+                            if (newLang != activeLang || newDialect != activeDialect) {
+                                activeLang = newLang
+                                activeDialect = newDialect
+                                val currentVoice = repository.voicePersonaFlow.first()
+                                // FIX51: re-send the fixed voice on this
+                                // reconnect too (new session = new setup).
+                                val currentDubVoice = repository.dubVoiceFlow.first()
+                                val currentMode = repository.dubbingModeFlow.first()
+                                val currentWhole = repository.wholeSentenceFlow.first()
+                                val currentSpectral = repository.spectralMusicFilterFlow.first()
+                                // FIX36: keep the VAD gate state across the
+                                // reconnect (same dubbing session).
+                                webSocketManager?.disconnect(resetGate = false)
+                                webSocketManager?.connect(
+                                    apiKey = currentGeminiKey(),
+                                    sourceLang = "",
+                                    targetLang = newLang,
+                                    voicePersona = currentVoice,
+                                    fixedDubVoice = currentDubVoice,
+                                    dubbingMode = currentMode,
+                                    targetDialect = newDialect,
+                                    wholeSentence = currentWhole,
+                                    spectralMusicFilter = currentSpectral
+                                )
+                            }
+                        }
+                    }
 
                 // FIX28: key watchdog — one loop, two checks, every 10 s.
                 // (1) STALL: speech has been flowing but no translated
